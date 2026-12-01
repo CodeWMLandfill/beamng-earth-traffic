@@ -104,13 +104,43 @@ function M.at(cw, s)
 end
 
 -- Height for a model car at (x, y): profile height plus a small per-car correction (cross slope, lane offset)
--- from an occasional ray inside a +-1 m band around the profile. Falls back to the line height (zLine).
+-- from an occasional ray inside a +-1 m band around the profile. Off the profile's ends: the nearest profile
+-- sample within EDGE_M (held flat), and only past that the line height (zLine).
+-- v1 test feedback "cars jumping up and down, in and out of the ground": the correction used to be replaced by
+-- each new ray (a hit on the road mesh one time, the terrain under it the next) and set to 0 on a miss, and cars
+-- just past the profile's end swapped between the profile and the line height (metres apart). Now a miss keeps
+-- the last correction, a hit only moves it part of the way (CORR_BLEND), it is capped at CORR_MAX, and the ends
+-- hold the nearest sample.
+M.CORR_MAX = 0.6
+M.CORR_BLEND = 0.35
+M.EDGE_M = 300
+function M.near(cw, s)
+  local p = M.prof[cw.id]
+  if not p or p.line ~= cw.line then return nil end
+  local i = floor(s / M.STEP + 0.5)
+  for k = 1, floor(M.EDGE_M / M.STEP) do
+    local a, b = p.z[i - k], p.z[i + k]
+    if a or b then return a or b end
+  end
+  return nil
+end
+
 function M.carZ(cw, car, x, y, zLine, refresh)
-  local zp = cw and M.at(cw, car.s - (car.len or 4.6) / 2)
-  if not zp then return zLine + (car.zc or 0) end
+  local sc = car.s - (car.len or 4.6) / 2
+  local zp = cw and M.at(cw, sc)
+  if not zp then
+    local zn = cw and M.near(cw, sc)
+    if zn then return zn + (car.zr or 0) end
+    return zLine + (car.zc or 0)
+  end
   if refresh or car.zr == nil then
     local g = probe(x, y, zp, 1.2, 1.2)
-    car.zr = g and (g - zp) or 0
+    if g then
+      local c = max(-M.CORR_MAX, min(M.CORR_MAX, g - zp))
+      car.zr = car.zr and (car.zr + (c - car.zr) * M.CORR_BLEND) or c
+    else
+      car.zr = car.zr or 0
+    end
   end
   return zp + car.zr
 end

@@ -1,5 +1,14 @@
 # Changes
 
+## 0.3.3 (cars no longer jump in and out of the ground, 2026-12-01)
+
+- Wrong: puppets often jumped up and down, in and out of the road. Each car's small height correction was replaced
+  by every new ray (road mesh one time, terrain under it the next) and reset to 0 on a miss, and cars just past
+  the end of the road profile swapped between the profile and the corridor line's height (metres apart).
+- Now a missed ray keeps the last correction, a hit moves it only part of the way (`ground.CORR_BLEND` 0.35), it
+  is capped at +-0.6 m, and past the profile's end a car holds the nearest profile height (within 300 m).
+- Retest: watch puppets near you and in a capture GIF; they should stay on the road surface.
+
 ## 0.3.2 (capture: frames written, Bellevue spot, 2026-12-01)
 
 - Wrong: no frames were written ("no screenshot file at ..."). BeamNG 0.40 takes screenshots through its

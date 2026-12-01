@@ -47,4 +47,41 @@ function S.profile_follows_the_road_not_the_overpass()
   if not savedVec then vec3 = nil end
 end
 
+-- v1 test feedback: "cars jumping up and down, in and out of the ground". The per-car ray alternates between the
+-- road mesh and the terrain 0.5 m under it, and some rays miss: the drawn height must stay steady. Past the end
+-- of the profile a car keeps the nearest profile height instead of dropping to the line height 30 m below.
+function S.car_height_is_steady()
+  local saved = rawget(_G, 'be')
+  local savedVec = rawget(_G, 'vec3')
+  local n = 0
+  be = { getSurfaceHeightBelow = function(_, p)
+    n = n + 1
+    if n % 3 == 0 then return -1e10 end
+    return roadZ(p.y) - ((n % 2 == 0) and 0.5 or 0)
+  end }
+  if not savedVec then vec3 = function(x, y, z) return { x = x, y = y, z = z } end end
+  local pts = {}
+  for k = 0, 40 do pts[#pts + 1] = { 0, k * 50, 0.04 * k * 50 - 30 } end
+  local cw = { id = 'NB', line = geo.polyline(pts) }
+  ground.reset()
+  local i0 = ground.seed(cw, 500, roadZ(500), 0)
+  ground.update(cw, i0, 400, 400, 0, 1000)
+  local car = { s = 700, len = 4.6 }
+  local last, worst = nil, 0
+  for f = 1, 200 do
+    car.s = 700 + f * 0.5
+    local x, y = geo.sample(cw.line, car.s, 0)
+    local z = ground.carZ(cw, car, x, y, 0, f % 5 == 0) - roadZ(y)
+    if last then worst = math.max(worst, math.abs(z - last)) end
+    last = z
+  end
+  T.ok(worst < 0.25, string.format('height above the road changes at most %.2f m between frames', worst))
+  -- past the profile's far end (it reaches s 900): the nearest sample, not the line height (30 m low)
+  car.s = 1000
+  local zEnd = ground.carZ(cw, car, 0, 1000, roadZ(1000) - 30, false)
+  T.ok(math.abs(zEnd - roadZ(900)) < 2, string.format('past the end: %.1f (road at the end %.1f)', zEnd, roadZ(900)))
+  be = saved
+  if not savedVec then vec3 = nil end
+end
+
 return S
