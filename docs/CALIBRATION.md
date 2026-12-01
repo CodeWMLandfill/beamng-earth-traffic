@@ -163,6 +163,30 @@ was fully clear with empty ramp and entry queues at 03:00 on both simulated days
 midnight had the same 18:00 jam as one with a whole previous day (30/24, 32/19, 71/71 slow cells). In every batch,
 1.5 h loses most of the 19:00-20:00 jams. Regression test: `test_macro.auto_warm_start_matches_a_full_day`.
 
+## Stop-and-go waves (micro model)
+
+Real queues pulse. NGSIM US-101 (07:50-08:05, traffic-lab): waves run upstream at 21 km/h (IQR 20-22); per lane the
+speed swings between ~20-38 km/h (10th percentile) and 52-60 km/h (90th) with periods of 2-6 min. PeMS's 5-minute
+counts cannot resolve waves this short, so NGSIM is the reference.
+
+The mod's micro model already shared traffic-lab's IDM, MOBIL, zipper and courtesy rules and its IDM settings, but
+not the two things that make waves: the reaction delay (traffic-lab fitted 0.7 s to the NGSIM wave speed) with
+Human Driver Model anticipation, and per-driver settings from the NGSIM pool. Both are in now (`config.v.reaction_s`,
+`anticipation`, `driverPool`). traffic-lab's freeway case (3 lanes, on-ramp 700 veh/h, demand up to 6000 veh/h),
+run in the mod's own model over a 5 km micro window:
+
+| | wave speed | slow phase (p10) | go phase (p90) | period |
+|---|---|---|---|---|
+| NGSIM US-101 | -21 km/h | 19-38 km/h per lane | 52-60 km/h | 2-6 min |
+| mod before (no delay, one IDM setting) | -17 km/h, 1-4 pairs | 33 km/h | 75 km/h | 4 min |
+| mod now | -24 / -27 km/h | 13 / 14 km/h | 57 / 60 km/h | 4 / 11 min |
+
+Waves are a little fast and the slow phases a little deeper than US-101's (a mild 15 minutes of data); the regression
+test `test_waves.queue_behind_a_merge_runs_in_waves` requires 14-32 km/h and slow phases under 30 km/h. At 1700-2000
+veh/h/lane with no bottleneck the window does not jam on its own (same as before). The macro model is unchanged:
+the waves live in the micro window round the player (and its puppets and real cars); far traffic drawn from macro
+cells is still a smooth queue. Cost: ~3 us per car per micro step (was ~2.3), 200 cars at 5 Hz = 0.003 ms a frame.
+
 ## Not tested in game
 
 - The warm-start hitch on load: offline 0.1-0.3 s for two 20 km carriageways at worst; in game unknown. Moving the

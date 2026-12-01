@@ -246,6 +246,8 @@ function S.stream_moves_the_window_and_keeps_the_traffic()
       poses[c] = { x, y, id }
     end
   end
+  -- cars that crossed the window edges since the last macro step are booked into the cells first (the move does it)
+  for _, id in ipairs(cor.order) do micro.settleFlux(W.mic[id], W.mac[id]) end
   beforeA = vehIn(W, cor, 'A', s0, pack.us.s1)
   local bA = model.balance(W, 'A')
   local ncor = localCor(job.pack)

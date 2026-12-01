@@ -214,8 +214,9 @@ function M.update(W, dt, env)
         local sc = env.centre and env.centre[id]
         if sc then
           local opp = env.playerCw and env.playerCw ~= id
-          local ahead = opp and v.opposingWindow_m or v.window_m
-          local behind = opp and v.opposingWindow_m or v.windowBehind_m
+          local rs = config.rangeScale()
+          local ahead = (opp and v.opposingWindow_m or v.window_m) * rs
+          local behind = (opp and v.opposingWindow_m or v.windowBehind_m) * rs
           micro.setWindow(ms, st, sc, ahead, behind, nil,
             { playerS = env.playerS and env.playerS[id], onRemove = env.onRemove, canSpawnAt = env.canSpawnAt })
           micro.step(ms, st, mdt, { playerS = env.playerS and env.playerS[id], onRemove = env.onRemove,

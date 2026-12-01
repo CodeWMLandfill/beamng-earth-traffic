@@ -78,7 +78,7 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
   if config.t.freezeImpostors then t = M.frozenT or t else M.frozenT = t end
   local cap = config.impostorBudget()
   if M.stats.softCap then cap = math.min(cap, M.stats.softCap) end
-  local range = night and v.impostorRangeNight_m or v.impostorRangeDay_m
+  local range = (night and v.impostorRangeNight_m or v.impostorRangeDay_m) * config.rangeScale()
   local t0 = world.now()
   local drawn, cells = 0, 0
   local dtPhase = math.max(0, math.min(1, t - (M.lastT or t)))

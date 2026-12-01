@@ -89,6 +89,10 @@ M.v = {
   opposingWindow_m = 450,
   v0_ms = 30, T_s = 1.2, s0_m = 2.9, a_ms2 = 1.3, b_ms2 = 1.6, delta = 4,
   heterogeneity = 0.15,
+  driverPool = true,              -- each car drives like one real NGSIM driver (driverpool.lua), as traffic-lab does
+  reaction_s = 0.7,               -- reaction delay on acceleration (traffic-lab fit to the NGSIM wave speed: -22.7 km/h)
+  edgeSlow = 0.8,                 -- the micro window's first cars follow the macro road ahead when it is under this x vf
+  anticipation = 1.0,             -- 0..1: drivers make up for the delay by looking ahead (Human Driver Model)
   politeness = 0.3, lcThreshold = 0.25, passThreshold = 0.6, bSafe_ms2 = 4.0, keepRight = 0.1,
   courtesy = 0.6,                 -- share of drivers who open a gap for a merging car
   zipperRange_m = 250,            -- forced merges start this far before a blockage
@@ -169,7 +173,7 @@ M.t = {
   noPromotions = false, noDemotions = false, freezeRoutes = false, freezeImpostors = false,
   isolate = 'none',              -- 'none' | 'real' | 'puppets' | 'impostors' | 'macro'
   forceDataTier = 0,             -- 0 = as built, 1..4 = force every link to that fallback tier
-  densityCap = true,
+  densityCap = false,             -- off (Aidan): queues next to the player keep every car; slow PCs shrink range instead
   swapSpinUp = true, swapBrakeRelease = true, swapGearMatch = true, swapFlipSpin = false,
   stepOnce = false,
   showOverlays = true,
@@ -221,6 +225,9 @@ end
 
 function M.puppetBudget() return math.floor(M.v.puppetCap * M.auto.scale + 0.5) end
 function M.impostorBudget() return math.floor(M.v.impostorCap * M.auto.scale + 0.5) end
+-- Range scale for slow frames: the micro window (the full car-following sim) and the impostor drawing range shrink
+-- with the adaptive scale, down to 40 %, instead of capping how many cars stand next to the player.
+function M.rangeScale() return math.max(0.4, M.auto.scale) end
 
 M.applyPreset('High')
 

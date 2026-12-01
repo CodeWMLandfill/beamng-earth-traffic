@@ -31,6 +31,16 @@ numbers in docs/CALIBRATION.md.
   A jump of more than 4 km still reloads. Windows snap to 200 m along the chain. Settings: `usChunk_m`,
   `usStreamMax_m`, `usPrewarmLead_m`, `usPrewarmPad_m`, `usPrewarmBudget_ms`.
 
+- **Stop-and-go waves.** The micro model is now the full traffic-lab sim: on top of the IDM + MOBIL it already
+  shared, every driver has a 0.7 s reaction delay made up for by looking ahead (Human Driver Model), a hard brake
+  goes through at once, and each car drives like one of 138 real NGSIM US-101 drivers (`driverpool.lua`). A queue
+  now pulses: waves run upstream at 18-27 km/h (NGSIM 21), slow phases ~11-14 km/h, go phases 45-60 km/h, period
+  about 4-11 min. Without the delay the same queue was one steady crawl (no slow phase under 30 km/h).
+  The micro window's front cars now follow a slow macro road ahead of the window (before, they drove off at 80 km/h
+  into a 2 km/h macro queue). The density cap next to the player is off; slow PCs shrink the micro window and the
+  impostor range (down to 40 %) instead. Real (soft-body) cars stay at 10. The macro model is unchanged, so the
+  calibrated jam lengths and durations hold.
+
 ## 0.5.1 (swap choice follows the motion vector, 2026-12-01)
 
 Which model cars become real (soft-body) cars now follows where the player is **moving**, not where the car is

@@ -143,11 +143,16 @@ end
 M.laneOK = laneOK
 
 -- acceleration of driver d placed in lane at s with speed v
-local function accIn(ms, d, lane, s, v, by)
+local function accIn(ms, d, lane, s, v, by, anticipate)
   local v0 = v0At(ms, d)
   local lead = neigh(by[lane], s, d)
   local gap, vl
-  if lead then gap, vl = lead.s - lead.len - s, lead.v end
+  if lead then gap, vl = lead.s - lead.len - s, lead.v
+  elseif ms.edgeV and ms.sB and lane >= 0 then
+    -- past the window's downstream end the road is macro cells: when they are slow (a queue the window runs into),
+    -- the first car of each lane follows a stand-in car that keeps their speed, at the gap a driver keeps at it
+    gap, vl = ms.sB - s + d.s0 + ms.edgeV * d.T, ms.edgeV
+  end
   -- obstacles: blocks, the end of a dropped lane, the end of an on-ramp acceleration lane
   local b = blockAhead(ms, lane, s, 1e9)
   if b then local so = max(b.s0, s + 0.5) - s; if not gap or so < gap then gap, vl = so, 0 end end
@@ -158,6 +163,15 @@ local function accIn(ms, d, lane, s, v, by)
     if r and r.kind == 'on' and s > r.s + r.length - 120 then
       local so = r.s + r.length - s
       if not gap or so < gap then gap, vl = max(so, 0.5), 0 end
+    end
+  end
+  if anticipate and gap then
+    -- reaction delay, made up for by looking ahead (Human Driver Model; traffic-lab sim.js): the driver acts on the
+    -- gap and own speed it expects one delay from now
+    local tau = config.v.reaction_s * config.v.anticipation
+    if tau > 0 then
+      gap = max(0.1, gap - (v - (vl or 0)) * tau)
+      v = max(0, v + (d.acc or 0) * tau)
     end
   end
   local acc = idm(d, v, gap, vl or 0, v0)
@@ -524,11 +538,28 @@ function M.step(ms, st, dt, env)
     end
   end
   -- accelerations
+  -- the macro road past the window's end: its speed when it is slow (the queue the window runs into)
+  ms.edgeV = nil
+  if st and ms.wb and ms.wb < cw.cells.n then
+    local j = ms.wb + 1
+    if st.v[j] < v.edgeSlow * cw.cells.vf[j] then ms.edgeV = st.v[j] end
+  end
+  -- accelerations, applied after the reaction delay (traffic-lab sim.js: a queue of commands per driver). A hard
+  -- brake (< -3 m/s^2) goes through at once: humans brake by reflex, and the delay must not cause a crash.
   local noise = v.noise_ms2
+  local nDelay = floor(v.reaction_s / dt + 0.5)
   for _, d in ipairs(ms.cars) do
     if not d.pinned then
-      local a = accIn(ms, d, d.lane, d.s, d.v, by) + noise * ms.r.normal() * sqrt(0.2 / dt)
-      d.accCmd = a
+      local a = accIn(ms, d, d.lane, d.s, d.v, by, true) + noise * ms.r.normal() * sqrt(0.2 / dt)
+      local cmd = a
+      if nDelay > 0 then
+        local q = d.accQ
+        if not q then q = {}; d.accQ = q end
+        q[#q + 1] = a
+        if #q > nDelay then cmd = table.remove(q, 1) end
+        if a < -3 and cmd > a then cmd = a end
+      end
+      d.accCmd = cmd
     end
   end
   -- integrate
