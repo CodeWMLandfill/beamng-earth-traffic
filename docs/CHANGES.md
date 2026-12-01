@@ -1,5 +1,23 @@
 # Changes
 
+## 0.5.0 (combined build, 2026-12-01)
+
+One build with everything from the open 0.4 to 0.4.1 work, plus a master switch:
+
+- **0.4 / 0.4.1** (PR #4): real cars no longer turn toward bridge nodes, impostors stop flashing, swaps pick a gear
+  for the speed, swap yaw guard, watchdog re-park loop fixed. Details below.
+- **Lookalike car models** (PR #5): puppets and impostors use hand-built lookalikes of the stock traffic cars
+  (11 variants, `tools/make_meshes.py`), debug window > Models tab. Config > Switches `puppetLodShapes` (off by
+  default) and `impostorShapes`. See [CAR_MODELS.md](CAR_MODELS.md).
+- **All-US highway data** (PR #6): `tools/build_us.py --state XX` builds every motorway in a state; the mod loads the
+  road under the player and follows it, debug window > Data tab and the quality overlay show source and grade. See
+  [US_DATA.md](US_DATA.md).
+- **New: turn the mod off completely.** The "Traffic: On/Off" UI app (UI apps menu), the *Turn the traffic mod off*
+  button on the Overview tab, or the console `hwTraffic_main.setEnabled(false)`. Off hands every car back to the
+  game's traffic, removes the puppets, drops the corridor and stops all per-frame work: no debug window, overlays,
+  impostors or auto-loading. The choice is saved in `settings/hwTraffic/config.json`, so it stays off after a
+  restart until turned back on (`hwTraffic_main.setEnabled(true)` or the app).
+
 ## 0.4.1-v1test
 
 - **Cars swinging round 90 degrees right after a swap** (Aidan's video): the swap told the car to select gear 1 at

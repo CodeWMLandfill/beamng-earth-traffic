@@ -39,6 +39,7 @@ mod/                              Everything shipped in the mod zip
   lua/vehicle/extensions/         Vehicle-side Lua (hwTrafficVE.lua)
   scripts/hwTraffic/modScript.lua Loads the mod
   ui/modules/apps/hwTrafficReportBug/  The in-game "Report a bug" button
+  ui/modules/apps/hwTrafficOnOff/      The "Traffic: On/Off" master switch (main.setEnabled)
 tests/lua/                        Lua tests (test_*.lua) and engine stubs
 tests/py/                         Python tests (corridor builder)
 tests/golden/                     Golden data for trace tests

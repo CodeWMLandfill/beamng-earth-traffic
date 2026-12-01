@@ -1,0 +1,9 @@
+{
+  "name": "Traffic: On/Off",
+  "author": "DeRamp",
+  "description": "Turns the highway traffic mod on or off. Off hands the traffic back to the game and stops the mod completely; the choice is remembered.",
+  "directive": "hwTrafficOnOff",
+  "domElement": "<hw-traffic-on-off></hw-traffic-on-off>",
+  "css": { "width": "170px", "height": "44px", "top": "170px", "right": "10px" },
+  "types": ["ui.apps.categories.debug"]
+}

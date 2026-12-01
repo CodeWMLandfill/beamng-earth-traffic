@@ -103,6 +103,9 @@ end
 
 local function overview(S, main)
   local f = diag.frame
+  if im.Button('Turn the traffic mod off') then main.setEnabled(false); return end
+  im.SameLine()
+  txt('(hands the traffic back to the game and stops everything; the "Traffic: On/Off" app turns it back on)')
   ctxt(S.W and GREEN or YELLOW, 'Status: ' .. tostring(S.status))
   if S.W then
     local h = model.hour(S.W)

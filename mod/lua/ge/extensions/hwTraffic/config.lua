@@ -2,7 +2,13 @@
 -- change all of them. Values follow the v1 plan (Traffic mod v1: programming plan, 2026-12-01).
 local M = {}
 
-M.VERSION = '0.4.1-v1test'
+M.VERSION = '0.5.0'
+
+-- Master switch. false = the mod does nothing at all: no corridor, no model, no swaps, no puppets or impostors, no
+-- debug window or overlays, and the game's own traffic is left alone. Saved in config.json, so it stays off across
+-- restarts. Change it with main.setEnabled (the "Traffic: On/Off" UI app, the Overview tab, or the console:
+-- hwTraffic_main.setEnabled(false/true)), not by writing it directly: turning off has to hand the traffic back.
+M.modEnabled = true
 
 -- Tunables. Units in the names: _s seconds, _m metres, _ms m/s (speeds) unless noted, _kmh, _vkl (veh/km/lane).
 M.v = {

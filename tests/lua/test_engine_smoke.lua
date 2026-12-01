@@ -182,6 +182,31 @@ function S.main_runs_on_fake_engine()
     T.ok(sawNight and camObj.autoExposure == true and camObj.manualEV == 9, 'manual night exposure used, then put back')
     scenetree.findObject = savedFind
   end
+  -- master switch: off hands the traffic back, drops the corridor and puppets and stops all per-frame work (saved);
+  -- on again works as a fresh start
+  do
+    T.ok(real.taken and main.S.W, 'traffic taken over before the switch')
+    local writes0 = E.calls.jsonWrite or 0
+    T.eq(main.setEnabled(false), false, 'switched off')
+    T.ok(not main.isEnabled() and config.modEnabled == false, 'master switch off')
+    T.ok(not real.taken and #real.pool == 0, 'traffic handed back to the game')
+    T.ok(main.S.W == nil and main.S.cor == nil, 'corridor and model dropped')
+    T.eq(puppets.stats.objects, 0, 'puppets removed')
+    T.ok((E.calls.jsonWrite or 0) > writes0, 'choice saved')
+    E.spawnTraffic(3)
+    local draws0, moves0, frame0 = E.calls.draw or 0, E.calls.setPosRot or 0, main.S.frame
+    for _ = 1, 120 do E.frame = E.frame + 1; main.onUpdate(E.dt, E.dt, E.dt) end
+    T.eq(main.S.frame, frame0, 'no frames run while off')
+    T.eq(E.calls.draw or 0, draws0, 'nothing drawn while off')
+    T.eq(E.calls.setPosRot or 0, moves0, 'nothing moved while off')
+    T.ok(not real.taken, 'new game traffic left alone while off')
+    T.eq(main.setEnabled(true), true, 'switched on')
+    T.ok(main.buildHere(8000, 3000), 'corridor builds again after switching on')
+    for _ = 1, 120 do E.frame = E.frame + 1; main.onUpdate(E.dt, E.dt, E.dt) end
+    T.ok(main.S.frame > frame0, 'frames run again')
+    T.eq(main.toggleEnabled(), false, 'toggle turns it off')
+    T.eq(main.toggleEnabled(), true, 'toggle turns it on')
+  end
   main.releaseTraffic()
   T.ok(not real.taken, 'released')
   setmetatable(_G, nil)

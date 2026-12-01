@@ -51,6 +51,14 @@ OSM gap or an express-lane split cut the corridor short; send me the output.
 volumes, TMAS profiles, detector feeds), and the mod then loads the road under you wherever you drive. The debug
 window's **Data** tab shows the source and quality grade of the road you are on. See [US_DATA.md](US_DATA.md).
 
+## 2c. Turning the mod off
+
+Add the **Traffic: On/Off** app from the UI apps menu. Clicking it turns the mod off completely (the game's own
+traffic comes back as normal, nothing of the mod runs) and on again; the choice is remembered across restarts. The
+same switch is the *Turn the traffic mod off* button on the debug window's Overview tab, or the console
+`hwTraffic_main.setEnabled(false)` / `hwTraffic_main.setEnabled(true)`. To remove the mod entirely, disable or
+delete it in the game's Mods screen.
+
 ## 3. First start
 
 1. Start the game and load the **BeamNG.Earth** level, teleport to I-405 in Bellevue (near I-90).

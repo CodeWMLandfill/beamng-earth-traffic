@@ -399,7 +399,7 @@ local function tryAutoLoad()
 end
 
 function M.onUpdate(dtReal, dtSim, dtRaw)
-  if not S.alive then return end
+  if not S.alive or not config.modEnabled then return end
   lazy()
   local t = world.now()
   if S.lastFrameT then S.frameMs = (t - S.lastFrameT) * 1000 end
@@ -443,6 +443,27 @@ local function teardown()
 end
 
 function M.onClientEndMission() teardown(); S.cor, S.W = nil, nil; S.status = 'level unloaded' end
+
+-- Master switch (config.modEnabled). Off: hand every car back to the game's traffic, remove our puppets, drop the
+-- corridor and model, and stop all per-frame work (onUpdate returns at once). On: the next frames load the road under
+-- the player again as on a fresh start. The choice is saved to config.json.
+function M.isEnabled() return config.modEnabled and true or false end
+function M.setEnabled(on)
+  on = on and true or false
+  if on == config.modEnabled then return on end
+  if not on then
+    teardown()
+    S.cor, S.W, S.T, S.player, S.puppetSet, S.playerCw, S.onCorridor = nil, nil, tiers.new(), nil, {}, nil, false
+  end
+  config.modEnabled = on
+  S.autoTried, S.usFollowT, S.usOffT = 0, nil, nil
+  msg(on and 'traffic mod on' or 'traffic mod off (turn it back on with the "Traffic: On/Off" app or hwTraffic_main.setEnabled(true))')
+  diag.event('modEnabled', { on = on })
+  M.saveConfig(true)
+  world.flush()
+  return on
+end
+function M.toggleEnabled() return M.setEnabled(not config.modEnabled) end
 function M.onExtensionUnloaded() teardown(); world.closeFiles() end
 
 function M.onExtensionLoaded()
@@ -452,16 +473,19 @@ function M.onExtensionLoaded()
   -- user overrides saved from the debug window
   local saved = world.readJson(world.userPath('config.json'))
   if type(saved) == 'table' then
+    if saved.modEnabled == false then config.modEnabled = false end
     if saved.preset then config.applyPreset(saved.preset) end
     for k, v in pairs(saved.v or {}) do if config.v[k] ~= nil and type(v) == type(config.v[k]) then config.v[k] = v end end
     for k, v in pairs(saved.t or {}) do if config.t[k] ~= nil and type(v) == type(config.t[k]) then config.t[k] = v end end
   end
-  diag.log('I', 'main', 'hwTraffic %s loaded', config.VERSION)
+  diag.log('I', 'main', 'hwTraffic %s loaded%s', config.VERSION, config.modEnabled and '' or ' (switched off)')
+  if not config.modEnabled then S.status = 'traffic mod off' end
 end
 
-function M.saveConfig()
-  local ok = world.writeJson(world.userPath('config.json'), { preset = config.preset, v = config.v, t = config.t })
-  msg(ok and 'settings saved' or 'could not save settings')
+function M.saveConfig(quiet)
+  local ok = world.writeJson(world.userPath('config.json'),
+    { modEnabled = config.modEnabled, preset = config.preset, v = config.v, t = config.t })
+  if not quiet or not ok then msg(ok and 'settings saved' or 'could not save settings') end
 end
 
 -- console helpers
