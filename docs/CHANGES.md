@@ -1,5 +1,19 @@
 # Changes
 
+## 0.4.1-v1test
+
+- **Cars swinging round 90 degrees right after a swap** (Aidan's video): the swap told the car to select gear 1 at
+  motorway speed. The engine braking locked the driven wheels and rear-drive cars slid round sideways; front-drive
+  and automatic cars mostly did not, so it looked like "only some cars". The car now picks a gear for its speed
+  (`hwTrafficVE.gearFor`) and its own shifting takes over.
+- **Swap yaw guard:** a car that turns more than `swapYawLimit_deg` (25) off the road in its first 2 s is put back on
+  its lane centre, heading along the road at the model speed, and primed again; after `swapYawRetries` (2) it goes
+  back to a puppet. Counted as "swap slews" in the Tiers tab, logged as `swapYaw` events.
+- **Watchdog loop:** parked cars were re-parked every second because the watchdog compared them with the graveyard
+  spot they never reached. It now compares with where the car actually sits after parking.
+- Retest: drive past traffic at speed for a few minutes; no car should turn across the lanes after it becomes real.
+  The Tiers tab "swap slews" count should stay near 0 (each one is a rescue, not a crash).
+
 ## 0.4.0 (real cars turning 90 degrees, impostors flashing, 2026-12-01)
 
 **Real cars turning 90 degrees (real.lua).** The AI route was built from the road-graph node nearest to points on our

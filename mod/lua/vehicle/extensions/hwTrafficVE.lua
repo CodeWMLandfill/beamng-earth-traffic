@@ -75,6 +75,31 @@ local function spinWheels(speed, flip)
   return done
 end
 
+-- Gear for a car that lands rolling at `speed` m/s. v0.3 always asked for gear 1: at motorway speed that is far
+-- over the rev limit and the engine braking locks the driven wheels; rear-drive cars then slide round 90 degrees
+-- right after the swap (Aidan's video, 0.4.1). Pick a gear by speed out of the gearbox's forward gears instead
+-- (top gear from 30 m/s), and let the car's own shifting take over from there. nil = leave the gear alone.
+function M.gearFor(speed)
+  local n
+  local ok = pcall(function()
+    local gb = powertrain and powertrain.getDevice and powertrain.getDevice('gearbox')
+    if gb then
+      n = tonumber(gb.maxGearIndex)
+      if not n and type(gb.gearRatios) == 'table' then
+        n = 0
+        for k in pairs(gb.gearRatios) do if tonumber(k) and k > n then n = k end end
+      end
+    end
+  end)
+  if not ok or not n or n < 1 then return nil end
+  return M.gearIndexFor(speed, n)
+end
+
+function M.gearIndexFor(speed, nGears)
+  local g = math.ceil(nGears * math.max(0, speed) / 30)
+  return math.max(1, math.min(nGears, g))
+end
+
 function M.prime(speed, gear, flip, spin, brake)
   primeLog = {}
   local function try(name, fn)
@@ -86,7 +111,13 @@ function M.prime(speed, gear, flip, spin, brake)
     try('brake', function() input.event('brake', 0, FILTER_DIRECT); return true end)
   end
   if gear then
-    try('gear', function() controller.mainController.shiftToGearIndex(gear); return gear end)
+    try('gear', function()
+      local g = gear
+      if g == 'match' then g = M.gearFor(speed) end
+      if not g then return 'skip' end
+      controller.mainController.shiftToGearIndex(g)
+      return g
+    end)
   end
   if spin ~= false and speed > 0.5 then
     try('wheels', function() return spinWheels(speed, flip) end)

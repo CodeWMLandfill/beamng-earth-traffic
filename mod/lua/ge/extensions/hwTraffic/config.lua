@@ -2,7 +2,7 @@
 -- change all of them. Values follow the v1 plan (Traffic mod v1: programming plan, 2026-12-01).
 local M = {}
 
-M.VERSION = '0.4.0-v1test'
+M.VERSION = '0.4.1-v1test'
 
 -- Tunables. Units in the names: _s seconds, _m metres, _ms m/s (speeds) unless noted, _kmh, _vkl (veh/km/lane).
 M.v = {
@@ -35,6 +35,8 @@ M.v = {
   wanderLimit_m = 0.9,            -- a real car this far from its lane centre for wanderTime_s counts as wandering
   wanderTime_s = 1.0,
   turnLimit_deg = 35,             -- a real car heading this far off the road is logged as a sharp turn
+  swapYawLimit_deg = 25,          -- a just-swapped car slewing this far off the road is put back on its lane
+  swapYawRetries = 2,             -- rescues per swap before the car goes back to a puppet
   overlapPad_m = 0.4,             -- ghost-overlap box padding
 
   -- puppets (tier 2)

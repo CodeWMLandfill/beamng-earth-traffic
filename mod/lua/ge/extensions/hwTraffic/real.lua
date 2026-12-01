@@ -22,6 +22,7 @@ M.taken = false
 M.swaps = {}         -- recent swap records for the debug window (ring of 50)
 M.onBound = nil      -- function(car, entry): set by main (tiers.onPromoted, puppet release)
 M.onBindFailed = nil -- function(car, err)
+M.onSwapFailed = nil -- function(car, entry): a swapped-in car kept slewing off the road; main demotes it
 M.stats = { binds = 0, slowBinds = 0, releases = 0, failed = 0, routeCalls = 0, speedCalls = 0, lost = 0, blocked = 0,
   reparked = 0, lateTakeovers = 0, poolRemoved = 0, badNodes = 0 }
 
@@ -146,7 +147,7 @@ function M.park(e)
     veh:queueLuaCommand('ai.setMode("disabled")')
     local g = graveyard(e)
     M.teleVel(veh, g, veh:getDirectionVector(), 0, 0)
-    e.parkPos = g
+    e.parkPos = nil     -- the watchdog records where the car really is once the teleport has landed
     veh:setActive(0)
   end)
   e.state, e.since, e.car = 'parked', now(), nil
@@ -240,6 +241,14 @@ function M.bind(car, cw, poseOf)
   return M.finishBind(pick)
 end
 
+-- parking brake off, a gear that suits the speed (never gear 1 at motorway speed), wheels spun up (hwTrafficVE)
+function M.prime(veh, speed)
+  local tg = config.t
+  veh:queueLuaCommand(string.format('if hwTrafficVE then hwTrafficVE.prime(%.3f, %s, %s, %s, %s) end', speed,
+    tg.swapGearMatch and '"match"' or 'nil', tg.swapFlipSpin and 'true' or 'false', tg.swapSpinUp and 'true' or 'false',
+    tg.swapBrakeRelease and 'true' or 'false'))
+end
+
 function M.finishBind(e)
   local car, cw = e.pendingCar, e.cw
   e.pendingCar = nil
@@ -283,10 +292,7 @@ function M.finishBind(e)
     return false, err
   end
   -- prime in the same frame: parking brake off, gear, wheels spun up to rolling speed (hwTrafficVE)
-  local tg = config.t
-  veh:queueLuaCommand(string.format('if hwTrafficVE then hwTrafficVE.prime(%.3f, %s, %s, %s, %s) end', speed,
-    tg.swapGearMatch and '1' or 'nil', tg.swapFlipSpin and 'true' or 'false', tg.swapSpinUp and 'true' or 'false',
-    tg.swapBrakeRelease and 'true' or 'false'))
+  M.prime(veh, speed)
   e.state, e.car, e.since, e.routeT, e.lastSpeed = 'bound', car, now(), -1e9, nil
   e.w, e.trafficOn, e.routeKey = nil, nil, nil
   e.bindMs = t and t:stop() or nil
@@ -487,6 +493,34 @@ function M.updateBound(e, ms, by, steerNow)
     local hdx, hdy = veh:getDirectionVector().x, veh:getDirectionVector().y
     local headErr = math.deg(math.acos(math.max(-1, math.min(1, (hdx * ck.dx + hdy * ck.dy) / math.max(1e-6, math.sqrt(hdx * hdx + hdy * hdy))))))
     ck.maxHeadErr = math.max(ck.maxHeadErr or 0, headErr)
+    -- swap yaw guard (0.4.1): a car that slews more than swapYawLimit_deg off the road in its first 2 s (Aidan's
+    -- video: cars swung round 90 degrees right after the swap) is put back on its lane centre, heading along the
+    -- road at the model speed, and primed again. At most swapYawRetries times; then it goes back to a puppet.
+    local roadErr = math.deg(math.acos(math.max(-1, math.min(1, (hdx * dx + hdy * dy) / math.max(1e-6, math.sqrt(hdx * hdx + hdy * hdy))))))
+    if roadErr > config.v.swapYawLimit_deg and ck.frames > 1 then
+      ck.rescues = (ck.rescues or 0) + 1
+      M.stats.swapYaw = (M.stats.swapYaw or 0) + 1
+      diag.log('W', 'real', 'car %d slewed %.0f deg off the road %.2f s after the swap (rescue %d)', e.vid, roadErr,
+        now() - ck.t0, ck.rescues)
+      diag.event('swapYaw', { vid = e.vid, deg = roadErr, t = now() - ck.t0, s = s, lat = lat, v = car.v,
+        rescue = ck.rescues })
+      if ck.rescues > config.v.swapYawRetries then
+        e.check = nil
+        if M.onSwapFailed then M.onSwapFailed(car, e) end
+        return true
+      end
+      local laneLat = micro.laneLat(cw, math.max(0, car.lane or 0), s)
+      local x, y, _, tdx, tdy = geo.sample(cw.line, s, laneLat)
+      local zp = ground.at(cw, s)
+      local g = zp and (ground.probe(x, y, zp, 1.5, 1.5) or zp) or c.z
+      local okT = pcall(M.teleVel, veh, vec3(x, y, g), vec3(tdx, tdy, 0):normalized(), car.v, e.clear)
+      if okT then
+        M.prime(veh, car.v)
+        ck.dx, ck.dy, ck.t0, ck.settled, ck.frames = tdx, tdy, now(), nil, 0
+        e.routeKey = nil
+        M.route(e, cw, true)
+      end
+    end
     if not ck.settled and math.abs(vAlong - ck.v) < 0.7 then ck.settled = now() - ck.t0 end
     if now() - ck.t0 > 2 then
       local rec = M.swaps[#M.swaps]
@@ -522,6 +556,10 @@ local function watchdog(t)
       if veh then
         local okA, active = pcall(function() return veh:getActive() end)
         local p = veh:getPosition()
+        -- v0.4 compared against the graveyard spot it asked for, but an inactive car may not take that teleport,
+        -- so three cars were "moved" and re-parked every second (Aidan's beamng.log). Now the reference is where
+        -- the car actually sits half a second after parking.
+        if not e.parkPos and t - (e.since or t) > 0.5 then e.parkPos = vec3(p.x, p.y, p.z) end
         local moved = e.parkPos and ((p.x - e.parkPos.x) ^ 2 + (p.y - e.parkPos.y) ^ 2) > 50 * 50
         if (okA and active) or moved then
           M.stats.reparked = M.stats.reparked + 1

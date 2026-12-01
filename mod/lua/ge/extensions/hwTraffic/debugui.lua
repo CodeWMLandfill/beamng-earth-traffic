@@ -171,9 +171,9 @@ local function tiersTab(S)
   local rs = real.stats
   local why = {}
   for k, n in pairs(real.badWhy or {}) do why[#why + 1] = k .. ' ' .. n end
-  ctxt(((rs.turns or 0) > 0) and RED or GREEN, string.format(
-    'Real cars: sharp turns %d   lane wander episodes %d   drive mode %s   route nodes rejected: %s',
-    rs.turns or 0, rs.wander or 0, tostring(config.t.realDrive), #why > 0 and table.concat(why, ', ') or 'none'))
+  ctxt(((rs.turns or 0) + (rs.swapYaw or 0) > 0) and RED or GREEN, string.format(
+    'Real cars: swap slews %d   sharp turns %d   lane wander episodes %d   drive mode %s   route nodes rejected: %s',
+    rs.swapYaw or 0, rs.turns or 0, rs.wander or 0, tostring(config.t.realDrive), #why > 0 and table.concat(why, ', ') or 'none'))
   if table_('real', 12, { 'vid', 'car', 'state', 's m', 'lane', 'km/h', 'reach s', 'route', 'lane err m', 'lc/min',
     'wander', 'turns' }) then
     for _, e in ipairs(real.pool) do

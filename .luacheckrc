@@ -10,7 +10,7 @@ read_globals = {
   -- used by the feedback button (hwTraffic/feedback.lua)
   'core_levels', 'getMissionFilename', 'readFile', 'openWebBrowser', 'beamng_version', 'beamng_versionb',
   -- vehicle Lua
-  'obj', 'v', 'wheels', 'electrics', 'input', 'controller', 'ai', 'physicsFPS', 'FILTER_DIRECT',
+  'obj', 'v', 'wheels', 'electrics', 'input', 'controller', 'powertrain', 'ai', 'physicsFPS', 'FILTER_DIRECT',
 }
 globals = { 'os' }
 files['tests/lua'] = { globals = { 'T', 'HW_ROOT', 'vec3', 'quat', 'quatFromDir', 'float3', 'ColorF', 'ColorI', 'String',

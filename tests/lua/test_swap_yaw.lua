@@ -1,0 +1,91 @@
+-- 0.4.1: cars swung round 90 degrees right after a swap (Aidan's video). The swap asked for gear 1 at motorway speed
+-- (engine braking locked the driven wheels), and nothing caught a car that slewed in its first 2 s. Also the
+-- watchdog re-parked the same parked cars every second.
+local S = {}
+
+local function setup()
+  local E = require('engine_stub')
+  local config = require('hwTraffic/config')
+  local model = require('hwTraffic/model')
+  local corridor = require('hwTraffic/corridor')
+  local real = require('hwTraffic/real')
+  local cw = T.straightCorridor(8000, 3, {})
+  local cor = corridor.new('yaw', 'yaw')
+  corridor.add(cor, cw)
+  local W = model.new(cor, { hour = 3, seed = 1 })
+  local ms = W.mic[cw.id]
+  -- the line runs along +x; the car sits in lane 1 at s 2000
+  local lat = require('hwTraffic/micro').laneLat(cw, 1, 2000)
+  local veh = E.newVehicle(vec3(2000, -lat, 0.5), vec3(1, 0, 0), 27)
+  local car = { id = 9001, s = 2002.3, len = 4.6, lane = 1, v = 27, v0f = 1 }
+  local e = { vid = veh.id, car = car, state = 'bound', since = 0, routeT = -1e9,
+    check = { t0 = require('hwTraffic/world').now(), v = 27, x = 2000, y = -lat, dx = 1, dy = 0, frames = 3 } }
+  real.byVid[veh.id] = e
+  return E, config, real, ms, veh, e, car
+end
+
+function S.swap_prime_matches_gear_to_speed()
+  local real = require('hwTraffic/real')
+  local E = require('engine_stub')
+  local config = require('hwTraffic/config')
+  config.t.swapGearMatch = true
+  local veh = E.newVehicle(vec3(0, 0, 0), vec3(1, 0, 0), 0)
+  real.prime(veh, 29)
+  local cmd = veh.cmds[#veh.cmds]
+  T.ok(cmd:find('prime%(29%.000, "match"'), 'gear picked by speed in the car: ' .. cmd)
+  T.ok(not cmd:find('prime%([%d%.]+, 1,'), 'never gear 1 at speed')
+end
+
+function S.gear_index_for_speed()
+  local src = T.readFile('mod/lua/vehicle/extensions/hwTrafficVE.lua')
+  local VE = assert(loadstring(src))()
+  T.eq(VE.gearIndexFor(30, 6), 6, 'top gear at 108 km/h')
+  T.eq(VE.gearIndexFor(2, 6), 1, 'first gear crawling')
+  T.eq(VE.gearIndexFor(15, 8), 4, 'middle gear at 54 km/h')
+end
+
+function S.slewing_car_is_put_back_then_demoted()
+  local E, config, real, ms, veh, e, car = setup()
+  local failed
+  real.onSwapFailed = function(c) failed = c end
+  local by = require('hwTraffic/micro').sortLanes(ms)
+  real.updateBound(e, ms, by, false)
+  T.eq(real.stats.swapYaw or 0, 0, 'a car heading along the road is left alone')
+  local tp0 = E.calls.teleport or 0
+  veh.dir = vec3(0, 1, 0)                                  -- swung round 90 degrees
+  e.check.frames = 3
+  real.updateBound(e, ms, by, false)
+  T.eq(real.stats.swapYaw, 1, 'slew detected')
+  T.eq((E.calls.teleport or 0) - tp0, 1, 'car put back on its lane')
+  T.ok(math.abs(veh.dir.x) > 0.99, string.format('heading along the road again (%.2f, %.2f)', veh.dir.x, veh.dir.y))
+  local primed = false
+  for _, c in ipairs(veh.cmds) do if c:find('hwTrafficVE.prime') then primed = true end end
+  T.ok(primed, 'primed again after the rescue')
+  for _ = 1, config.v.swapYawRetries do
+    veh.dir = vec3(0, 1, 0); e.check.frames = 3
+    real.updateBound(e, ms, by, false)
+  end
+  T.ok(failed == car, 'after the retries the car goes back to a puppet')
+  real.onSwapFailed = nil
+end
+
+function S.watchdog_does_not_repark_in_a_loop()
+  local E = require('engine_stub')
+  local real = require('hwTraffic/real')
+  local world = require('hwTraffic/world')
+  local veh = E.newVehicle(vec3(500, 500, 0), vec3(1, 0, 0), 0)
+  local e = { vid = veh.id, state = 'parked', since = world.now() - 5 }
+  local pool, byVid = real.pool, real.byVid
+  real.pool, real.byVid = { e }, { [veh.id] = e }
+  veh.active = false
+  local n0 = real.stats.reparked
+  -- the car never reached the graveyard spot (inactive cars may not take the teleport)
+  for _ = 1, 5 do real.watchT = -1e9; real.update(0) end
+  T.eq(real.stats.reparked - n0, 0, 'no re-park when the parked car simply stays where it is')
+  veh.pos = vec3(5000, 500, 0)                             -- now the game really moves it
+  real.watchT = -1e9; real.update(0)
+  T.eq(real.stats.reparked - n0, 1, 'a real move is still caught')
+  real.pool, real.byVid = pool, byVid
+end
+
+return S

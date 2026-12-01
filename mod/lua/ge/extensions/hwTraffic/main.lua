@@ -246,6 +246,14 @@ real.onBound = function(car)
   S.puppetSet[car] = nil
   diag.event('tier', { car = car.id, to = 'real', reach = car.reachT, s = car.s })
 end
+-- a swapped-in car that kept slewing off the road (real.lua swap yaw guard): back to a puppet in its lane
+real.onSwapFailed = function(car)
+  real.unbind(car)
+  tiers.onDemoted(S.T, car, world.now())
+  car.tier = 'puppet'
+  S.puppetSet[car] = true
+  diag.event('tier', { car = car.id, to = 'puppet', why = 'swap yaw', s = car.s })
+end
 real.onBindFailed = function(car, err)
   tiers.onPromoteFailed(S.T, car)
   diag.log('W', 'real', 'bind failed for car %d: %s', car.id, tostring(err))
