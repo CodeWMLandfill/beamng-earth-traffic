@@ -1,4 +1,4 @@
-name: Lua lint
+name: Lint and test
 
 on:
   pull_request:
@@ -17,4 +17,27 @@ jobs:
       - name: Install luacheck
         run: sudo apt-get update && sudo apt-get install -y lua-check
       - name: Run luacheck
-        run: luacheck lua/
+        run: luacheck mod/lua $( [ -d tests/lua ] && echo tests/lua )
+
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Lua tests (LuaJIT via lupa)
+        run: |
+          if [ -f tools/run_tests.py ]; then
+            pip install lupa
+            python tools/run_tests.py
+          else
+            echo "No tools/run_tests.py yet; skipping."
+          fi
+      - name: Python tests
+        run: |
+          if [ -d tests/py ]; then
+            python -m unittest discover tests/py
+          else
+            echo "No tests/py yet; skipping."
+          fi

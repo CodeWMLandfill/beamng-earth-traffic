@@ -27,8 +27,14 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install luacheck
-        run: sudo apt-get update && sudo apt-get install -y lua-check
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install luacheck and test deps
+        run: |
+          sudo apt-get update && sudo apt-get install -y lua-check
+          pip install lupa
 
       - name: Skip when there is nothing to triage
         id: count
@@ -49,7 +55,7 @@ jobs:
           # claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           claude_args: >-
             --max-turns 80
-            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(gh issue list:*),Bash(gh issue view:*),Bash(gh issue comment:*),Bash(gh issue edit:*),Bash(gh pr create:*),Bash(gh pr list:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git checkout:*),Bash(git switch:*),Bash(git add:*),Bash(git commit:*),Bash(git push origin fix/*),Bash(luacheck:*)"
+            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(gh issue list:*),Bash(gh issue view:*),Bash(gh issue comment:*),Bash(gh issue edit:*),Bash(gh pr create:*),Bash(gh pr list:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git checkout:*),Bash(git switch:*),Bash(git add:*),Bash(git commit:*),Bash(git push origin fix/*),Bash(luacheck:*),Bash(python tools/run_tests.py:*),Bash(python -m unittest:*)"
             --disallowedTools "Bash(gh pr merge:*),Bash(gh release:*),Bash(git tag:*),Bash(git push origin main*),Bash(git push --force*),Bash(curl:*),Bash(wget:*)"
           prompt: |
             You are the scheduled maintainer bot for ${{ github.repository }}.
@@ -67,7 +73,7 @@ jobs:
                   - swap `needs-triage` for `claude-fixing`
                   - git switch -c fix/issue-<N>-<short-slug> origin/main
                   - make the smallest fix; follow the conventions in CLAUDE.md
-                  - run the checks in CLAUDE.md (at least `luacheck lua/`); if they
+                  - run the checks in CLAUDE.md (luacheck, tools/run_tests.py, the Python tests); if they
                     fail and you can't fix them, don't open a PR, comment instead
                   - git push origin fix/issue-<N>-<short-slug>
                   - gh pr create --base main with a body that starts with

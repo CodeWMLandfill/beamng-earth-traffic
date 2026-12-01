@@ -32,41 +32,46 @@ by hand from the Actions tab).
 ## Layout
 
 ```
-lua/ge/extensions/          Game-engine (GE) Lua extensions
-  trafficFeedback.lua       "Report a bug": builds the prefilled issue URL
-lua/vehicle/extensions/     Vehicle-side Lua (per-car)
-ui/modules/apps/            UI apps (AngularJS directives)
-  TrafficReportBug/         The in-game "Report a bug" button
-.github/                    Issue forms, labels, workflows
+mod/                              Everything shipped in the mod zip
+  lua/ge/extensions/hwTraffic/    GE Lua modules (extension hwTraffic_main + plain modules)
+    config.lua                    config.VERSION is the mod version
+    feedback.lua                  "Report a bug": builds the prefilled issue URL (hwTraffic_feedback)
+  lua/vehicle/extensions/         Vehicle-side Lua (hwTrafficVE.lua)
+  scripts/hwTraffic/modScript.lua Loads the mod
+  ui/modules/apps/hwTrafficReportBug/  The in-game "Report a bug" button
+tests/lua/                        Lua tests (test_*.lua) and engine stubs
+tests/py/                         Python tests (corridor builder)
+tests/golden/                     Golden data for trace tests
+tools/                            make_zip.py, run_tests.py
+.github/                          Issue forms, labels, workflows
 ```
 
-The mod version lives in `lua/ge/extensions/trafficFeedback.lua` (`M.MOD_VERSION`)
-and `ui/modules/apps/TrafficReportBug/app.json`; bump both together.
+Runtime files a player can attach to a bug (in the BeamNG user folder):
+`settings/hwTraffic/logs/{log,events}.jsonl`, `settings/hwTraffic/probes/`,
+`settings/hwTraffic/recordings/`.
 
 ## Build
 
-The mod is a zip of the repo's mod folders, with `lua/` and `ui/` at the zip root:
-
 ```sh
-zip -r beamng-earth-traffic.zip lua ui -x '*.DS_Store'
+python tools/make_zip.py         # zips everything under mod/ into dist/hwTraffic.zip
 ```
 
-To try it, copy the zip (or the unzipped folders, under
-`mods/unpacked/beamng-earth-traffic/`) into the BeamNG user folder
-(`%LOCALAPPDATA%/BeamNG.drive/<version>/mods/`). Building the zip is fine;
-uploading it anywhere is not.
+To try it, copy `dist/hwTraffic.zip` into the BeamNG user folder's `mods/`
+(see docs/INSTALL.md). Building the zip is fine; uploading it anywhere is not.
 
 ## Test
 
+Run all of these before every PR (CI runs them too, `.github/workflows/lint.yml`):
+
 ```sh
-luacheck lua/            # required before every PR; CI runs it too (.github/workflows/lint.yml)
+luacheck mod/lua tests/lua       # config in .luacheckrc; declare new game globals there
+pip install lupa                 # once
+python tools/run_tests.py        # LuaJIT 2.1 via lupa, all tests/lua/test_*.lua; exit 1 on failure
+python -m unittest discover tests/py
 ```
 
-BeamNG runs LuaJIT (Lua 5.1 semantics). Game globals are declared in `.luacheckrc`;
-add new ones there rather than silencing warnings inline.
-
-Unit tests (busted) for GE modules and golden-trace tests will be added with the
-traffic code; update this section with their commands when they land.
+BeamNG runs LuaJIT (Lua 5.1 semantics). The Lua test suite has a strict-globals
+check. See docs/TESTING.md for in-game testing.
 
 In-game check for the report button: add the "Traffic: Report a bug" app in the
 UI apps menu, click it, and confirm the browser opens a bug form with the mod

@@ -1,12 +1,18 @@
--- trafficFeedback: "Report a bug" support for the traffic mod.
+-- hwTraffic_feedback: "Report a bug" support for the traffic mod.
 -- Builds a prefilled GitHub issue-form URL and opens it in the player's browser.
 -- No token or network call is involved: the player submits the issue themselves.
 
+-- luacheck: globals be core_levels getMissionFilename readFile openWebBrowser log beamng_version beamng_versionb
+
 local M = {}
 
-M.MOD_VERSION = "0.0.1"                       -- bump on every release
+-- The mod version comes from hwTraffic/config.lua (config.VERSION).
+local okConfig, config = pcall(require, 'hwTraffic/config')
+M.MOD_VERSION = (okConfig and type(config) == 'table' and config.VERSION) or "unknown"
 M.REPO = "DeRamp/beamng-earth-traffic"
-M.LOG_LINES = 40                              -- tail of beamng.log to include
+M.LOG_LINES = 40                              -- tail of the mod log / beamng.log to include
+-- The mod's own log (written by hwTraffic/diag), then the game log as a fallback.
+M.LOG_PATHS = { "/settings/hwTraffic/logs/log.jsonl", "/beamng.log", "beamng.log" }
 M.MAX_URL = 7500                              -- GitHub rejects very long URLs
 
 local function urlencode(s)
@@ -55,13 +61,13 @@ end
 
 local function readLogTail()
   if not readFile then return "" end
-  for _, path in ipairs({ "/beamng.log", "beamng.log", "/../beamng.log" }) do
+  for _, path in ipairs(M.LOG_PATHS) do
     local ok, text = pcall(readFile, path)
     if ok and type(text) == "string" and #text > 0 then
-      return lastLines(text, M.LOG_LINES)
+      return path .. ":\n" .. lastLines(text, M.LOG_LINES)
     end
   end
-  return "(could not read beamng.log)"
+  return "(could not read a log file)"
 end
 
 local function currentMap()
@@ -97,11 +103,11 @@ end
 -- Called by the UI app's button.
 function M.reportBug()
   local url = M.buildIssueUrl(M.collectInfo())
-  log("I", "trafficFeedback", "Opening bug report: " .. url:sub(1, 120) .. "...")
+  log("I", "hwTraffic_feedback", "Opening bug report: " .. url:sub(1, 120) .. "...")
   if openWebBrowser then
     openWebBrowser(url)
   else
-    log("E", "trafficFeedback", "openWebBrowser is not available; URL: " .. url)
+    log("E", "hwTraffic_feedback", "openWebBrowser is not available; URL: " .. url)
   end
 end
 

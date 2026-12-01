@@ -58,7 +58,10 @@ body:
     id: log
     attributes:
       label: Last log lines
-      description: From beamng.log (filled in automatically by the in-game button).
+      description: |
+        Filled in automatically by the in-game button. If you can, also drag these files from your
+        BeamNG user folder into a comment: `settings/hwTraffic/logs/log.jsonl`,
+        `settings/hwTraffic/logs/events.jsonl`, and any recording in `settings/hwTraffic/recordings/`.
       render: text
   - type: input
     id: reporter

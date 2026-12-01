@@ -2,7 +2,7 @@
 // mod version, map, vehicle and last log lines, then open a prefilled GitHub
 // issue form in the browser. No token is needed: the player submits it.
 angular.module('beamng.apps')
-.directive('trafficReportBug', [function () {
+.directive('hwTrafficReportBug', [function () {
   return {
     template:
       '<div style="width:100%;height:100%;display:flex;">' +
@@ -15,10 +15,10 @@ angular.module('beamng.apps')
     restrict: 'EA',
     link: function (scope) {
       scope.busy = false;
-      bngApi.engineLua('extensions.load("trafficFeedback")');
+      bngApi.engineLua('extensions.load("hwTraffic_feedback")');
       scope.report = function () {
         scope.busy = true;
-        bngApi.engineLua('extensions.trafficFeedback.reportBug()');
+        bngApi.engineLua('extensions.hwTraffic_feedback.reportBug()');
         setTimeout(function () { scope.$evalAsync(function () { scope.busy = false; }); }, 3000);
       };
     }
