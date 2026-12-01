@@ -45,6 +45,12 @@ It downloads the I-405 geometry from OpenStreetMap (Overpass), tries FHWA HPMS f
 The script prints the length, ramps found and the data tier per direction. A "chain stopped early" warning means an
 OSM gap or an express-lane split cut the corridor short; send me the output.
 
+## 2b. Any US motorway (optional)
+
+`python tools/build_us.py --state WA` builds the data for every motorway in a state (OpenStreetMap roads, FHWA HPMS
+volumes, TMAS profiles, detector feeds), and the mod then loads the road under you wherever you drive. The debug
+window's **Data** tab shows the source and quality grade of the road you are on. See [US_DATA.md](US_DATA.md).
+
 ## 3. First start
 
 1. Start the game and load the **BeamNG.Earth** level, teleport to I-405 in Bellevue (near I-90).

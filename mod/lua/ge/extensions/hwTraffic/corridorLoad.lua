@@ -8,6 +8,7 @@ local geo = require('hwTraffic/geo')
 local config = require('hwTraffic/config')
 local diag = require('hwTraffic/diag')
 local world = require('hwTraffic/world')
+local usdata = require('hwTraffic/usdata')
 
 local M = {}
 
@@ -31,6 +32,40 @@ function M.loadPack(path)
   if not cor then return nil, e2 end
   cor.path, cor.pack = path, pack
   cor.zOffset = 0
+  return cor
+end
+
+-- ------------------------------------------------------------------ all-US highway data (usdata.lua)
+local usInit = false
+local function us()
+  if not usInit then
+    usdata.init(function(path) local t = world.readJson(path); return t end)
+    usInit = true
+  end
+  return usdata
+end
+M.us = us
+
+-- forget cached US files (after copying a new build into the user folder)
+function M.usReload() usInit = false end
+
+function M.usAvailable() return us().available() end
+
+-- The motorway under the player from the US data, as a corridor: config.v.usBehind_m back, usAhead_m on, both
+-- carriageways. Needs BeamNG.Earth (its position and toGame).
+function M.loadUS()
+  local u = us()
+  if not u.available() then return nil, 'no US highway data installed (see docs/US_DATA.md)' end
+  if not world.earthReady() then return nil, 'BeamNG.Earth is not ready (load the BeamNG.Earth level first)' end
+  local p = world.pose()
+  if not p then return nil, 'BeamNG.Earth gave no position' end
+  local pack, err = u.buildPack(p.lat, p.lon, (not p.camera) and p.heading or nil,
+    { ahead = config.v.usAhead_m, behind = config.v.usBehind_m, h = p.alt and (p.alt - 1) or 0 })
+  if not pack then return nil, err end
+  local cor, e2 = corridor.fromPack(pack, function(lat, lon, h) return world.toGame(lat, lon, h) end)
+  if not cor then return nil, e2 end
+  cor.path, cor.pack, cor.us, cor.zOffset = string.format('US data %s %s', pack.us.state or '?', pack.us.chain or '?'),
+    pack, pack.us, 0
   return cor
 end
 

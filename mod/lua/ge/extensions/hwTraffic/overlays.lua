@@ -7,7 +7,9 @@
 --   routes   the corridor line ahead of each real car (where its route goes)
 --   overlap  the player's padded box and puppets that touch it
 --   replay   ghost markers from a loaded recording
+--   quality  the corridor coloured by data-quality grade (A green .. E red), a label where the data source changes
 local config = require('hwTraffic/config')
+local usdata = require('hwTraffic/usdata')
 local world = require('hwTraffic/world')
 local geo = require('hwTraffic/geo')
 local micro = require('hwTraffic/micro')
@@ -32,6 +34,44 @@ local function poseText(e)
 end
 
 local function near(cam, x, y, r) return (x - cam.x) ^ 2 + (y - cam.y) ^ 2 < r * r end
+
+local function gradeCol(g, a)
+  local c = usdata.GRADE_COLOUR[g] or { 0.6, 0.6, 0.6 }
+  return { c[1], c[2], c[3], a or 0.9 }
+end
+
+-- the corridor within 2.5 km of the camera, 1.5 m over the road, coloured by grade; a label at each data change
+function M.drawQuality(W, cam)
+  local nowYear = tonumber(os.date('%Y'))
+  for _, id in ipairs(W.cor.order) do
+    local cw = W.cor.cways[id]
+    local data = cw.spec and cw.spec.data
+    local runs = (data and data.runs and #data.runs > 0) and data.runs or { { 0, cw.line.length, -1 } }
+    for _, r in ipairs(runs) do
+      local info = r[3] >= 0 and data.infos[r[3] + 1] or usdata.infoFromDemand(cw, nowYear)
+      local col = gradeCol(info and info.grade)
+      local s1 = math.min(r[2], cw.line.length)
+      local px, py, pz
+      local s = r[1]
+      while true do
+        local x, y, z = geo.sample(cw.line, s, 0)
+        if near(cam, x, y, 2500) then
+          if px then world.drawLine(px, py, pz + 1.5, x, y, z + 1.5, col) end
+          px, py, pz = x, y, z
+          if s == r[1] and info and near(cam, x, y, 700) then
+            world.drawText(x, y, z + 4, string.format('%s %d  %s  %s%s  %s/day', info.grade or '?', info.score or 0,
+              usdata.RES_LABEL[info.res] or tostring(info.res), tostring(info.src), info.year and (' ' .. info.year) or '',
+              info.dirAadt and string.format('%d', math.floor(info.dirAadt + 0.5)) or '?'), col)
+          end
+        else
+          px = nil
+        end
+        if s >= s1 then break end
+        s = math.min(s1, s + 50)
+      end
+    end
+  end
+end
 
 function M.draw(S, cam)
   local o = config.o
@@ -95,6 +135,8 @@ function M.draw(S, cam)
       end
     end
   end
+  -- data quality
+  if o.quality then M.drawQuality(W, cam) end
   -- micro window and blocks
   if o.micro then
     for _, id in ipairs(W.cor.order) do

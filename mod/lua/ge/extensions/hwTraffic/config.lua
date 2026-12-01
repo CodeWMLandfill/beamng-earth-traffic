@@ -83,6 +83,9 @@ M.v = {
   vf_kmh = 108, capacity_vhl = 2160, waveSpeed_kmh = 15, jamDensity_vkl = 133, capacityDrop = 0.09,
   macroSliceCells = 400,          -- cells updated per frame at most (time slicing)
   warmStart_h = 1.5,              -- fast-forward this much model time on load
+  usAhead_m = 15000,              -- US data: corridor length ahead of the player ...
+  usBehind_m = 5000,              -- ... and behind
+  usFollowMargin_m = 3000,        -- move the corridor when the player is this close to its end (and the road goes on)
   timeScale = 1.0,                -- model time per game time (debug)
 
   -- budgets (ms per frame of our GE Lua)
@@ -125,12 +128,17 @@ M.t = {
   -- car looks (tools/make_meshes.py lookalike meshes, debug window > Models)
   puppetLodShapes = false,       -- puppets use <name>_lod.dae (near + far detail level) instead of <name>.dae
   impostorShapes = true,         -- day impostors in their car's paint and size, with a cabin when near
+  -- all-US highway data (us/ folder, tools/build_us.py): load the road under the player when BeamNG.Earth is ready,
+  -- and move the corridor along with the player (the traffic round the player restarts at each move)
+  autoLoadUS = true,
+  usFollow = true,
 }
 
 -- Overlays shown in the world.
 M.o = {
   tiers = true, reach = false, swaps = true, macro = false, flow = false, routes = false,
   micro = false, overlap = true, minimap = true,
+  quality = false,               -- the corridor coloured by data-quality grade, with source labels near the camera
 }
 
 function M.applyPreset(name)

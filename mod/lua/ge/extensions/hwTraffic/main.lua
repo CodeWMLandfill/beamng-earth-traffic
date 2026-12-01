@@ -70,6 +70,41 @@ function M.loadPack(path)
   return true
 end
 
+-- The motorway under the player from the all-US data (usdata.lua). quiet: no message when there is none (the
+-- automatic tries). A corridor already loaded from the same stretch is kept (no restart for nothing).
+function M.loadUS(quiet)
+  local cor, err = corridorLoad.loadUS()
+  S.usWhy = cor and nil or err
+  if not cor then
+    if not quiet then msg('US data: ' .. tostring(err)) end
+    return false
+  end
+  local cur = S.cor and S.cor.us
+  if cur and cur.chain == cor.us.chain and math.abs(cur.s1 - cor.us.s1) < 1000 and math.abs(cur.s0 - cor.us.s0) < 1000 then
+    return false
+  end
+  if S.W then M.unloadCorridor() end
+  startModel(cor)
+  return true
+end
+
+-- Keeps a US-data corridor under the player: moves it on when the player nears its end (and the road goes on), and
+-- loads the road the player is on after leaving the corridor (another motorway) for 8 s.
+local function followUS(now)
+  if not (config.t.usFollow and S.cor and S.cor.us) or now - (S.usFollowT or 0) < 2 then return end
+  S.usFollowT = now
+  if S.onCorridor and S.playerCw then
+    S.usOffT = nil
+    local cw = S.cor.cways[S.playerCw]
+    local left = cw.line.length - S.player.s
+    local spec = cw.spec and cw.spec.chain
+    if left < config.v.usFollowMargin_m and spec and spec.s1 < spec.length - 200 then M.loadUS(true) end
+  else
+    S.usOffT = S.usOffT or now
+    if now - S.usOffT > 8 then S.usOffT = now; M.loadUS(true) end
+  end
+end
+
 function M.buildHere(ahead, behind)
   local cor, err = corridorLoad.buildHere(ahead, behind)
   if not cor then msg('cannot build a corridor here: ' .. tostring(err)); return false end
@@ -355,6 +390,10 @@ local function tryAutoLoad()
   if now - S.autoTried < 3 then return end
   S.autoTried = now
   if not world.earthReady() then return end
+  if config.t.autoLoadUS and corridorLoad.usAvailable() then
+    M.loadUS(true)   -- US data installed: only the road under the player (not on a motorway yet: try again in 3 s)
+    return
+  end
   local packs = corridorLoad.listPacks()
   if #packs > 0 then M.loadPack(packs[1]) end
 end
@@ -366,6 +405,7 @@ function M.onUpdate(dtReal, dtSim, dtRaw)
   if S.lastFrameT then S.frameMs = (t - S.lastFrameT) * 1000 end
   S.lastFrameT = t
   tryAutoLoad()
+  diag.run('usdata', followUS, t)
   if S.W and config.t.autoTakeover and not real.taken and S.onCorridor then
     local gt = rawget(_G, 'gameplay_traffic')
     if gt and gt.getTrafficList and #(gt.getTrafficList() or {}) > 0 then real.takeover() end

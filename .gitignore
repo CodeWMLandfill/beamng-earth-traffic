@@ -3,3 +3,6 @@ __pycache__/
 dist/
 *.zip
 .DS_Store
+# all-US data built on your PC with tools/build_us.py (large; only the README is kept)
+mod/hwTraffic/us/*
+!mod/hwTraffic/us/README.md
