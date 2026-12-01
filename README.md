@@ -27,6 +27,13 @@ ramps, the window coupled to the macro cells), `tiers` (who is real / puppet), `
 Engine side: `world` (engine calls), `corridorLoad` (packs, rebase, road-graph builder), `real` (takeover, pool,
 swaps, routes), `puppets`, `impostors`, `overlays`, `debugui`, `probes`.
 
+## Feedback
+
+- Report a bug: [issues/new?template=bug.yml](../../issues/new?template=bug.yml) (the in-game report button fills
+  most of it; attach the files listed in [docs/TESTING.md](docs/TESTING.md#6-when-something-looks-wrong))
+- Suggest an idea: [issues/new?template=idea.yml](../../issues/new?template=idea.yml)
+- For agents working on issues: [FEEDBACK.md](FEEDBACK.md) and [CLAUDE.md](CLAUDE.md)
+
 ## Tests
 
 ```

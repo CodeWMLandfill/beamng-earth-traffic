@@ -7,6 +7,8 @@ read_globals = {
   'vec3', 'quat', 'quatFromDir', 'float3', 'ColorF', 'ColorI', 'String', 'Point2F', 'hptimer', 'log',
   'createObject', 'getObjectByID', 'getPlayerVehicle', 'jsonReadFile', 'jsonWriteFile', 'loadJsonMaterialsFile', 'FS',
   'setExtensionUnloadMode', 'RESET_PHYSICS',
+  -- used by the feedback button (hwTraffic/feedback.lua)
+  'core_levels', 'getMissionFilename', 'readFile', 'openWebBrowser', 'beamng_version', 'beamng_versionb',
   -- vehicle Lua
   'obj', 'v', 'wheels', 'electrics', 'input', 'controller', 'ai', 'physicsFPS', 'FILTER_DIRECT',
 }
