@@ -1,5 +1,13 @@
 # Changes
 
+## 0.3.4 (capture: fresh traffic for each time of day, 2026-12-01)
+
+- Wrong: a jam from one time carried into the next (southbound backed up at 03:00). The warm start continued from
+  the old model state.
+- Now each time of day (and the return to your own time) starts from an empty road, drops the micro window first,
+  then warm-starts 1.5 h of that time's demand.
+- Retest: Record times of day; 03:00 should be near empty in both directions.
+
 ## 0.3.3 (cars no longer jump in and out of the ground, 2026-12-01)
 
 - Wrong: puppets often jumped up and down, in and out of the road. Each car's small height correction was replaced

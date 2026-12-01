@@ -208,6 +208,15 @@ function M.addVehicles(st, i, nveh)
 end
 
 -- Run warm start: fast-forward the model over `hours` before `hourNow`, with demand(h) -> demand table.
+-- Empty road: no cars in the cells or the queues (lane blocks and the day's capacities kept). For a fresh traffic
+-- load after a jump in time (capture: a jam from one time of day must not carry into the next).
+function M.empty(st)
+  local c = st.cw.cells
+  for i = 1, st.n do st.k[i], st.q[i], st.v[i] = 0, 0, c.vf[i] end
+  for j = 1, #st.cw.ramps do st.rampQ[j], st.offQ[j] = 0, 0 end
+  st.upQ, st.pendingIn, st.inflowToWindow, st.outflowFromWindow = 0, 0, 0, 0
+end
+
 function M.warmStart(st, hourNow, hours, demandAt, dt)
   dt = dt or config.v.macroStep_s
   local steps = floor(hours * 3600 / dt)

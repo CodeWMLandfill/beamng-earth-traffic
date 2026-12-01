@@ -260,8 +260,8 @@ local function restore(why)
   if S.W then
     S.W.hour0 = sv.tod - S.W.t / 3600
     S.W.dayType = sv.dayType
-    model.warmStart(S.W, config.v.warmStart_h)
     for _, id in ipairs(S.W.cor.order) do model.clearWindow(S.W, id, ctx.env) end
+    model.warmStart(S.W, config.v.warmStart_h, true)
   end
   if ctx.setTimeOfDay then ctx.setTimeOfDay(sv.tod) end
   hidePlayer(false)
@@ -327,8 +327,10 @@ function M.update(S)
     local W = S.W
     W.hour0 = slot.hour - W.t / 3600
     W.dayType = o.dayType
-    model.warmStart(W, config.v.warmStart_h)
+    -- a fresh traffic load for the new time: window dropped, then an empty road warm-started to this time (the
+    -- old state carried a jam into the next time: SB backed up at 03:00 in the first GIFs)
     for _, id in ipairs(W.cor.order) do model.clearWindow(W, id, ctx.env) end
+    model.warmStart(W, config.v.warmStart_h, true)
     if ctx.setTimeOfDay then ctx.setTimeOfDay(slot.hour) end
     config.v.timeScale = o.settleScale
     st.phase, st.tSettle = 'settle', W.t

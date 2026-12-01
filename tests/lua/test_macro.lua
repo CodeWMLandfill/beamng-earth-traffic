@@ -103,4 +103,24 @@ function S.window_edges_carry_micro_flux()
   T.ok(st.pendingIn <= cw.cells.lanes[10] * 2 + 1e-9, 'offer is capped')
 end
 
+-- Capture feedback: after a jump in time the old jam carried over (SB backed up at 03:00). A fresh warm start
+-- begins from an empty road, so the night demand gives a near-empty corridor, not the old queue.
+function S.fresh_warm_start_drops_the_old_jam()
+  config.v.cell_m = 200
+  local cw = T.straightCorridor(6000, 3, {}, { lanes = nil })
+  for i = 16, cw.cells.n do cw.cells.lanes[i] = 2 end      -- lane drop at 3 km
+  local st = macro.newState(cw, 3)
+  for _ = 1, 1800 do macro.step(st, 2, { entry = 3 * 2000 / 3600 }) end   -- a long queue
+  local jam = macro.vehicles(st)
+  local night = function() return { entry = 300 / 3600 } end
+  local carried = macro.newState(cw, 3)
+  for _ = 1, 1800 do macro.step(carried, 2, { entry = 3 * 2000 / 3600 }) end
+  macro.warmStart(carried, 3, 0.25, night, 2)
+  macro.empty(st)
+  macro.warmStart(st, 3, 0.25, night, 2)
+  local fresh = macro.vehicles(st)
+  T.ok(fresh < macro.vehicles(carried) * 0.5 and fresh < jam * 0.2,
+    string.format('fresh %.0f vehicles, carried over %.0f, jam %.0f', fresh, macro.vehicles(carried), jam))
+end
+
 return S

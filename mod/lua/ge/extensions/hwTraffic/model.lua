@@ -36,11 +36,13 @@ function M.demand(W, cw, hour)
 end
 
 -- Fast-forward the macro model so the road is not empty at the start (warmStart_h of model time before now).
-function M.warmStart(W, hours)
+-- fresh: start from an empty road (a jump in time), else continue from the current state
+function M.warmStart(W, hours, fresh)
   hours = hours or config.v.warmStart_h
   local hNow = M.hour(W)
   for _, id in ipairs(W.cor.order) do
     local cw = W.cor.cways[id]
+    if fresh then macro.empty(W.mac[id]) end
     macro.warmStart(W.mac[id], hNow, hours, function(h) return M.demand(W, cw, h % 24) end, config.v.macroStep_s)
   end
 end
