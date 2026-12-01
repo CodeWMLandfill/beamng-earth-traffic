@@ -119,6 +119,15 @@ local function overview(S, main)
     txt(string.format('Cars: %s %d   %s %d (budget %d, farthest %.0f m)   %s drawn %d%s   %s (not drawn) %d',
       L.real, n.real, L.puppet, n.puppet, config.puppetBudget(), S.T.puppetFarthest or 0, L.impostor, impostors.stats.drawn,
       impostors.stats.capped and ' (capped)' or '', L.micro, n.micro))
+    -- each LOD: cap, live range (the count fills nearest first, so the range shrinks in heavy traffic), max range
+    local st = main.uiState()
+    if table_('lods', 5, { 'LOD', 'cars now', 'cap', 'range now', 'max range' }) then
+      for _, l in ipairs(st.lods) do
+        row(l.name, l.now and tostring(l.now) or '-', l.cap and tostring(l.cap) or '-',
+          string.format('%.1f km', (l.range or 0) / 1000), string.format('%.1f km', (l.maxRange or 0) / 1000))
+      end
+      endTable()
+    end
   end
   if S.W then
     local info, cw = M.dataHere(S)

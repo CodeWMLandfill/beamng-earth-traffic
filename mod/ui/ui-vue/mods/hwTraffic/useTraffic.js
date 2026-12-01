@@ -13,6 +13,7 @@ function clean(s) {
   s.pool.kinds = list(s.pool.kinds)
   s.pool.missing = list(s.pool.missing)
   s.presets = list(s.presets)
+  s.lods = list(s.lods)
   s.values = s.values || {}
   s.match = s.match || {}
   s.cars = s.cars || {}

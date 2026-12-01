@@ -167,6 +167,7 @@ M.t = {
   showUI = true,                 -- the debug window (console: hwTraffic_main.toggleUI())
   autoLoad = true,               -- load the first corridor pack when BeamNG.Earth is ready
   autoTakeover = true,           -- take over the game's traffic cars once the player is on the corridor
+  adaptiveRange = true,          -- LOD 2 range shrinks while its count cap is full (nearest first), up to the max
   ownPool = true,                -- spawn our own pool (fleet.lua) when the mod turns on; off = only the game's traffic
   matchCars = true,              -- pick the stand-in by look (match.lua); off = the first free vehicle (0.5 behaviour)
   -- how the game AI drives a real car (A/B for lane weaving, debug window > Config > Switches):

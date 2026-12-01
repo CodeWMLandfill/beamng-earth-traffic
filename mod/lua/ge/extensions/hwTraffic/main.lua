@@ -572,7 +572,7 @@ function M.uiState()
   local kinds = {}
   for name, r in pairs(fleet.summary()) do kinds[#kinds + 1] = { name = name, total = r.total, free = r.free } end
   table.sort(kinds, function(a, b) return a.name < b.name end)
-  local n = { real = 0, puppet = 0 }
+  local n = { real = 0, puppet = 0, micro = 0 }
   if S.W then
     for _, id in ipairs(S.W.cor.order) do
       for _, c in ipairs(S.W.mic[id].cars) do if n[c.tier] then n[c.tier] = n[c.tier] + 1 end end
@@ -583,7 +583,19 @@ function M.uiState()
   for k, d in pairs(UI_SETTINGS) do vals[k] = config[d[1]][d[2]] end
   local missing = {}
   for _, it in ipairs(fleet.items) do if it.err then missing[#missing + 1] = it.variant .. ': ' .. it.err end end
+  local imp = require('hwTraffic/impostors').stats
+  local v = config.v
+  local lods = {
+    { name = config.LOD.real, cap = v.realSlots, now = n.real, range = v.candidateRange_m, maxRange = v.candidateRange_m },
+    { name = config.LOD.puppet, cap = config.puppetBudget(), now = n.puppet, range = S.T.puppetFarthest or 0,
+      maxRange = v.puppetRange_m },
+    { name = config.LOD.impostor, cap = config.impostorBudget(), now = imp.drawn or 0, range = imp.range or 0,
+      maxRange = imp.maxRange or (S.night and v.impostorRangeNight_m or v.impostorRangeDay_m) },
+    { name = config.LOD.micro, now = n.micro, range = v.window_m, maxRange = v.window_m },
+    { name = config.LOD.macro, range = v.usAhead_m, maxRange = v.usAhead_m },
+  }
   return {
+    lods = lods,
     version = config.VERSION, enabled = config.modEnabled and true or false, status = S.status,
     onCorridor = S.onCorridor and true or false, corridor = S.cor and S.cor.name or nil,
     cars = { real = n.real, puppets = n.puppet },

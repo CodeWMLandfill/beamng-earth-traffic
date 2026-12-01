@@ -54,4 +54,40 @@ function S.impostors_do_not_jump_when_speed_changes()
   T.ok(worst < 2, string.format('largest impostor move in one frame %.1f m', worst))
 end
 
+-- 0.6: LOD 2's range follows its count cap (nearest first): heavy traffic pulls it in, light traffic lets it out to
+-- the max (Aidan: rural roads up to 10 km, a busy city a few km)
+function S.lod2_range_adapts_to_traffic()
+  local config = require('hwTraffic/config')
+  local corridor = require('hwTraffic/corridor')
+  local model = require('hwTraffic/model')
+  local world = require('hwTraffic/world')
+  local impostors = require('hwTraffic/impostors')
+  config.v.cell_m = 200
+  config.t.adaptiveRange = true
+  local box, sph = world.drawBox, world.drawSphere
+  world.drawBox, world.drawSphere = function() end, function() end
+  local cap0, rng0 = config.v.impostorCap, config.v.impostorRangeDay_m
+  config.v.impostorCap, config.v.impostorRangeDay_m = 600, 10000
+  local function run(aadt, hour)
+    local cw = T.straightCorridor(24000, 3, {}, { demand = { aadt = aadt } })
+    local cor = corridor.new('r' .. aadt, 'r' .. aadt)
+    corridor.add(cor, cw)
+    local W = model.new(cor, { hour = hour, seed = 3 })
+    model.warmStart(W, 0.5)
+    impostors.effRange = nil
+    local cam = { x = 12000, y = -30, z = 20, fx = 1, fy = 0, fz = 0, cosHalfFov = 0.5 }
+    for f = 1, 400 do impostors.update(W, cam, nil, false, {}, 5000 + f / 60) end
+    return impostors.stats.range, impostors.stats.drawn
+  end
+  local cityR, cityN = run(200000, 8)
+  local ruralR, ruralN = run(8000, 12)
+  world.drawBox, world.drawSphere = box, sph
+  config.v.impostorCap, config.v.impostorRangeDay_m = cap0, rng0
+  print(string.format('      LOD 2 range: busy road %.1f km (%d cars), quiet road %.1f km (%d cars)', cityR / 1000, cityN,
+    ruralR / 1000, ruralN))
+  T.ok(cityR < 8000 and cityN <= 600 and cityN > 500, 'busy road: range pulled in to fit the cap')
+  T.ok(ruralR > 9000 and ruralN > 0 and ruralN < 600, 'quiet road: range out to the max, under the cap')
+  T.ok(cityR < ruralR, 'range shrinks with traffic')
+end
+
 return S

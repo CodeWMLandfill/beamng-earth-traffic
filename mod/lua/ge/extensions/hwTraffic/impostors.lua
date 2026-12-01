@@ -78,7 +78,11 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
   if config.t.freezeImpostors then t = M.frozenT or t else M.frozenT = t end
   local cap = config.impostorBudget()
   if M.stats.softCap then cap = math.min(cap, M.stats.softCap) end
-  local range = night and v.impostorRangeNight_m or v.impostorRangeDay_m
+  -- the range adapts to the count (0.6): the slider is the farthest LOD 2 may go; in heavy traffic the cap fills
+  -- close by and the range pulls in, in light traffic it reaches out to the max (Aidan: rural 10 km, city a few)
+  local maxRange = night and v.impostorRangeNight_m or v.impostorRangeDay_m
+  local range = maxRange
+  if config.t.adaptiveRange then range = math.min(maxRange, M.effRange or maxRange) end
   local t0 = world.now()
   local drawn, cells = 0, 0
   local dtPhase = math.max(0, math.min(1, t - (M.lastT or t)))
@@ -131,7 +135,9 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
               any = true
               cells = cells + 1
               local lanes = c.lanes[i]
-              local n = math.floor(st.k[i] * c.len + 0.5)
+              -- a fixed per-cell offset instead of rounding: a quiet road (under half a car per cell) still shows
+              -- its cars instead of none, and the count stays steady from frame to frame
+              local n = math.floor(st.k[i] * c.len + (i * GOLD) % 1)
               local vC = st.v[i] or 0
               local ph = M.phase[st]
               if not ph then ph = {}; M.phase[st] = ph end
@@ -162,6 +168,11 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
   end
   M.stats.drawn, M.stats.cells, M.stats.ms = drawn, cells, (world.now() - t0) * 1000
   M.stats.capped = drawn >= cap
+  if config.t.adaptiveRange then
+    if drawn >= cap then M.effRange = math.max(v.impostorNear_m + 200, range * 0.97)
+    elseif drawn < cap * 0.85 then M.effRange = math.min(maxRange, range * 1.02 + 10) end
+  end
+  M.stats.range, M.stats.maxRange = range, maxRange
   -- slow count cap from the time cap (see above)
   local hard = config.impostorBudget()
   if M.stats.ms > M.TIME_CAP_MS then over, under = over + 1, 0 else over = 0 end

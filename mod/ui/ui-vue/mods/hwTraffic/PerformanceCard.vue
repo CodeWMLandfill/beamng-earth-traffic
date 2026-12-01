@@ -3,6 +3,17 @@
   <BngCard class="hw-card">
     <BngCardHeading type="ribbon">Performance</BngCardHeading>
     <div class="hw-body" v-if="state">
+      <BngCardHeading>Now</BngCardHeading>
+      <table class="hw-table">
+        <tr><th>Level</th><th>Cars</th><th>Cap</th><th>Range now</th><th>Max</th></tr>
+        <tr v-for="l in state.lods" :key="l.name">
+          <td>{{ l.name }}</td><td>{{ l.now ?? "-" }}</td><td>{{ l.cap ?? "-" }}</td>
+          <td>{{ km(l.range) }}</td><td>{{ km(l.maxRange) }}</td>
+        </tr>
+      </table>
+      <p class="hw-note">Each level fills its cap with the nearest cars first, so its range shrinks in heavy traffic and
+        reaches out to the max on quiet roads.</p>
+
       <BngCardHeading>Detail preset</BngCardHeading>
       <div class="hw-row">
         <BngButton v-for="p in state.presets" :key="p" :label="p + (state.preset === p ? ' (current)' : '')"
@@ -34,17 +45,17 @@
       <label>Max LOD 1 models: {{ v.puppetCap }}</label>
       <BngSlider :min="10" :max="300" :step="10" :modelValue="v.puppetCap" @update:modelValue="x => (last['puppetCap'] = x)"
         @change="x => set('puppetCap', num(x, 'puppetCap'))" />
-      <label>LOD 1 range: {{ Math.round(v.puppetRange_m || 0) }} m</label>
+      <label>LOD 1 max range: {{ Math.round(v.puppetRange_m || 0) }} m</label>
       <BngSlider :min="150" :max="600" :step="25" :modelValue="v.puppetRange_m" @update:modelValue="x => (last['puppetRange_m'] = x)" @change="x => set('puppetRange_m', num(x, 'puppetRange_m'))" />
 
       <BngCardHeading>LOD 2 (far cars, lights at night)</BngCardHeading>
       <label>Max LOD 2 cars: {{ v.impostorCap }}</label>
       <BngSlider :min="0" :max="5000" :step="100" :modelValue="v.impostorCap" @update:modelValue="x => (last['impostorCap'] = x)"
         @change="x => set('impostorCap', num(x, 'impostorCap'))" />
-      <label>LOD 2 range by day: {{ ((v.impostorRangeDay_m || 0) / 1000).toFixed(1) }} km</label>
+      <label>LOD 2 max range by day: {{ ((v.impostorRangeDay_m || 0) / 1000).toFixed(1) }} km</label>
       <BngSlider :min="1000" :max="10000" :step="500" :modelValue="v.impostorRangeDay_m"
         @update:modelValue="x => (last['impostorRangeDay_m'] = x)" @change="x => set('impostorRangeDay_m', num(x, 'impostorRangeDay_m'))" />
-      <label>LOD 2 range at night: {{ ((v.impostorRangeNight_m || 0) / 1000).toFixed(1) }} km</label>
+      <label>LOD 2 max range at night: {{ ((v.impostorRangeNight_m || 0) / 1000).toFixed(1) }} km</label>
       <BngSlider :min="1000" :max="10000" :step="500" :modelValue="v.impostorRangeNight_m"
         @update:modelValue="x => (last['impostorRangeNight_m'] = x)" @change="x => set('impostorRangeNight_m', num(x, 'impostorRangeNight_m'))" />
       <p class="hw-note">These start from the preset. Changing one makes the preset Custom. With automatic trimming on, the game may
@@ -63,6 +74,7 @@ const { state, set } = useTraffic()
 const last = {}
 const num = (x, k) => (typeof x === "number" ? x : last[k])
 const v = computed(() => (state.value && state.value.values) || {})
+const km = m => ((m || 0) / 1000).toFixed(1) + " km"
 const fps = computed(() => Math.round(1000 / (v.value.autoTargetFrame_ms || 16.7)))
 const nowFps = computed(() => (state.value && state.value.frameMs > 0 ? Math.round(1000 / state.value.frameMs) : "-"))
 </script>
@@ -72,4 +84,6 @@ const nowFps = computed(() => (state.value && state.value.frameMs > 0 ? Math.rou
 .hw-body { padding: 1em; display: flex; flex-direction: column; gap: 0.5em; }
 .hw-row { display: flex; gap: 0.5em; flex-wrap: wrap; }
 .hw-note { opacity: 0.7; font-size: 0.9em; }
+.hw-table { border-collapse: collapse; }
+.hw-table th, .hw-table td { text-align: left; padding: 0.15em 1em 0.15em 0; }
 </style>

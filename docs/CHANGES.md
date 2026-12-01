@@ -16,6 +16,14 @@
   van trailer) one every 0.5 s out of sight once you are on a highway. At most 10 drive at once; the rest stay parked
   and cost no physics. Turning the mod off deletes them. The game's own traffic cars, if any, still join the pool.
   Each car's kind comes from the game's body style for its model, else from its size.
+- **LOD ranges follow the traffic.** Each level fills its count cap with the nearest cars first, so its range
+  shrinks in heavy traffic and reaches out to the max range on quiet roads (LOD 2 in the offline test: 5.6 km on a
+  200,000 vehicles/day road, the full 10 km on an 8,000 vehicles/day road). LOD 1 already ranked by screen size;
+  LOD 2 now pulls its range in by 3% a frame while full and lets it out by 2% a frame while under 85% (switch
+  `adaptiveRange`). The debug window's Overview and the ESC menu's Performance page show each level's cars, cap,
+  range now and max range.
+- **Quiet roads show their far cars.** LOD 2 rounded each 200 m cell's car count, so a road with under half a car
+  per cell showed none; a fixed per-cell offset now keeps the right average and a steady count.
 - **LOD 1 and LOD 2 settings** (ESC menu > Traffic > Performance): max LOD 1 models (10 to 300) and LOD 1 range,
   max LOD 2 cars (0 to 5000) and LOD 2 range by day and at night (1 to 10 km). They start from the preset; changing
   one makes the preset "Custom".
