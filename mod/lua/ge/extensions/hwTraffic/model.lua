@@ -38,7 +38,14 @@ function M.fitCapacity(cw)
     peak = math.max(peak, f)
   end
   local c = cw.cells
-  local need = peak / (c.lanes[1] or 1) / (v.capacity_vhl / 3600 * v.mergeCapFactor * v.capFitTarget)
+  -- each road gets its own headroom (fixed per road: a hash of its id and length, uniform with sd capFitSpread), so
+  -- busy roads are not all set exactly at capacity: one identical margin made every one of them flick in and out of
+  -- breakdown in 20-30 minute bursts; real busy roads range from "always flows" to "jams every peak"
+  local hsh = math.floor(cw.line and cw.line.length or 0)
+  for ch in tostring(cw.id):gmatch('.') do hsh = (hsh * 31 + ch:byte()) % 1000003 end
+  local u = ((hsh * 7919) % 1000003) / 1000003
+  local headroom = 1 + (v.capFitSpread or 0) * 1.732 * (2 * u - 1)
+  local need = peak / (c.lanes[1] or 1) / (v.capacity_vhl / 3600 * v.mergeCapFactor * v.capFitTarget) * headroom
   local scale = math.max(1, math.min(v.capFitMax, need))
   cw.capFit = scale
   if scale > 1 then for i = 1, c.n do c.cap[i] = c.cap[i] * scale end end

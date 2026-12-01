@@ -26,6 +26,12 @@ M.DEFAULT_PROFILE = {
 -- Rural 12500 = 6250 each way (a rural 4-lane interstate at ~25000 AADT).
 M.DEFAULT_AADT_PER_LANE = { urban = 40000, rural = 12500 }
 
+-- Daily volume by day type relative to AADT, for day shapes that are shares of one day (sum 1). PeMS D8 weekdays
+-- 1.00, Saturday 0.965, Sunday 0.865 of a weekday; normalised so the week averages 1. Profiles built from counts
+-- (TMAS, detectors) are already volume / AADT per day type and are used as they are.
+M.DAY_FACTOR = { weekday = 1.024, saturday = 0.988, sunday = 0.886 }
+local profSum = setmetatable({}, { __mode = 'k' })   -- profile table -> sum of its 24 shares
+
 local function clamp(x, a, b) if x < a then return a elseif x > b then return b end return x end
 
 -- Hourly volume (veh/h) from a 24-value profile at a fractional hour (linear between hour centres).
@@ -129,6 +135,13 @@ function M.entryFlow(cw, hour, dayType, forceTier)
   end
   -- AADT counts both directions on many sources; packs store one-direction AADT (dirAadt) when they know it
   local daily = src.dirAadt or aadt * (src.directionalSplit or 0.5)
+  local sum = profSum[prof]
+  if not sum then
+    sum = 0
+    for h = 1, 24 do sum = sum + (prof[h] or 0) end
+    profSum[prof] = sum
+  end
+  if math.abs(sum - 1) < 0.03 then daily = daily * (M.DAY_FACTOR[dayType] or 1) end
   return M.profileAt(prof, hour, daily) / 3600, tier
 end
 

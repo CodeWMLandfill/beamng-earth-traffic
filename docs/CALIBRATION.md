@@ -49,7 +49,15 @@ The score is the RMS difference of the hourly slow share, in percentage points (
 - Entry queue capped at **2 km** of jammed road (`entryQueueMax_m`); the rest divert and are booked as diverted so
   the conservation check still balances.
 - **Capacity from data** (`model.fitCapacity`): if a road's own data peak hour is more than its merges could pass
-  (so the real road must have more capacity), its capacity is raised to fit, by at most 20%.
+  (so the real road must have more capacity), its capacity is raised so that peak sits at 95% of it, by at most 30%,
+  with a **per-road headroom** (sd 8%, fixed per road by a hash of its id and length). One identical margin put every
+  busy road exactly at capacity, so all of them flicked in and out of breakdown.
+- **Breakdown hysteresis**: a cell breaks down above 1.05 x critical density and recovers only below 0.90
+  (`congestedAt`, `recoverAt`).
+- **Day-of-week volume** (`corridor.DAY_FACTOR`): day shapes that are shares of one day (the built-in ones) now
+  scale by day type: weekday 1.024, Saturday 0.988, Sunday 0.886 of AADT (PeMS D8: Saturday 0.965, Sunday 0.865 of
+  a weekday). Before, a Sunday carried as many cars as a Tuesday. Count-based profiles (TMAS, detectors) already
+  carry their day-type volume and are unchanged.
 - Tier 4 profile = measured PeMS free-flowing-station shape; tier 4 volume 40,000 two-way per one-direction lane
   (20,000 each way); free-flow speed = posted x **1.04**.
 - **Warm start by default from the last 03:00** (below).
@@ -63,15 +71,23 @@ hour      0   2   4   6   7   8  10  12  14  15  16  17  18  19  20  22
 PeMS     .5  .3  .2 3.4 6.8 5.4 2.1 2.6 5.8 8.6 11  12 7.2 2.0  .8  .9
 old*     .0  .0  .0  .4 2.6 2.9  .6  .4  .5 1.4 2.5 2.7 2.3 1.0  .5  .2
 0.6.0a*  .0  .0  .0 1.2 3.8 4.7 1.3  .3 1.1 3.2 6.5 9.3 8.3 4.8 1.4  .0
-new*     .0  .0  .0 2.2 6.1 5.3 2.0 1.0 2.3 5.9 10.5 12.2 10.0 5.0 1.0 .0
+0.6.0b*  .0  .0  .0 2.2 6.1 5.3 2.0 1.0 2.3 5.9 10.5 12.2 10.0 5.0 1.0 .0
+final**  .0  .0  .0 5.2 7.7 6.8 3.0 2.5 5.7 7.2 9.3 11.5 7.8 3.8 1.0  .2
 ```
-(* corridors up to 30,000 veh/day/lane)
+(* corridors up to 30,000 veh/day/lane; ** all PeMS volumes, the district's real mix)
 
 | | RMS error, up to 30k/lane | RMS error, all PeMS volumes | slow share overall (real 3.4%) | episode median (real 55-80 min) |
 |---|---|---|---|---|
 | old | 3.7 pp | 4.0 pp | 0.9% / 6.5% | 165 / 335 min |
 | 0.6.0a (closed triangle, merges 0.87) | 2.3 pp | 2.9 pp | 2.1% / 4.8% | 145 / 180 min |
-| **new** (two-regime, merges 0.83) | **1.4 pp** | **2.9 pp** | 2.9% / 5.4% | **55** / 30 min |
+| 0.6.0b (two-regime, merges 0.83) | 1.4 pp | 2.9 pp | 2.9% / 5.4% | 55 / 30 min |
+| **final** (+ per-road headroom, hysteresis, day factors) | **2.1 pp** | **0.9 pp** | 2.1% / **3.5%** | **55** / 30 min |
+
+The final model trades a little at ordinary volumes (slightly calm) for a much better fit over the district's real
+mix of roads (hourly error 0.9 points, total slow share 3.5% vs 3.4%).
+
+Weekends (Saturday + Sunday, all volumes): slow share 1.29% vs PeMS 1.26%, with the midday peak at the right hours
+(PeMS 13:00-14:00: 4.8%; model 3.6-3.9%).
 
 Episode durations p25 / p50 / p75 / p90, roads up to 30k/lane: new 25 / 55 / 140 / 240 min; PeMS 30 / 55-80 / 130-165 /
 240-270 (the range is with and without merging slow spells split by under 15 min of faster speeds).
@@ -99,11 +115,15 @@ With faster-clearing jams the merges had to be weaker to keep the amount of cong
 
 ### Still wrong (open)
 
-- **The busiest 15% of roads** (above 30,000 veh/day/lane) now jam a bit too often (5.4% of the time overall vs 3.4%)
-  and in short bursts (median 30 min): they sit right at capacity and flick in and out of breakdown.
-- **The evening peak runs a little late** (most jams 16:00-18:00, PeMS 16:00-17:00), and real drivers also leave
-  early, divert and spread the peak, which a single corridor cannot do.
-- **No night or weekend incidents.** Real roads are slow 0.3-0.9% of the night (crashes, roadworks); the model is 0.
+- **Jam tails still come in short pieces on busy roads** (median 30 min per slow spell on roads above
+  30,000/lane): the queue tail moves back and forth with each 5-minute demand burst, and queue speeds (~60 km/h) sit
+  close to the 72 km/h "slow" line. The amount and timing of jams on those roads are right now (above); only the
+  spells are chopped. Tried: recovery hysteresis down to 0.75, steeper queue branch; neither changed it.
+- **19:00 is a little busy** (3.8% vs 2.0%): real drivers leave early or divert when a jam is building, which a
+  single corridor does not model.
+- **No crashes, breakdowns or roadworks.** Real roads are slow 0.1-0.5% of the night. Not added on purpose: in game a
+  macro incident would block a lane with nothing visible in it. A follow-up could add incidents with a stalled-car
+  or cone prop, cleared before the player's window reaches them.
 - **State-averaged TMAS profiles flatten the directional peak.** The all-US builder averages stations per state
   (`tools/usdata/tmas.py`), so each direction gets a mix of AM and PM peaks. Real directional peaks are ~10-20%
   higher. Needs the builder to keep direction (data build on Aidan's PC; not changed here).
@@ -125,20 +145,23 @@ offline. The load message and `events.jsonl` (`corridor` event: `warm_h`, `warm_
 With the two-regime diagram, near capacity a merge has two stable states and tiny differences decide when it breaks
 down, so a warm-up cannot reproduce one particular day exactly (with the closed triangle, the run from 03:00
 matched a continuous run in 768 of 768 starts; a fixed 1.5 h in 94%, wrong for most evening jams). What matters is
-the amount of jam at each hour. Share of cells slow, 120 corridors (up to 30k/lane), demand noise on:
+the amount of jam at each hour. Share of cells slow, 120 corridors (up to 30k/lane), demand noise on, final model:
 
 ```
 hour            7    8    9   12   15   16   17   18   19   20   22
-full history   .6  2.2  1.4  1.6  6.4  8.2  8.8  9.0  5.4  2.0   .1
-warm 15 min    .2   .4   .0   .3   .9  1.2  1.1   .6   .1   .0   .0   mean abs diff 3.7 pp
-warm 1.5 h     .5  2.8  1.0  1.6  2.9  6.5  7.4  5.1  2.2   .0   .0   1.5 pp
-warm 4 h       .3  2.5  1.2  1.8  3.5  6.7  5.5  8.9  5.2  1.4   .0   0.9 pp
-warm 8 h       .5  2.2  1.7  1.0  3.7  6.1  8.3  5.5  4.9  2.2   .0   1.0 pp
-auto (03:00)   .5  2.9  1.6   .8  3.6  7.3  6.1  7.1  4.2  2.6   .0   1.1 pp
+full history  1.0  2.5  2.3  1.0  3.9  5.9  7.2  7.8  5.7  3.2   .7
+warm 15 min    .3   .4   .0   .0   .7  1.0  1.8   .7   .1   .0   .0   mean abs diff 3.3 pp
+warm 1.5 h     .6  1.9  1.0   .7  1.8  5.4  6.2  4.8  1.8   .1   .0   1.5 pp
+warm 4 h       .4  2.2  2.2   .6  2.0  3.3  7.1  6.5  3.0   .7   .1   1.2 pp
+warm 8 h       .8  2.5  1.9   .2  2.7  3.7  6.4  4.7  2.7  1.7   .2   1.2 pp
+auto (03:00)   .8  1.9  1.6   .5  2.9  5.6  5.7  4.8  3.5   .7   .1   1.2 pp
 ```
 
-From about 4 h the differences are at the sampling noise of 120 runs (~1-1.5 pp); 1.5 h loses most of the
-19:00-20:00 jams. Regression test: `test_macro.auto_warm_start_matches_a_full_day` (deterministic evening jam).
+Jams here are rare and heavy-tailed (one road with 70 slow cells moves an hour's figure by half a point), so
+differences of ~1-2 points are sampling noise. Two checks that nothing carries over 03:00: on 12 roads, every one
+was fully clear with empty ramp and entry queues at 03:00 on both simulated days, and a road started empty at
+midnight had the same 18:00 jam as one with a whole previous day (30/24, 32/19, 71/71 slow cells). In every batch,
+1.5 h loses most of the 19:00-20:00 jams. Regression test: `test_macro.auto_warm_start_matches_a_full_day`.
 
 ## Not tested in game
 
