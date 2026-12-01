@@ -58,7 +58,35 @@ function S.main_runs_on_fake_engine()
   for _, r in ipairs(cwA.ramps) do if r.kind == 'on' then nOn = nOn + 1 else nOff = nOff + 1 end end
   T.ok(nOn >= 1 and nOff >= 1, string.format('ramps found from the graph: on %d off %d', nOn, nOff))
   T.ok(S2.onCorridor, 'player located on the corridor')
-  T.ok(real.taken and #real.pool == 12, 'traffic taken over: ' .. #real.pool)
+  local fleet = require('hwTraffic/fleet')
+  -- the ESC menu tab: registered through the game's API, three cards from our Vue mod folder
+  T.ok(E.pauseTabs.hwTraffic, 'Traffic tab registered in the pause menu')
+  local nb = 0
+  for _, b in pairs(E.pauseButtons) do
+    nb = nb + 1
+    T.eq(b.tabId, 'hwTraffic', 'button on our tab')
+    local f = io.open(HW_ROOT .. '/mod' .. b.componentName, 'r')
+    T.ok(f, 'card file exists: ' .. b.componentName)
+    if f then f:close() end
+  end
+  T.eq(nb, 3, 'Traffic, Performance, Debug')
+  local st = main.uiState()
+  T.ok(st.enabled and st.pool and st.values.realSlots == 10, 'uiState for the cards')
+  T.eq(main.uiSet('realSlots', 25).values.realSlots, 10, 'real cars clamped to 10')
+  main.uiSet('realSlots', 10)
+  T.eq(main.uiSet('nonsense', 1).values.nonsense, nil, 'unknown keys ignored')
+  T.eq(fleet.state, 'ready', 'our own pool spawned')
+  T.eq(fleet.stats.spawned, 17, 'pool size at poolScale 1')
+  T.ok(real.taken and #real.pool == 12 + 17, 'traffic taken over plus our pool: ' .. #real.pool)
+  local semi
+  for _, e in ipairs(real.pool) do if e.trailer then semi = e end end
+  T.ok(semi and semi.variant.name == 'truck' and semi.len > 15, 'a semi with its trailer in the pool')
+  T.ok(real.stats.matched > 0 and real.stats.sameBody > 0, 'swaps matched by look: ' .. real.stats.sameBody .. '/' .. real.stats.matched)
+  for _, r in ipairs(real.swaps) do
+    if r.dir == 'in' and r.from and r.to and not r.forced then
+      T.ok((r.from == 'truck') == (r.to == 'truck'), 'never a semi for a car or a car for a semi: ' .. r.from .. ' -> ' .. r.to)
+    end
+  end
   T.ok(real.stats.binds > 3, 'real cars bound: ' .. real.stats.binds)
   T.ok((E.calls.route or 0) > 3, 'routes issued: ' .. tostring(E.calls.route))
   T.ok(puppets.stats.objects > 10, 'puppet objects: ' .. puppets.stats.objects)
@@ -87,7 +115,7 @@ function S.main_runs_on_fake_engine()
     T.ok(real.stats.reparked >= 1 and (parkedE.state ~= 'parked' or not E.vehicles[parkedE.vid].active),
       're-parked a car the game switched on: ' .. real.stats.reparked)
   end
-  T.ok(#real.pool == 13 and real.stats.lateTakeovers == 1, 'late traffic car taken over: pool ' .. #real.pool)
+  T.ok(#real.pool == 13 + 17 and real.stats.lateTakeovers == 1, 'late traffic car taken over: pool ' .. #real.pool)
   config.v.standby = standby0
   config.t.noPromotions = false
   local ts = S2.T.stats
@@ -194,6 +222,10 @@ function S.main_runs_on_fake_engine()
     T.eq(main.setEnabled(false), false, 'switched off')
     T.ok(not main.isEnabled() and config.modEnabled == false, 'master switch off')
     T.ok(not real.taken and #real.pool == 0, 'traffic handed back to the game')
+    local ours = 0
+    for _, v in pairs(E.vehicles) do if v.model then ours = ours + 1 end end
+    T.eq(ours, 0, 'our own pool deleted (semi trailer too)')
+    T.eq(require('hwTraffic/fleet').state, 'idle', 'pool spawns again when switched back on')
     T.ok(main.S.W == nil and main.S.cor == nil, 'corridor and model dropped')
     T.eq(puppets.stats.objects, 0, 'puppets removed')
     T.ok((E.calls.jsonWrite or 0) > writes0, 'choice saved')
@@ -208,6 +240,7 @@ function S.main_runs_on_fake_engine()
     T.ok(main.buildHere(8000, 3000), 'corridor builds again after switching on')
     for _ = 1, 120 do E.frame = E.frame + 1; main.onUpdate(E.dt, E.dt, E.dt) end
     T.ok(main.S.frame > frame0, 'frames run again')
+    T.ok(require('hwTraffic/fleet').stats.spawned > 0, 'pool spawning again after switching on')
     T.eq(main.toggleEnabled(), false, 'toggle turns it off')
     T.eq(main.toggleEnabled(), true, 'toggle turns it on')
   end

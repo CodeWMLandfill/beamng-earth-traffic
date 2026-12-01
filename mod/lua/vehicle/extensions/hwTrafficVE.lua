@@ -155,6 +155,23 @@ function M.lights(on)
   pcall(function() electrics.setLightsState(on and 1 or 0) end)
 end
 
+-- couple(on): hitch (true) or unhitch (false) a semi's trailer (our own pool, fleet.lua). UNVERIFIED function names,
+-- each tried if it exists; what ran goes back to GE (hwTraffic_main.onCouple) for the swap log.
+function M.couple(on)
+  local did = {}
+  local bs = rawget(_G, 'beamstate')
+  local names = on and { 'activateAutoCoupling' } or { 'disableAutoCoupling', 'detachCouplers' }
+  for _, n in ipairs(names) do
+    if bs and type(bs[n]) == 'function' then
+      local ok = pcall(bs[n])
+      did[#did + 1] = n .. (ok and '' or ' (error)')
+    end
+  end
+  local msg = #did > 0 and table.concat(did, ', ') or 'no coupling function'
+  obj:queueGameEngineLua(string.format('if hwTraffic_main and hwTraffic_main.onCouple then hwTraffic_main.onCouple(%d, %q) end',
+    obj:getId(), msg))
+end
+
 -- probe P5 / P6: the AI's state for the debug window
 function M.aiReport(tag)
   local ok, st = pcall(function() return ai.getState and ai.getState() or {} end)

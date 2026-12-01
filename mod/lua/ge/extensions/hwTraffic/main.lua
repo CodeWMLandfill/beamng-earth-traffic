@@ -19,6 +19,8 @@ local geo = require('hwTraffic/geo')
 local ground = require('hwTraffic/ground')
 local capture = require('hwTraffic/capture')
 local motion = require('hwTraffic/motion')
+local fleet = require('hwTraffic/fleet')
+local pausetab = require('hwTraffic/pausetab')
 
 local M = {}
 M.dependencies = { 'ui_imgui' }
@@ -125,7 +127,10 @@ function M.unloadCorridor()
   msg('corridor unloaded')
 end
 
-function M.takeover() return real.takeover() end
+function M.takeover()
+  if fleet.state == 'released' then fleet.reset() end     -- our own pool is spawned again on the next frames
+  return real.takeover()
+end
 function M.releaseTraffic()
   if S.W then
     for _, id in ipairs(S.W.cor.order) do
@@ -136,6 +141,7 @@ function M.releaseTraffic()
     end
   end
   real.release()
+  fleet.state = 'released'          -- our own vehicles are deleted; M.takeover (or the mod off and on) brings them back
 end
 
 -- ------------------------------------------------------------------ helpers
@@ -410,7 +416,7 @@ local function update(dtReal, dtSim)
         end
       end
     end
-    real.update((S.onCorridor and real.taken) and config.v.standby or 0)
+    real.update((S.onCorridor and real.taken) and config.v.standby or 0, S.T.candidates)
   end)
   if not tg.freezeTiers then diag.run('tiers', stepTiers, cam, now) end
   diag.run('puppets', stepPuppets, cam, dtReal)
@@ -443,6 +449,7 @@ local function tryAutoLoad()
 end
 
 function M.onUpdate(dtReal, dtSim, dtRaw)
+  if S.alive then pcall(pausetab.update, world.now()) end   -- the ESC menu tab, also while the mod is off
   if not S.alive or not config.modEnabled then return end
   lazy()
   local t = world.now()
@@ -450,7 +457,8 @@ function M.onUpdate(dtReal, dtSim, dtRaw)
   S.lastFrameT = t
   tryAutoLoad()
   diag.run('usdata', followUS, t)
-  if S.W and config.t.autoTakeover and not real.taken and S.onCorridor then
+  if S.W and config.t.ownPool then diag.run('fleet', fleet.update, t) end
+  if S.W and config.t.autoTakeover and not real.gameTaken and S.onCorridor then
     local gt = rawget(_G, 'gameplay_traffic')
     if gt and gt.getTrafficList and #(gt.getTrafficList() or {}) > 0 then real.takeover() end
   end
@@ -477,11 +485,16 @@ end
 function M.onPrime(vid, text) real.onPrimeReport(vid, text); if probes then probes.onPrime(vid, text) end end
 function M.onSlip(vid, tag, slip) if probes then probes.onSlip(vid, tag, slip) end end
 function M.onPlayerSteer(vid, val) S.steerIn = { vid = vid, val = tonumber(val) or 0, t = world.now() } end
+function M.onCouple(vid, text)
+  real.stats.couple = text
+  diag.event('couple', { vid = vid, did = text })
+end
 function M.onAiReport(vid, tag, mode) if probes then probes.onAiReport(vid, tag, mode) end end
 
 local function teardown()
   pcall(capture.cancel)
   pcall(M.releaseTraffic)
+  pcall(fleet.reset)
   pcall(puppets.clear)
   pcall(function() require('hwTraffic/lineup').clear() end)
   world.flush()
@@ -509,7 +522,7 @@ function M.setEnabled(on)
   return on
 end
 function M.toggleEnabled() return M.setEnabled(not config.modEnabled) end
-function M.onExtensionUnloaded() teardown(); world.closeFiles() end
+function M.onExtensionUnloaded() teardown(); pausetab.unregister(); world.closeFiles() end
 
 function M.onExtensionLoaded()
   diag.clock = world.now
@@ -524,6 +537,7 @@ function M.onExtensionLoaded()
     for k, v in pairs(saved.t or {}) do if config.t[k] ~= nil and type(v) == type(config.t[k]) then config.t[k] = v end end
   end
   diag.log('I', 'main', 'hwTraffic %s loaded%s', config.VERSION, config.modEnabled and '' or ' (switched off)')
+  pcall(pausetab.register)
   if not config.modEnabled then S.status = 'traffic mod off' end
 end
 
@@ -531,6 +545,81 @@ function M.saveConfig(quiet)
   local ok = world.writeJson(world.userPath('config.json'),
     { modEnabled = config.modEnabled, preset = config.preset, v = config.v, t = config.t })
   if not quiet or not ok then msg(ok and 'settings saved' or 'could not save settings') end
+end
+
+-- ------------------------------------------------------------------ the ESC menu "Traffic" tab (pausetab.lua)
+-- uiState: everything the three cards show, as plain tables (sent to the Vue cards as JSON).
+local UI_SETTINGS = {
+  -- key = { table, field, kind, min, max }
+  realSlots = { 'v', 'realSlots', 'int', 1, 10 },
+  standby = { 'v', 'standby', 'int', 0, 4 },
+  poolScale = { 'v', 'poolScale', 'num', 0.5, 1.5 },
+  puppetRange_m = { 'v', 'puppetRange_m', 'num', 150, 600 },
+  autoEnabled = { 'v', 'autoEnabled', 'bool' },
+  autoTargetFrame_ms = { 'v', 'autoTargetFrame_ms', 'num', 6.9, 33.4 },
+  matchMaxCost = { 'v', 'matchMaxCost', 'num', 1, 8 },
+  showUI = { 't', 'showUI', 'bool' },
+  showOverlays = { 't', 'showOverlays', 'bool' },
+  matchCars = { 't', 'matchCars', 'bool' },
+  ownPool = { 't', 'ownPool', 'bool' },
+  autoTakeover = { 't', 'autoTakeover', 'bool' },
+}
+function M.uiState()
+  local kinds = {}
+  for name, r in pairs(fleet.summary()) do kinds[#kinds + 1] = { name = name, total = r.total, free = r.free } end
+  table.sort(kinds, function(a, b) return a.name < b.name end)
+  local n = { real = 0, puppet = 0 }
+  if S.W then
+    for _, id in ipairs(S.W.cor.order) do
+      for _, c in ipairs(S.W.mic[id].cars) do if n[c.tier] then n[c.tier] = n[c.tier] + 1 end end
+    end
+  end
+  local st = real.stats
+  local vals = {}
+  for k, d in pairs(UI_SETTINGS) do vals[k] = config[d[1]][d[2]] end
+  local base = {}
+  for i, k in ipairs(config.POOL) do base[i] = k.n end
+  local missing = {}
+  for _, it in ipairs(fleet.items) do if it.err then missing[#missing + 1] = it.variant .. ': ' .. it.err end end
+  return {
+    version = config.VERSION, enabled = config.modEnabled and true or false, status = S.status,
+    onCorridor = S.onCorridor and true or false, corridor = S.cor and S.cor.name or nil,
+    cars = { real = n.real, puppets = n.puppet },
+    pool = { state = fleet.state, total = #real.pool, kinds = kinds, spawned = fleet.stats.spawned,
+      failed = fleet.stats.failed, missing = missing, base = base },
+    preset = config.preset, presets = { 'Low', 'Medium', 'High' }, values = vals,
+    frameMs = S.frameMs or 0, autoScale = config.auto.scale,
+    match = { matched = st.matched, sameBody = st.sameBody, noMatch = st.noMatch, forcedMismatch = st.forcedMismatch,
+      avgCost = st.matched > 0 and st.matchCost / st.matched or 0, couple = st.couple },
+    pauseTab = pausetab.lastErr,
+  }
+end
+
+-- uiSet(key, value): one setting from the cards, clamped, saved at once. Also 'enabled' (the master switch, which
+-- spawns or deletes our pool), 'preset', 'respawnPool'.
+function M.uiSet(key, value)
+  if key == 'enabled' then M.setEnabled(value and true or false); return M.uiState() end
+  if key == 'preset' then config.applyPreset(tostring(value)); M.saveConfig(true); return M.uiState() end
+  if key == 'respawnPool' then M.respawnPool(); return M.uiState() end
+  local d = UI_SETTINGS[key]
+  if not d then return M.uiState() end
+  if d[3] == 'bool' then value = value and true or false
+  else
+    value = tonumber(value)
+    if not value then return M.uiState() end
+    value = math.max(d[4], math.min(d[5], value))
+    if d[3] == 'int' then value = math.floor(value + 0.5) end
+  end
+  config[d[1]][d[2]] = value
+  M.saveConfig(true)
+  return M.uiState()
+end
+
+-- delete our pool and spawn it again (after a pool size change)
+function M.respawnPool()
+  M.releaseTraffic()
+  fleet.reset()
+  msg('respawning the traffic pool')
 end
 
 -- console helpers

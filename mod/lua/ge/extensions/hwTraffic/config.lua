@@ -2,7 +2,7 @@
 -- change all of them. Values follow the v1 plan (Traffic mod v1: programming plan, 2026-12-01).
 local M = {}
 
-M.VERSION = '0.5.2'
+M.VERSION = '0.6.0'
 
 -- Master switch. false = the mod does nothing at all: no corridor, no model, no swaps, no puppets or impostors, no
 -- debug window or overlays, and the game's own traffic is left alone. Saved in config.json, so it stays off across
@@ -35,6 +35,18 @@ M.v = {
   candidateRange_m = 600,
   maxPromotionsPerFrame = 1,
   standby = 2,                    -- real vehicles kept active + reset out of sight, ready for an instant swap
+  -- which real vehicle stands in for which model car (match.lua, 0.6). Cost = body (0 same variant, 1 same type,
+  -- 3 near, 4-8 other types, never for a semi and anything else) + size + paint; above matchMaxCost the swap waits
+  matchMaxCost = 4.0,
+  matchLenWeight = 1.0,           -- per metre of length difference
+  matchHeightWeight = 2.0,        -- per metre of height difference (what reads first)
+  matchColourWeight = 0.8,        -- per unit of RGB distance (0..1.7)
+  matchRepeatBonus = 1.0,         -- the vehicle that stood in for this car last time
+  matchParkedPenalty = 0.5,       -- a parked vehicle needs 2-3 frames to wake (standby is instant)
+  -- our own pool of real vehicles (fleet.lua): spawned when the mod turns on, deleted when it turns off
+  poolScale = 1.0,                -- x the counts in POOL (each kind keeps at least one)
+  poolSpawnGap_s = 0.5,           -- one spawn at a time (a spawn stalls the game 0.2-1 s)
+  semiOverlap_m = 2.4,            -- how far the trailer's front sits over the tractor (hitch geometry, tune in game)
   -- the player's motion (motion.lua) and how tiers use it: everything follows the motion vector, not the heading
   motionMinSpeed_ms = 1.5,        -- below this the body heading stands in for the direction of travel
   motionSmooth_s = 0.15,          -- smoothing of the measured turn rates
@@ -122,6 +134,24 @@ M.v = {
   autoEnabled = true,
 }
 
+-- Our pool of real vehicles (fleet.lua): every look the model draws has a stand-in, the semi included (the game's
+-- own traffic never spawns semis). n per kind at poolScale 1 (17 vehicles; at most realSlots drive at once, the rest
+-- stay parked and cost no physics). models: stock vehicles tried in order (the first the game has is used);
+-- trailer: coupled behind a semi. The variant is the intended look; the game's own body style wins when it has one.
+M.POOL = {
+  { variant = 'sedan', n = 3, models = { 'bastion', 'midsize', 'pessima', 'legran' } },
+  { variant = 'sedan_full', n = 2, models = { 'fullsize', 'wendover', 'bluebuck' } },
+  { variant = 'sedan_hatch', n = 2, models = { 'covet', 'vivace', 'sunburst' } },
+  { variant = 'sedan_wagon', n = 1, models = { 'etk800', 'legran' } },
+  { variant = 'suv', n = 2, models = { 'roamer' } },
+  { variant = 'suv_cross', n = 2, models = { 'hopper', 'roamer' } },
+  { variant = 'pickup', n = 1, models = { 'pickup' } },
+  { variant = 'pickup_crew', n = 1, models = { 'pickup' } },
+  { variant = 'van', n = 1, models = { 'van' } },
+  { variant = 'van_mini', n = 1, models = { 'lansdale' } },
+  { variant = 'truck', n = 1, models = { 'us_semi' }, trailer = { 'dryvan' } },
+}
+
 -- Presets: the counts that scale per PC.
 M.PRESETS = {
   Low = { puppetCap = 50, impostorCap = 1000, impostorRangeDay_m = 3000, impostorRangeNight_m = 6000 },
@@ -136,6 +166,8 @@ M.t = {
   showUI = true,                 -- the debug window (console: hwTraffic_main.toggleUI())
   autoLoad = true,               -- load the first corridor pack when BeamNG.Earth is ready
   autoTakeover = true,           -- take over the game's traffic cars once the player is on the corridor
+  ownPool = true,                -- spawn our own pool (fleet.lua) when the mod turns on; off = only the game's traffic
+  matchCars = true,              -- pick the stand-in by look (match.lua); off = the first free vehicle (0.5 behaviour)
   -- how the game AI drives a real car (A/B for lane weaving, debug window > Config > Switches):
   --   'path'        ai.driveUsingPath on our route (v1 default)
   --   'pathNoAvoid' the same with avoidCars off (the AI does not swerve round other cars)

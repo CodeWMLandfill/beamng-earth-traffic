@@ -284,6 +284,7 @@ function M.update(T, ctx)
       local hidden = (not inView) or dist > v.hiddenDist_m
       local forced = must or (c.reachT or huge) <= v.forceAt_s
       local slot = freeSlots > 0
+      c.promoteForced = (must or forced) and true or false    -- real.bind: any stand-in that is not 'never' will do
       if not slot and not tg.noDemotions then
         -- free one. A bubble car takes the slot of the worst real car outside the bubble at once (no residency
         -- wait); any other car only that of an unwanted incumbent, or one whose reach is clearly larger.

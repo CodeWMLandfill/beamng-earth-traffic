@@ -63,7 +63,7 @@ function M.newCar(r, truck)
     lcCool = 0, lcPhase = r(), lcT = nil, lcFrom = 0, courteous = r() < v.courtesy, born = 0 }
   if truck then
     local b = M.BODIES[5]
-    c.body, c.len, c.width, c.truck = 5, b.len, b.width, true
+    c.body, c.len, c.width, c.truck = 5, M.truckLen or b.len, b.width, true
     c.variant = M.variantFor(c)
     c.v0f = math.min(1.0, 25 / v.v0_ms) * math.max(0.85, 1 + 0.05 * r.normal())
     c.T, c.s0, c.a, c.b = v.T_s * 1.3 * f(), v.s0_m + 1, v.a_ms2 * 0.6, v.b_ms2

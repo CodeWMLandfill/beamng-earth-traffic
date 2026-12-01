@@ -13,18 +13,21 @@ local world = require('hwTraffic/world')
 local micro = require('hwTraffic/micro')
 local geo = require('hwTraffic/geo')
 local ground = require('hwTraffic/ground')
+local match = require('hwTraffic/match')
 
 local M = {}
 
 M.pool = {}          -- array of entries
 M.byVid = {}         -- vid -> entry
+M.byTrailer = {}     -- trailer vid -> entry of its semi
 M.taken = false
 M.swaps = {}         -- recent swap records for the debug window (ring of 50)
 M.onBound = nil      -- function(car, entry): set by main (tiers.onPromoted, puppet release)
 M.onBindFailed = nil -- function(car, err)
 M.onSwapFailed = nil -- function(car, entry): a swapped-in car kept slewing off the road; main demotes it
 M.stats = { binds = 0, slowBinds = 0, releases = 0, failed = 0, routeCalls = 0, speedCalls = 0, lost = 0, blocked = 0,
-  reparked = 0, lateTakeovers = 0, poolRemoved = 0, badNodes = 0 }
+  reparked = 0, lateTakeovers = 0, poolRemoved = 0, badNodes = 0, noMatch = 0, forcedMismatch = 0, matchCost = 0,
+  matched = 0, sameBody = 0, standbySwaps = 0 }
 
 local function now() return world.now() end
 
@@ -38,6 +41,52 @@ end
 -- ------------------------------------------------------------------ takeover
 local function ensureVE(veh)
   veh:queueLuaCommand('extensions.load("hwTrafficVE")')
+end
+
+-- What the game says about a vehicle: body style and type (model info, UNVERIFIED key names "Body Style" / "Type",
+-- per config when the config has its own), size from its spawn box, paint colour. Everything pcall'd.
+local function str(x)
+  if type(x) == 'table' then local k = next(x); return k ~= nil and tostring(k) or nil end
+  return x
+end
+function M.readInfo(veh)
+  local info = {}
+  pcall(function()
+    local h = veh:getSpawnWorldOOBB():getHalfExtents()
+    info.len, info.width, info.height = 2 * math.max(h.x, h.y), 2 * math.min(h.x, h.y), 2 * h.z
+  end)
+  pcall(function()
+    local cv = rawget(_G, 'core_vehicles')
+    local jb = veh:getJBeamFilename()
+    info.model = jb
+    local md = cv and cv.getModel and cv.getModel(jb)
+    if not md then return end
+    local m = md.model or {}
+    info.style, info.type = str(m['Body Style']), str(m.Type)
+    local pc = veh.partConfig
+    local cfg = type(pc) == 'string' and pc:match('([^/]+)%.pc$')
+    local c = cfg and md.configs and md.configs[cfg]
+    if c then info.style, info.type = str(c['Body Style']) or info.style, str(c.Type) or info.type end
+  end)
+  pcall(function()
+    local col = veh:getField('color', '0')
+    local r, g, b = tostring(col):match('([%d%.]+)%s+([%d%.]+)%s+([%d%.]+)')
+    if r then info.color = { tonumber(r), tonumber(g), tonumber(b) } end
+  end)
+  return info
+end
+
+-- the look of a pool entry (match.classify); hint = { variant = name } for vehicles we spawned ourselves: the
+-- game's body style still wins when it has one (a model's default config may not be the look we asked for)
+local function classify(e, veh, hint)
+  local info = M.readInfo(veh)
+  if hint and hint.variant and not info.style then info.variant = hint.variant end
+  if hint and hint.semi then info.variant = 'truck' end
+  local k = match.classify(info)
+  e.variant, e.body, e.by = k.variant, k.body, k.by
+  e.height, e.width = k.height, k.width
+  e.len = e.len or k.len
+  e.color, e.style = info.color, info.style
 end
 
 local function take(id)
@@ -72,10 +121,43 @@ local function take(id)
     len = world.vehLength(veh) }
   local okM, mdl = pcall(function() return veh:getJBeamFilename() end)
   e.model = okM and mdl or '?'
+  classify(e, veh)
   M.pool[#M.pool + 1] = e
   M.byVid[id] = e
   ensureVE(veh)
   M.park(e)
+end
+
+-- A vehicle we spawned ourselves (fleet.lua) joins the pool. opts: variant (the look asked for), trailer (vid of a
+-- semi's trailer), own = true (deleted, not handed back, when the mod turns off).
+function M.adopt(id, opts)
+  opts = opts or {}
+  if M.byVid[id] then return M.byVid[id] end
+  local veh = world.getObj(id)
+  if not veh then return nil end
+  local e = { vid = id, state = 'new', since = now(), clear = 0.5, own = true }
+  local okM, mdl = pcall(function() return veh:getJBeamFilename() end)
+  e.model = okM and mdl or '?'
+  if opts.trailer then
+    local tr = world.getObj(opts.trailer)
+    local tLen = world.vehLength(veh)
+    local rLen = tr and world.vehLength(tr) or 0
+    e.trailer = { vid = opts.trailer, len = rLen, clear = 0.5 }
+    e.tractorLen = tLen
+    e.len = tLen + rLen - config.v.semiOverlap_m
+    require('hwTraffic/cars').truckLen = e.len      -- new model semis are as long as the real one
+    M.byTrailer[opts.trailer] = e
+    pcall(function() tr:queueLuaCommand('extensions.load("hwTrafficVE")') end)
+  else
+    e.len = world.vehLength(veh)
+  end
+  classify(e, veh, { variant = opts.variant, semi = opts.trailer ~= nil })
+  M.pool[#M.pool + 1] = e
+  M.byVid[id] = e
+  ensureVE(veh)
+  M.park(e)
+  M.taken = true
+  return e
 end
 
 -- Take every traffic vehicle the game has spawned (the player's own car is never taken).
@@ -93,6 +175,7 @@ function M.takeover()
     if id ~= me and not M.byVid[id] then take(id); n = n + 1 end
   end
   M.taken = #M.pool > 0
+  M.gameTaken = true
   diag.log('I', 'real', 'took over %d traffic vehicles (pool %d, mode %s)', n, #M.pool, config.t.takeoverMode or 'remove')
   diag.event('takeover', { n = n, pool = #M.pool })
   return n
@@ -103,6 +186,12 @@ function M.release()
   local gt = rawget(_G, 'gameplay_traffic')
   for _, e in ipairs(M.pool) do
     local veh = world.getObj(e.vid)
+    if e.own then
+      -- ours: delete (the semi's trailer too); the pool is spawned again when the mod turns back on
+      if e.trailer then local tr = world.getObj(e.trailer.vid); if tr then pcall(function() tr:delete() end) end end
+      if veh then pcall(function() veh:delete() end) end
+      veh = nil
+    end
     if veh then
       pcall(function() veh:setActive(1) end)
       pcall(function()
@@ -113,18 +202,19 @@ function M.release()
     end
     if e.car then e.car.vid = nil end
   end
-  M.pool, M.byVid, M.taken = {}, {}, false
+  M.pool, M.byVid, M.byTrailer, M.taken, M.gameTaken = {}, {}, {}, false, false
   diag.log('I', 'real', 'released all vehicles to the game traffic')
 end
 
 -- ------------------------------------------------------------------ moving vehicles
-local function graveyard(e)
+local function graveyard(e, trailer)
   -- out of sight: 2 km to the side of the player and 600 m up (v1 used 400 m straight above the player, where
   -- standby cars could be seen in the sky), spread so standby cars never touch each other
   local pv = world.playerVehicle()
   local p = pv and pv:getPosition() or vec3(0, 0, 0)
   local i = 0
   for k, x in ipairs(M.pool) do if x == e then i = k end end
+  if trailer then return vec3(p.x + 2000 + (i % 5) * 25, p.y + 2300 + math.floor(i / 5) * 25, p.z + 600) end
   return vec3(p.x + 2000 + (i % 5) * 15, p.y + 2000 + math.floor(i / 5) * 15, p.z + 600)
 end
 
@@ -140,9 +230,34 @@ function M.teleVel(veh, pos, dir, speed, clear)
   veh:applyClusterVelocityScaleAdd(-1, 0, v.x, v.y, v.z)
 end
 
+-- a semi's trailer: unhitched and parked beside it, woken with it, held with it (UNVERIFIED: hwTrafficVE.couple)
+local function trailerDo(e, what)
+  local tr = e.trailer and world.getObj(e.trailer.vid)
+  if not tr then return end
+  pcall(function()
+    if what == 'park' then
+      tr:queueLuaCommand('ai.setMode("disabled")')
+      M.teleVel(tr, graveyard(e, true), tr:getDirectionVector(), 0, 0)
+      tr:setActive(0)
+    elseif what == 'arm' then
+      tr:setActive(1)
+      tr:queueLuaCommand('obj:requestReset(RESET_PHYSICS)')
+    elseif what == 'hold' then
+      M.teleVel(tr, graveyard(e, true), tr:getDirectionVector(), 0, 0)
+    end
+  end)
+end
+local function couple(e, on)
+  local veh = world.getObj(e.vid)
+  if veh and e.trailer then
+    veh:queueLuaCommand(string.format('if hwTrafficVE and hwTrafficVE.couple then hwTrafficVE.couple(%s) end', on and 'true' or 'false'))
+  end
+end
+
 function M.park(e)
   local veh = world.getObj(e.vid)
   if not veh then e.state = 'lost'; return end
+  if e.trailer then couple(e, false); trailerDo(e, 'park') end
   pcall(function()
     veh:queueLuaCommand('ai.setMode("disabled")')
     local g = graveyard(e)
@@ -161,6 +276,7 @@ function M.arm(e)
   veh:setActive(1)
   veh:queueLuaCommand('obj:requestReset(RESET_PHYSICS)')
   ensureVE(veh)
+  trailerDo(e, 'arm')
 end
 
 local function hold(e)
@@ -169,6 +285,7 @@ local function hold(e)
     M.teleVel(veh, graveyard(e), veh:getDirectionVector(), 0, 0)
     if not e.aiOff then veh:queueLuaCommand('ai.setMode("disabled")'); e.aiOff = true end
   end
+  trailerDo(e, 'hold')
   e.heldAt = now()
 end
 
@@ -218,15 +335,26 @@ end
 
 -- ------------------------------------------------------------------ binding (puppet -> real)
 -- poseOf(car) -> x, y, z, dx, dy at the car's render pose (centre); cw for routing
+-- car.promoteForced (set by tiers): the player is about to touch it, so any stand-in that is not 'never' will do.
 function M.bind(car, cw, poseOf)
-  local pick
-  for _, e in ipairs(M.pool) do if e.state == 'standby' then pick = e; break end end
-  local slow = false
-  if not pick then
-    for _, e in ipairs(M.pool) do if e.state == 'parked' then pick = e; break end end
-    slow = true
+  local pick, cost
+  if config.t.matchCars then
+    local why
+    pick, cost, why = match.best(car, M.pool, car.promoteForced)
+    if not pick then
+      M.stats.noMatch = M.stats.noMatch + 1
+      car.noMatch = why
+      return false, why
+    end
+  else
+    for _, e in ipairs(M.pool) do if e.state == 'standby' then pick = e; break end end
+    if not pick then for _, e in ipairs(M.pool) do if e.state == 'parked' then pick = e; break end end end
+    if not pick then return false, 'no free vehicle' end
+    cost = match.cost(car, pick)
   end
-  if not pick then return false, 'no free vehicle' end
+  car.noMatch = nil
+  pick.matchCost = cost
+  local slow = pick.state ~= 'standby'
   pick.pendingCar, pick.cw, pick.poseOf, pick.t0 = car, cw, poseOf, now()
   if slow then
     -- activate + reset now, teleport when the reset lands (1-3 frames, car stays a puppet meanwhile)
@@ -235,6 +363,7 @@ function M.bind(car, cw, poseOf)
     if not veh then pick.state = 'lost'; return false, 'vehicle gone' end
     veh:setActive(1)
     veh:queueLuaCommand('obj:requestReset(RESET_PHYSICS)')
+    trailerDo(pick, 'arm')
     M.stats.slowBinds = M.stats.slowBinds + 1
     return true, 'pending'
   end
@@ -269,10 +398,17 @@ function M.finishBind(e)
     car.lat, car.latPrev, car.lcT = lat, lat, nil
   end
   -- road height from the profile, refined by a short ray (never a long ray that can land on an overpass)
+  -- a semi: the model car takes the length of the real tractor + trailer, front where the model car's front is
+  local lat0 = car.lat
+  if e.trailer and cw and cw.line then
+    car.len = e.len
+    local sT = car.s - e.tractorLen / 2
+    x, y, z, dx, dy = geo.sample(cw.line, sT, lat0)
+  end
   local zp = cw and ground.at(cw, car.s - car.len / 2)
   local g = zp and (ground.probe(x, y, zp, 1.5, 1.5) or zp) or world.groundZ(x, y, z + 2) or z
   -- clear space: never teleport into another real car or the player
-  local blocker = M.blockedAt(x, y, dx, dy, car.len, car.width or 1.9, e)
+  local blocker = M.blockedAt(x, y, dx, dy, e.trailer and e.tractorLen or car.len, car.width or 1.9, e)
   if blocker then
     M.stats.blocked = M.stats.blocked + 1
     e.state, e.since, e.heldAt = 'standby', now(), nil
@@ -284,6 +420,17 @@ function M.finishBind(e)
   local dir = vec3(dx, dy, 0):normalized()
   local speed = car.v
   local ok, err = pcall(M.teleVel, veh, vec3(x, y, g), dir, speed, e.clear)
+  if ok and e.trailer and cw and cw.line then
+    -- the trailer behind it, on the same lane at the same speed, then hitched (UNVERIFIED: hwTrafficVE.couple)
+    local tr = world.getObj(e.trailer.vid)
+    if tr then
+      local sR = car.s - e.len + e.trailer.len / 2
+      local rx, ry, rz, rdx, rdy = geo.sample(cw.line, sR, lat0)
+      local zr = ground.at(cw, sR) or world.groundZ(rx, ry, rz + 2) or rz
+      ok, err = pcall(M.teleVel, tr, vec3(rx, ry, zr), vec3(rdx, rdy, 0):normalized(), speed, e.trailer.clear)
+      couple(e, true)
+    end
+  end
   if not ok then
     M.stats.failed = M.stats.failed + 1
     diag.log('E', 'real', 'teleport failed: %s', tostring(err))
@@ -298,10 +445,21 @@ function M.finishBind(e)
   e.bindMs = t and t:stop() or nil
   car.vid = e.vid
   M.stats.binds = M.stats.binds + 1
+  -- the look: the model car becomes what the player now sees, so the puppet that comes back later matches it
+  local before = car.variant
+  local sameBody = before and e.variant and before.body == e.variant.body
+  M.stats.matched = M.stats.matched + 1
+  M.stats.matchCost = M.stats.matchCost + (e.matchCost or 0)
+  if sameBody then M.stats.sameBody = M.stats.sameBody + 1 end
+  if not sameBody and car.promoteForced then M.stats.forcedMismatch = M.stats.forcedMismatch + 1 end
+  if e.variant then car.variant = e.variant end
+  if e.color then car.color = e.color end
+  e.lastCar = car.id
   e.check = { t0 = now(), v = speed, x = x, y = y, dx = dx, dy = dy, frames = 0 }
   M.route(e, cw, true)
   recordSwap({ dir = 'in', vid = e.vid, car = car.id, v = speed, s = car.s, lane = car.lane, ms = e.bindMs, x = x, y = y, z = g,
-    wait = now() - (e.t0 or now()), slow = e.t0 and now() - e.t0 > 0.02 or false })
+    wait = now() - (e.t0 or now()), slow = e.t0 and now() - e.t0 > 0.02 or false,
+    from = before and before.name, to = e.variant and e.variant.name, cost = e.matchCost, forced = car.promoteForced })
   if M.onBound then M.onBound(car, e) end
   return true
 end
@@ -570,7 +728,7 @@ local function watchdog(t)
     end
   end
   local gt = rawget(_G, 'gameplay_traffic')
-  if M.taken and gt and gt.getTrafficList then
+  if M.gameTaken and gt and gt.getTrafficList then
     local me = be:getPlayerVehicleID(0)
     for _, id in ipairs(gt.getTrafficList() or {}) do
       if id ~= me and not M.byVid[id] then take(id); M.stats.lateTakeovers = M.stats.lateTakeovers + 1 end
@@ -578,8 +736,36 @@ local function watchdog(t)
   end
 end
 
--- per frame housekeeping: arming timeouts, standby holds, keep `standby` cars ready
-function M.update(wantStandby)
+-- Which vehicles to keep on standby: the best stand-ins for the next model cars to be promoted (wants, nearest
+-- first). Returns a set of entries to keep and the parked entry to wake next (or nil).
+local function standbyPlan(wantStandby, wants)
+  local keep, wake = {}, nil
+  if not (config.t.matchCars and wants) then return nil end
+  local n = 0
+  for _, c in ipairs(wants) do
+    if n >= wantStandby then break end
+    if c.tier ~= 'real' and not c.vid then
+      n = n + 1
+      local best, bc, bestP, bp = nil, math.huge, nil, math.huge
+      for _, e in ipairs(M.pool) do
+        if not keep[e] then
+          local k = match.cost(c, e)
+          if (e.state == 'standby' or e.state == 'arming') and k < bc then best, bc = e, k end
+          if e.state == 'parked' and k < bp then bestP, bp = e, k end
+        end
+      end
+      if best and bc <= config.v.matchMaxCost then keep[best] = true
+      elseif bestP and bp < math.huge then
+        keep[bestP] = true
+        wake = wake or bestP
+      end
+    end
+  end
+  return keep, wake
+end
+
+-- per frame housekeeping: arming timeouts, standby holds, keep `standby` cars ready (wants: see standbyPlan)
+function M.update(wantStandby, wants)
   local t = now()
   watchdog(t)
   local standby = 0
@@ -591,7 +777,22 @@ function M.update(wantStandby)
       if t - (e.heldAt or 0) > 0.5 then hold(e) end
     end
   end
-  if standby < wantStandby then
+  local arming = 0
+  for _, e in ipairs(M.pool) do if e.state == 'arming' then arming = arming + 1 end end
+  local keep, wake = standbyPlan(wantStandby, wants)
+  if keep and t - (M.planT or -1e9) <= 0.25 then return end
+  if keep then
+    -- the right kinds on standby: wake the best stand-in for what comes next; send back one nobody needs
+    local ready = standby + arming
+    if wake and ready < wantStandby then M.arm(wake); M.planT = t; return end
+    if ready > wantStandby or (wake and ready >= wantStandby) then
+      for _, e in ipairs(M.pool) do
+        if e.state == 'standby' and not keep[e] then M.park(e); M.planT = t; return end
+      end
+    end
+    if ready >= wantStandby or wake then return end
+  end
+  if standby + arming < wantStandby then
     for _, e in ipairs(M.pool) do
       if e.state == 'parked' then M.arm(e); break end
     end
@@ -611,8 +812,17 @@ function M.onPrimeReport(vid, msg)
 end
 
 function M.vehicleDestroyed(vid)
+  local te = M.byTrailer[vid]
+  if te then
+    -- a semi without its trailer is no semi: drop the trailer and let it stand in as a plain truck no more
+    M.byTrailer[vid] = nil
+    te.trailer = nil
+    te.len = te.tractorLen or te.len
+    te.variant = match.classify({ len = te.len, height = te.height }).variant
+  end
   local e = M.byVid[vid]
   if not e then return end
+  if e.trailer then M.byTrailer[e.trailer.vid] = nil end
   e.state = 'lost'
   if e.car then e.car.vid = nil end
   M.byVid[vid] = nil

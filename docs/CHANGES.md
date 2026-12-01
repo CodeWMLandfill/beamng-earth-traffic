@@ -1,5 +1,29 @@
 # Changes
 
+## 0.6.0 (the right kind of car on every swap, our own pool with semis, Traffic tab in the ESC menu, 2026-12-01)
+
+- **Swaps keep the kind of car.** A swap used to take the first free real car, so a semi could turn into a sedan
+  and a sedan into a pickup. `match.lua` now scores every free car against the model car: body first (same look 0,
+  same kind 1, near kinds such as estate and crossover 3, other kinds 4-8), then length and height, then paint.
+  Above `matchMaxCost` (4) the swap waits and the car stays a moving model; a car about to touch you takes the best
+  car that is not a semi mismatch. A semi never swaps with anything else.
+- **The model car keeps the real car's look.** After a swap the model car takes the real car's look and paint, so
+  when it goes back to a moving model later it looks like the car you just saw.
+- **Our own pool** (`fleet.lua`, `config.POOL`). The game's traffic never spawns semis, so the mod spawns its own
+  17 vehicles (sedans, full-size, hatchbacks, estate, SUVs, crossovers, pickups, van, minivan, and a semi with a dry
+  van trailer) one every 0.5 s out of sight once you are on a highway. At most 10 drive at once; the rest stay parked
+  and cost no physics. Turning the mod off deletes them. The game's own traffic cars, if any, still join the pool.
+  Each car's kind comes from the game's body style for its model, else from its size.
+- **Standby by kind.** The cars kept ready for an instant swap are the best stand-ins for the next cars to be swapped
+  (a semi coming up gets the semi ready).
+- **Semis with trailers.** The model semi is as long as the real tractor + trailer; the trailer is placed behind
+  the tractor on the same lane at the same speed and hitched (`hwTrafficVE.couple`).
+- **Traffic tab in the ESC menu** through the game's own pause menu API (`ui_pause_actions.registerModTab`,
+  `pausetab.lua`, Vue cards in `ui/ui-vue/mods/hwTraffic/`): on/off and the pool, performance settings, debug.
+
+Not tested in the game yet: the stock model names in `config.POOL`, the body style key names, reading paint
+colour, the trailer hitch function names and hitch spacing (`semiOverlap_m`), and the Vue cards.
+
 ## 0.5.2 (cars you can see go soft-body first, near-tier probe, 2026-12-01)
 
 - **Cars in view and close by rank first for soft-body slots.** A car in the camera's view gets up to 50% off its

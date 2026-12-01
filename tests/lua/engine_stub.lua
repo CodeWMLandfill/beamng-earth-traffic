@@ -77,10 +77,11 @@ function Veh:getVelocity() return vec3(self.vel) end
 function Veh:getDirectionVector() return vec3(self.dir) end
 function Veh:getDirectionVectorUp() return vec3(0, 0, 1) end
 function Veh:getSpawnWorldOOBB()
-  local c = self.pos
-  return { getCenter = function() return vec3(c) end, getHalfExtents = function() return vec3(0.95, 2.3, 0.75) end }
+  local c, h = self.pos, self.half or { 0.95, 2.3, 0.75 }
+  return { getCenter = function() return vec3(c) end, getHalfExtents = function() return vec3(h[1], h[2], h[3]) end }
 end
-function Veh:getJBeamFilename() return 'fake' end
+function Veh:getJBeamFilename() return self.model or 'fake' end
+function Veh:getField(k) if k == 'color' then return self.color or '0.5 0.5 0.5 1' end end
 function Veh:setHidden(h) self.hidden = h end
 function Veh:setPositionRotation(x, y, z) self.pos = vec3(x, y, z); self.vel = vec3(0, 0, 0) end
 function Veh:setActive(a) self.active = (a == 1 or a == true) end
@@ -216,6 +217,56 @@ function E.spawnTraffic(n)
     trafficList[#trafficList + 1] = v.id
   end
 end
+
+-- ------------------------------------------------------------------ core_vehicles: our own pool (fleet.lua)
+-- model name -> info (Body Style as in the game's info files) and box half extents (x width, y length, z height)
+E.models = {
+  bastion = { style = 'Sedan', half = { 0.92, 2.4, 0.72 } }, fullsize = { style = 'Sedan', half = { 1.0, 2.65, 0.72 } },
+  covet = { style = 'Hatchback', half = { 0.84, 2.0, 0.73 } }, etk800 = { style = 'Wagon', half = { 0.91, 2.42, 0.73 } },
+  roamer = { style = 'SUV', half = { 0.95, 2.4, 0.92 } }, hopper = { style = 'Crossover', half = { 0.93, 2.3, 0.85 } },
+  pickup = { style = 'Pickup', half = { 1.0, 2.8, 0.94 } }, van = { style = 'Van', half = { 1.0, 2.68, 1.04 } },
+  lansdale = { style = 'Minivan', half = { 0.96, 2.52, 0.87 } },
+  us_semi = { style = 'Semi Truck', type = 'Truck', half = { 1.27, 3.3, 1.9 } },
+  dryvan = { style = 'Trailer', type = 'Trailer', half = { 1.3, 7.3, 2.0 } },
+}
+core_vehicles = {
+  getModel = function(name)
+    local m = E.models[name]
+    if not m then return {} end
+    return { model = { ['Body Style'] = m.style, Type = m.type or 'Car' }, configs = {} }
+  end,
+  spawnNewVehicle = function(name, opt)
+    local m = E.models[name]
+    if not m then return nil end
+    local v = E.newVehicle(opt.pos or vec3(0, 0, 0), vec3(0, 1, 0), 0)
+    v.model, v.half = name, m.half
+    E.calls.spawn = (E.calls.spawn or 0) + 1
+    return v
+  end,
+}
+be.enterVehicle = function(_, _, veh) E.player = veh end
+
+-- the game's pause menu registry (lua/ge/extensions/ui/pause/actions.lua in 0.40.6), shapes as there
+E.pauseTabs, E.pauseButtons = {}, {}
+ui_pause_actions = {
+  registerModTab = function(tab)
+    if not tab or not tab.id then return { success = false, reason = 'missing_id' } end
+    E.pauseTabs[tab.id] = tab
+    return { success = true }
+  end,
+  registerModButton = function(b)
+    if not b or not b.id or not b.tabId then return { success = false, reason = 'missing_id_or_tab' } end
+    if not E.pauseTabs[b.tabId] then return { success = false, reason = 'unknown_tab' } end
+    E.pauseButtons[b.id] = b
+    return { success = true }
+  end,
+  unregisterModTab = function(id) E.pauseTabs[id] = nil; return { success = true } end,
+  getVisibleModTabs = function()
+    local out = {}
+    for id in pairs(E.pauseTabs) do out[#out + 1] = { tabId = 'mod:' .. id } end
+    return out
+  end,
+}
 
 -- ------------------------------------------------------------------ ImGui stand-in: every Begin* returns true
 local imgui = {}

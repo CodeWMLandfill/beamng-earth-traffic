@@ -51,9 +51,18 @@ OSM gap or an express-lane split cut the corridor short; send me the output.
 volumes, TMAS profiles, detector feeds), and the mod then loads the road under you wherever you drive. The debug
 window's **Data** tab shows the source and quality grade of the road you are on. See [US_DATA.md](US_DATA.md).
 
-## 2c. Turning the mod off
+## 2c. The Traffic tab in the ESC menu, and turning the mod off
 
-Add the **Traffic: On/Off** app from the UI apps menu. Clicking it turns the mod off completely (the game's own
+Press **ESC**: the pause menu has a **Traffic** tab (0.6, BeamNG 0.40.6 or newer). Its three pages are
+**Traffic** (the on/off switch, status, and the pool of real cars by kind with a *Respawn pool* button),
+**Performance** (detail preset, automatic trimming to a frame-rate target, number of real cars, pool size, how far
+moving distant cars are drawn) and **Debug** (debug window, world overlays, car matching switches and swap
+statistics). Every change is saved at once.
+
+Turning the mod on spawns the mod's own pool of real cars (17 at 100%: every kind the mod draws, a semi with its
+trailer included) once you are on a highway; turning it off deletes them and gives the game's own traffic back.
+
+You can also add the **Traffic: On/Off** app from the UI apps menu. Clicking it turns the mod off completely (the game's own
 traffic comes back as normal, nothing of the mod runs) and on again; the choice is remembered across restarts. The
 same switch is the *Turn the traffic mod off* button on the debug window's Overview tab, or the console
 `hwTraffic_main.setEnabled(false)` / `hwTraffic_main.setEnabled(true)`. To remove the mod entirely, disable or
@@ -62,8 +71,8 @@ delete it in the game's Mods screen.
 ## 3. First start
 
 1. Start the game and load the **BeamNG.Earth** level, teleport to I-405 in Bellevue (near I-90).
-2. Spawn traffic with the game's own traffic button (any amount; **10 or more** cars is best). The mod takes these
-   cars over: it uses them as its real cars and hides the rest.
+2. Optional since 0.6: the mod spawns its own pool of real cars. If you also spawn the game's own traffic, the mod
+   takes those cars over too and adds them to its pool.
 3. The **hwTraffic** debug window opens by itself. The status line says when the corridor pack is loaded.
 4. Drive onto I-405 northbound. Once you are on the corridor the mod takes over the traffic and the model fills
    the road around you.
