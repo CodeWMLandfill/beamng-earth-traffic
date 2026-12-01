@@ -50,6 +50,7 @@ M.v = {
   impostorRangeDay_m = 10000,
   impostorRangeNight_m = 10000,
   impostorNear_m = 350,           -- impostors start where puppets end, at least this far
+  impostorCabin_m = 700,          -- day impostors nearer than this get a cabin box on top (impostorShapes)
 
   -- micro model (IDM + MOBIL), defaults from the Freeway Traffic Lab calibration
   microHz = 5,
@@ -110,6 +111,9 @@ M.t = {
   swapSpinUp = true, swapBrakeRelease = true, swapGearMatch = true, swapFlipSpin = false,
   stepOnce = false,
   showOverlays = true,
+  -- car looks (tools/make_meshes.py lookalike meshes, debug window > Models)
+  puppetLodShapes = false,       -- puppets use <name>_lod.dae (near + far detail level) instead of <name>.dae
+  impostorShapes = true,         -- day impostors in their car's paint and size, with a cabin when near
 }
 
 -- Overlays shown in the world.

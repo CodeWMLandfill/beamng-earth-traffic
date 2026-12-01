@@ -1,6 +1,7 @@
 -- hwTraffic cars: the one table of model cars shared by every tier. A model car always exists in the micro model;
 -- its tier ('micro' = no visual, 'puppet', 'real') only decides how it is shown and who moves it. Pure Lua.
 local config = require('hwTraffic/config')
+local shapes = require('hwTraffic/shapes')
 
 local M = {}
 
@@ -27,7 +28,8 @@ function M.rng(seed)
   return r
 end
 
--- Body types: index into the puppet meshes (tools/make_meshes.py writes one .dae per type).
+-- Body types. Each has several mesh variants (shapes.lua, written by tools/make_meshes.py: lookalikes of the game's
+-- stock traffic cars); a car's variant sets its length and width, and the puppet and impostor look.
 M.BODIES = {
   { name = 'sedan', len = 4.7, width = 1.85, share = 0.42 },
   { name = 'suv', len = 4.8, width = 1.95, share = 0.30 },
@@ -41,6 +43,11 @@ M.COLORS = {
   { 0.12, 0.18, 0.35 }, { 0.50, 0.06, 0.06 }, { 0.20, 0.22, 0.20 }, { 0.70, 0.62, 0.48 },
   { 0.05, 0.25, 0.12 }, { 0.85, 0.85, 0.80 },
 }
+
+-- The mesh variant for a car: fixed by its id (golden-ratio hash), so no draw from the model's RNG.
+function M.variantFor(c)
+  return shapes.pick(c.body or 1, ((c.id or 0) * 0.6180339887) % 1)
+end
 
 local nextId = 0
 function M.resetIds() nextId = 0 end
@@ -57,14 +64,16 @@ function M.newCar(r, truck)
   if truck then
     local b = M.BODIES[5]
     c.body, c.len, c.width, c.truck = 5, b.len, b.width, true
+    c.variant = M.variantFor(c)
     c.v0f = math.min(1.0, 25 / v.v0_ms) * math.max(0.85, 1 + 0.05 * r.normal())
     c.T, c.s0, c.a, c.b = v.T_s * 1.3 * f(), v.s0_m + 1, v.a_ms2 * 0.6, v.b_ms2
   else
     local x, body = r(), 1
     local acc = 0
     for i = 1, 4 do acc = acc + M.BODIES[i].share / 0.92; if x <= acc then body = i; break end end
-    local b = M.BODIES[body]
-    c.body, c.len, c.width, c.truck = body, b.len + (r() - 0.5) * 0.4, b.width, false
+    c.body, c.truck = body, false
+    local vr = M.variantFor(c)
+    c.variant, c.len, c.width = vr, vr.len + (r() - 0.5) * 0.4, vr.width
     c.v0f = math.max(0.75, 1 + 0.6 * h * r.normal()) * (v.v0_ms / 30)
     c.T, c.s0, c.a, c.b = v.T_s * f(), v.s0_m * (0.8 + 0.4 * r()), v.a_ms2 * f(), v.b_ms2 * f()
   end

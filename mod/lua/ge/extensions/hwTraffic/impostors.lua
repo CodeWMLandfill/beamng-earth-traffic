@@ -8,6 +8,8 @@ local world = require('hwTraffic/world')
 local geo = require('hwTraffic/geo')
 local micro = require('hwTraffic/micro')
 local ground = require('hwTraffic/ground')
+local shapes = require('hwTraffic/shapes')
+local cars = require('hwTraffic/cars')
 
 local M = {}
 
@@ -15,6 +17,44 @@ M.stats = { drawn = 0, cells = 0, ms = 0, capped = false }
 M.TIME_CAP_MS = 0.6
 
 local GOLD = 0.6180339887
+
+-- Day look (config.t.impostorShapes): each impostor is a box in its car's paint colour and size (shapes.lua
+-- variant); under impostorCabin_m a second, narrower box on top gives the cabin (a pickup or a sedan reads as such
+-- from a few hundred metres). Macro pseudo-cars get a variant and a paint from a hash of their cell and index, so
+-- they keep the same look from frame to frame. `cur` is set before each draw() call.
+local cur = { vr = nil, col = nil }
+local TRAILER = { 0.82, 0.82, 0.82 }
+local BODY_SHARE = { 0.40, 0.30, 0.12, 0.10, 0.08 }   -- sedan-like, SUV, pickup, van, truck (macro pseudo-cars)
+
+local function pseudoLook(i, k)
+  local h = ((i * 0.7548776662 + k * GOLD) % 1)
+  local acc, body = 0, 1
+  for b, sh in ipairs(BODY_SHARE) do acc = acc + sh; if h < acc then body = b; break end end
+  local h2 = ((i * 0.5698402910 + k * 0.7548776662) % 1)
+  return shapes.pick(body, h2), cars.COLORS[math.floor(((i * 3 + k * 7) % #cars.COLORS)) + 1]
+end
+M.pseudoLook = pseudoLook
+
+local function dayCar(x, y, z, dx, dy, d, len, width, fallback)
+  local vr = cur.vr
+  if not (config.t.impostorShapes and vr) then
+    world.drawBox(x, y, z, dx, dy, len, width, 1.5, fallback)
+    return 1
+  end
+  local p = vr.body == 5 and TRAILER or (cur.col or fallback)
+  local col = { p[1] * 0.9, p[2] * 0.9, p[3] * 0.9, 1 }
+  if d < (config.v.impostorCabin_m or 700) and vr.body ~= 5 then
+    local h1 = math.min(vr.height * 0.62, vr.height - 0.35)
+    world.drawBox(x, y, z + 0.15, dx, dy, len, width, h1 - 0.15, col)
+    local cabLen = (vr.body == 2 or vr.body == 4) and len * 0.72 or len * 0.48
+    local shift = vr.body == 3 and len * 0.08 or (vr.body == 2 or vr.body == 4) and -len * 0.08 or -len * 0.04
+    world.drawBox(x + dx * shift, y + dy * shift, z + h1, dx, dy, cabLen, width * 0.86, vr.height - h1,
+      { col[1] * 0.55, col[2] * 0.55, col[3] * 0.6, 1 })
+    return 2
+  end
+  world.drawBox(x, y, z, dx, dy, len, width, vr.height, col)
+  return 1
+end
 
 local function colorFor(night, towards)
   if night then
@@ -43,7 +83,7 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
       world.drawSphere(x + rx, y + ry, z + 0.7, size, c)
       world.drawSphere(x - rx, y - ry, z + 0.7, size, c)
     elseif d < 1500 then
-      world.drawBox(x, y, z, dx, dy, len, width, 1.5, colorFor(false))
+      dayCar(x, y, z, dx, dy, d, len, width, colorFor(false))
     else
       world.drawSphere(x, y, z + 0.8, math.max(0.4, d * 0.0015), colorFor(false))
     end
@@ -57,6 +97,7 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
         if not budgetLeft() then break end
         local x, y, z, dx, dy = micro.pose(ms, c, W.alpha)
         local d = math.sqrt((x - cam.x) ^ 2 + (y - cam.y) ^ 2)
+        cur.vr, cur.col = c.variant, c.color
         if d > 30 and d < range then draw(x, y, ground.zAt(ms.cw, c.s - c.len / 2, z) + (c.zr or 0), dx, dy, d, c.len, c.width or 1.9) end
       end
     end
@@ -89,7 +130,8 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
                 local s = (i - 1) * c.len + frac * c.len
                 local x, y, z, dx, dy = geo.sample(line, s, micro.laneLat(cw, lane, s))
                 local d = math.sqrt((x - cam.x) ^ 2 + (y - cam.y) ^ 2)
-                if d < range and d > 30 then draw(x, y, ground.zAt(cw, s, z), dx, dy, d, 4.6, 1.9) end
+                cur.vr, cur.col = pseudoLook(i, k)
+                if d < range and d > 30 then draw(x, y, ground.zAt(cw, s, z), dx, dy, d, cur.vr.len, cur.vr.width) end
               end
             end
           end

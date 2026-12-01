@@ -135,7 +135,7 @@ function Obj:addObject(o) end
 function Obj:delete() E.objects[self.id] = nil end
 function Obj:getID() return self.id end
 function Obj:getWorldBox() return { getExtents = function() return vec3(4, 2, 1.5) end } end
-function Obj:setScale() end
+function Obj:setScale(s) self.scale = s end
 scenetree = {
   findObject = function(name) return E.named and E.named[name] end,
   findObjectById = function(id) return E.objects[id] end,
