@@ -162,4 +162,26 @@ function S.spin_does_not_flicker()
   T.ok(flips <= 1, 'swapped at most once: ' .. flips)
 end
 
+function S.cars_in_view_and_close_rank_first()
+  -- two cars with the same reach time: one in the middle of the view 60 m ahead, one behind the camera
+  local p, pc = playerAt(1000, 1, 30)
+  local cam = { x = 0, y = 990, z = 2, fx = 0, fy = 1, fz = 0, cosHalfFov = 0.5 }
+  local pos = function(c) return 0, c.s - c.len / 2, 0 end
+  local ctx = { cam = cam, posOf = pos }
+  local seen = car(1, 1060, 1, 30)
+  local unseen = car(2, 900, 1, 30)
+  local fSeen, fUnseen = tiers.preference(seen, ctx, 'A'), tiers.preference(unseen, ctx, 'A')
+  T.ok(fSeen < 0.85 and fUnseen == 1, string.format('in view x%.2f, behind the camera x%.2f', fSeen, fUnseen))
+  -- right next to the player (any direction) also counts
+  local beside = car(3, 1001, 3, 30)
+  local posBeside = function() return -7, 995, 0 end
+  T.ok(tiers.preference(beside, { cam = { x = 0, y = 995, z = 2, fx = 0, fy = 1, fz = 0, cosHalfFov = 0.5 },
+    posOf = posBeside }, 'A') < 0.7, 'a car alongside is preferred')
+  -- in a full pool the car in view wins the last slot
+  local list = { pc, seen, unseen }
+  local Tt = tiers.new()
+  tiers.update(Tt, { now = 1, cam = cam, posOf = pos, player = p, lists = { A = { cars = list } }, freeSlots = 1 })
+  T.ok(Tt.candidates[1] == seen, 'the car in view ranks first')
+end
+
 return S

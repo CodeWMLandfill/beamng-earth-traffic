@@ -1,5 +1,18 @@
 # Changes
 
+## 0.5.2 (cars you can see go soft-body first, near-tier probe, 2026-12-01)
+
+- **Cars in view and close by rank first for soft-body slots.** A car in the camera's view gets up to 50% off its
+  reach time for ranking (most near the centre of the view and close, nothing past 150 m); any car within 40 m gets
+  up to 40% off. They are swapped earlier, while still far enough away for the swap to be hidden, and are kept
+  longer. The safety bubble, forced swaps and misses still use the true reach time. Config: `losRange_m`,
+  `losBonus`, `closeRange_m`, `closeBonus`.
+- **Probe P10 "Near tier: car without physics".** BeamNG documents no way to show a vehicle with its physics paused;
+  a switched-off car is hidden as well. P10 tries what is left on one pool car and screenshots each stage: the car
+  switched on (reference), the vehicle object's engine methods with physics/freeze/sleep/LOD/hide in their names,
+  the car switched off and then unhidden, and the car model's own `.dae` files placed as static meshes. Stand still
+  on a road with traffic taken over, run it from Debug window > Probes, then send `settings/hwTraffic/probes/P10_*`.
+
 ## 0.5.1 (swap choice follows the motion vector, 2026-12-01)
 
 Which model cars become real (soft-body) cars now follows where the player is **moving**, not where the car is

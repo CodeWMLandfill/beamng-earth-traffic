@@ -2,7 +2,7 @@
 -- change all of them. Values follow the v1 plan (Traffic mod v1: programming plan, 2026-12-01).
 local M = {}
 
-M.VERSION = '0.5.1'
+M.VERSION = '0.5.2'
 
 -- Master switch. false = the mod does nothing at all: no corridor, no model, no swaps, no puppets or impostors, no
 -- debug window or overlays, and the game's own traffic is left alone. Saved in config.json, so it stays off across
@@ -50,6 +50,10 @@ M.v = {
   predictPadS_m = 1.0, predictPadL_m = 0.3,
   predictGrow_ms = 0.35,          -- the contact box grows this much per second ahead (prediction uncertainty)
   reachRise = 3.0,                -- a car's reach time may rise at most this many seconds per second
+  -- preference (ranking only): cars in view, near the view centre and close, or right next to the player, take the
+  -- soft-body slots first. Multiplier on reach time: in view up to x(1 - losBonus), within closeRange_m x(1 - closeBonus)
+  losRange_m = 150, losBonus = 0.5,
+  closeRange_m = 40, closeBonus = 0.4,
   bubbleHold_s = 0.75,            -- a car stays in the safety bubble this long after leaving it
   offCorridorGrace_s = 2.0,       -- the player keeps its carriageway this long after leaving its width (spins)
   stickLat_m = 2.0,               -- the current carriageway wins unless another line is this much closer

@@ -157,6 +157,31 @@ function M.inBubble(c, pm)
   return gap < (ahead and v.bubbleAhead_m or v.bubbleBehind_m) + max(0, closing) * v.bubbleTime_s
 end
 
+-- Preference for cars the player can see or is right next to (0.5.2): a multiplier on the reach time used for
+-- RANKING (the bubble, forcing and misses still use the true reach). A car in the camera's view gets up to losBonus
+-- off, most near the centre of the view and close; any car within closeRange_m gets up to closeBonus off. So the
+-- cars in front of the player's eyes take the soft-body slots first, swapped while still far enough away to hide it.
+function M.preference(c, ctx, cwId)
+  local v = config.v
+  if not (ctx.cam and ctx.posOf) then return 1 end
+  local x, y, z = ctx.posOf(c, cwId)
+  if not x then return 1 end
+  local cam = ctx.cam
+  local dx, dy, dz = x - cam.x, y - cam.y, z + 0.8 - cam.z
+  local d = sqrt(dx * dx + dy * dy + dz * dz)
+  local f = 1
+  if d < v.closeRange_m then f = f * (1 - v.closeBonus * (1 - d / v.closeRange_m)) end
+  if d > 1e-3 and d < v.losRange_m then
+    local cosA = (dx * cam.fx + dy * cam.fy + dz * cam.fz) / d
+    local edge = cam.cosHalfFov or 0.5
+    if cosA > edge then
+      local central = (cosA - edge) / (1 - edge)
+      f = f * (1 - v.losBonus * central * (1 - d / v.losRange_m))
+    end
+  end
+  return f
+end
+
 function M.update(T, ctx)
   local v, tg = config.v, config.t
   local now = ctx.now
@@ -184,6 +209,7 @@ function M.update(T, ctx)
           r = min(r, c.reachT + v.reachRise * (now - c.reachAt))
         end
         c.reachT, c.gap, c.reachAt = r, gap, now
+        c.pref = M.preference(c, ctx, p.cw)
         if M.inBubble(c, pm) then
           c.bubble, c.bubbleUntil = true, now + v.bubbleHold_s
         else
@@ -201,7 +227,7 @@ function M.update(T, ctx)
   T.busy = nClose > v.busyCount
   T.horizon = T.busy and v.promoteHorizonBusy_s or v.promoteHorizonFree_s
   -- rank: bubble cars first, then reach time; incumbents get the bonus
-  local function key(c) return c.reachT - (c.tier == 'real' and v.incumbentBonus_s or 0) - (c.bubble and 1000 or 0) end
+  local function key(c) return c.reachT * (c.pref or 1) - (c.tier == 'real' and v.incumbentBonus_s or 0) - (c.bubble and 1000 or 0) end
   table.sort(cands, function(a, b) return key(a) < key(b) end)
   local want = {}
   local nWant = 0
@@ -220,7 +246,7 @@ function M.update(T, ctx)
       if gone then
         T.demote[#T.demote + 1] = c
         st.demGone = (st.demGone or 0) + 1
-      elseif resident and not want[c] and not c.bubble and (c.reachT or huge) > v.demoteAt_s then
+      elseif resident and not want[c] and not c.bubble and (c.reachT or huge) * (c.pref or 1) > v.demoteAt_s then
         local hidden = true
         if ctx.cam and ctx.posOf then
           local x, y, z = ctx.posOf(c, p.cw)

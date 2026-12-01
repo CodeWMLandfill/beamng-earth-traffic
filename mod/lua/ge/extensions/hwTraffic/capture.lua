@@ -149,6 +149,8 @@ local function screenshot(path)
   return ok
 end
 
+M.screenshot = screenshot     -- also used by probe P10
+
 local function fileExists(p)
   local ok, r = pcall(function() return FS:fileExists(p) end)
   return ok and r

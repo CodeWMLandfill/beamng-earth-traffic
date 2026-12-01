@@ -11,6 +11,8 @@
 --   P7 impostor cost          debug-drawer cost for 500 to 3000 impostors
 --   P8 rebase                 BeamNG.Earth rebases: how far bound real cars jump against the model (passive)
 --   P9 simplified mesh        can the game's vehicle meshes be used as TSStatic puppets; our own meshes' facing
+--   P10 near tier             can a pool car be shown with no physics: switched-off car unhidden, engine methods,
+--                             the car's own model files as a static mesh (screenshots of each stage)
 local config = require('hwTraffic/config')
 local diag = require('hwTraffic/diag')
 local world = require('hwTraffic/world')
@@ -379,6 +381,131 @@ local function P9()
     okN, #rows, game), { rows = rows })
 end
 
+-- ------------------------------------------------------------------ P10
+-- The near tier question (0.5.2): can the real in-game model of a pool car be shown without its physics? BeamNG
+-- documents no per-vehicle physics pause, and a switched-off (setActive 0) car is hidden too. This tries what is left
+-- and takes a screenshot of each stage, so the answer is in the files even if nobody watched:
+--   a) the car switched on, standing 18 m ahead (reference look + frame time)
+--   b) the engine methods on the vehicle object whose names hint at physics, freezing, sleep, LOD or hiding
+--   c) switched off, then setHidden(false): still visible? frame time?
+--   d) each of the car model's own .dae files as a TSStatic at the same spot (the car's look, without physics?)
+local function frameAvg(sec)
+  local t0, n, sum = now(), 0, 0
+  while now() - t0 < sec do coroutine.yield(); n = n + 1; sum = sum + (S.frameMs or 0) end
+  return n > 0 and sum / n or 0
+end
+
+local function P10()
+  local capture = require('hwTraffic/capture')
+  local e, veh = borrow()
+  local _, p, dir, right = playerFrame()
+  local at = ground(p + dir * 18 - right * 3.65)
+  local stamp = os.date('%Y%m%d_%H%M%S')
+  local shots = {}
+  local function shot(tag)
+    local f = 'settings/hwTraffic/probes/P10_' .. stamp .. '_' .. tag
+    local ok = capture.screenshot(f)
+    shots[#shots + 1] = { stage = tag, file = f, ok = ok }
+    wait(3)
+  end
+  local label = ''
+  local function show(sec)
+    local t0 = now()
+    while now() - t0 < sec do
+      world.drawText(at.x, at.y, at.z + 3, 'P10 ' .. label, { 1, 1, 0, 1 })
+      coroutine.yield()
+    end
+  end
+  local data = { model = e.model, stages = {} }
+  -- a) switched on
+  real.teleVel(veh, at, dir, 0, e.clear)
+  veh:queueLuaCommand('ai.setMode("disabled")')
+  label = 'a: real car, physics on'
+  show(2)
+  data.stages.active = { frameMs = frameAvg(2) }
+  shot('a_active')
+  -- b) methods
+  local names = {}
+  pcall(function()
+    local mt = getmetatable(veh)
+    local seen = {}
+    local function scan(t, depth)
+      if type(t) ~= 'table' or seen[t] or depth > 4 then return end
+      seen[t] = true
+      for k, val in pairs(t) do
+        if type(k) == 'string' then
+          local lk = k:lower()
+          if lk:find('phys') or lk:find('freez') or lk:find('sleep') or lk:find('activ') or lk:find('hid')
+            or lk:find('lod') or lk:find('static') or lk:find('render') or lk:find('simul') then names[#names + 1] = k end
+        end
+        if k == '__index' or k == '___getset' or type(val) == 'table' then scan(val, depth + 1) end
+      end
+    end
+    scan(mt, 0)
+  end)
+  table.sort(names)
+  data.methods = names
+  note('P10 methods: %s', table.concat(names, ', '))
+  -- c) switched off, then unhidden
+  pcall(function() veh:setActive(0) end)
+  wait(10)
+  local function hiddenState()
+    local okH, h = pcall(function() return veh:isHidden() end)
+    if okH then return tostring(h) end
+    local okF, f = pcall(function() return veh.hidden end)
+    return okF and tostring(f) or '?'
+  end
+  data.stages.inactive = { hiddenAfterOff = hiddenState() }
+  local okU, errU = pcall(function() veh:setHidden(false) end)
+  wait(30)
+  data.stages.inactive.unhideCall = okU and 'ok' or tostring(errU)
+  data.stages.inactive.hiddenAfterUnhide = hiddenState()
+  label = 'c: switched off + unhidden: visible?'
+  show(1.5)
+  data.stages.inactive.frameMs = frameAvg(2)
+  shot('c_off_unhidden')
+  -- d) the model's own files as static meshes
+  local files = {}
+  pcall(function() files = FS:findFiles('/vehicles/' .. tostring(e.model) .. '/', '*.dae', -1, false, false) or {} end)
+  data.daeCount = #files
+  data.statics = {}
+  local g = scenetree.findObject('hwTrafficProbe') or (function()
+    local gg = createObject('SimGroup'); gg.canSave = false; gg:registerObject('hwTrafficProbe'); scenetree.MissionGroup:addObject(gg); return gg
+  end)()
+  local rot = quatFromDir(vec3(dir.x, dir.y, 0), vec3(0, 0, 1))
+  for i = 1, math.min(4, #files) do
+    local row = { file = files[i] }
+    local okS, errS = pcall(function()
+      local t = hptimer and hptimer()
+      local o = createObject('TSStatic')
+      o:setField('shapeName', 0, files[i])
+      o:setField('collisionType', 0, 'None')
+      o.useInstanceRenderData, o.canSave = true, false
+      o:registerObject('')
+      g:addObject(o)
+      o:setPosRot(at.x, at.y, at.z, rot.x, rot.y, rot.z, rot.w)
+      row.createMs = t and t:stop() or nil
+      pcall(function() local b = o:getWorldBox(); local ex = b:getExtents(); row.size = { ex.x, ex.y, ex.z } end)
+      label = 'd' .. i .. ': ' .. files[i]:match('[^/]+$') .. ' as a static mesh'
+      show(1.5)
+      shot('d' .. i .. '_static')
+      o:delete()
+    end)
+    if not okS then row.err = tostring(errS) end
+    data.statics[#data.statics + 1] = row
+  end
+  -- back to the pool
+  pcall(function() veh:setActive(1) end)
+  wait(5)
+  giveBack(e)
+  data.shots = shots
+  local nStatic = 0
+  for _, r in ipairs(data.statics) do if r.size and math.max(r.size[1], r.size[2], r.size[3]) > 0.3 then nStatic = nStatic + 1 end end
+  save('P10', string.format('model %s: %d engine methods matched; switched-off car hidden=%s after unhide; '
+    .. '%d of %d model files load as static meshes. Send the screenshots (probes folder) to judge the look',
+    tostring(e.model), #names, data.stages.inactive.hiddenAfterUnhide, nStatic, #data.statics), data)
+end
+
 M.list = {
   { id = 'P1', name = 'Swap spin-out A/B', fn = P1, needs = 'traffic' },
   { id = 'P2', name = 'Quaternion order', fn = P2, needs = 'traffic' },
@@ -389,6 +516,7 @@ M.list = {
   { id = 'P7', name = 'Impostor cost', fn = P7 },
   { id = 'P8', name = 'Rebase watch (2 min)', fn = P8 },
   { id = 'P9', name = 'Simplified mesh as TSStatic', fn = P9 },
+  { id = 'P10', name = 'Near tier: car without physics (stand still)', fn = P10, needs = 'traffic' },
 }
 
 function M.start(id)

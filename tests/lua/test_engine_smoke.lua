@@ -105,7 +105,7 @@ function S.main_runs_on_fake_engine()
   end
   -- probes P3 and P7 (no vehicles needed) run to the end
   local probes = require('hwTraffic/probes')
-  for _, id in ipairs({ 'P3', 'P7', 'P2', 'P1' }) do
+  for _, id in ipairs({ 'P3', 'P7', 'P2', 'P1', 'P10' }) do
     probes.start(id)
     local guard = 0
     while probes.running and guard < 60 * 120 do
@@ -122,6 +122,9 @@ function S.main_runs_on_fake_engine()
     print('      ' .. id .. ': ' .. tostring(r.verdict))
   end
   -- top-down capture at the player's spot, two times of day, a few frames each
+  -- (probe P10 takes screenshots of its own first; only the capture's are counted)
+  local shotsBefore = #(E.shots or {})
+  if E.shots then for i = #E.shots, 1, -1 do E.shots[i] = nil end end
   local capture = require('hwTraffic/capture')
   capture.opts.spot = 'here'
   capture.opts.frames, capture.opts.settle_s, capture.opts.interval_s = 5, 8, 0.15
@@ -153,6 +156,7 @@ function S.main_runs_on_fake_engine()
   T.ok(putBack and putBack <= 1, 'fallen player car put back on the road (frames: ' .. tostring(putBack) .. ')')
   T.eq(lastFreeze(), '0', 'player car let go after the capture')
   T.ok(not capture.running(), 'capture finished')
+  T.ok(shotsBefore >= 2, 'P10 took its screenshots: ' .. shotsBefore)
   T.eq(#E.shots, 10, 'screenshots taken')
   T.ok(not E.legacyShots, 'frames go through the 0.40 screenshot module, not the old global')
   T.ok(E.shots[1]:find('/settings/hwTraffic/captures/') and E.shots[1]:find('0300/f_000.jpg'), 'frame path: ' .. E.shots[1])
