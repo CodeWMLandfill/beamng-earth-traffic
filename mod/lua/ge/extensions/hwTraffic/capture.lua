@@ -19,15 +19,18 @@ local G = _G
 
 local M = {}
 
--- Spot: I-405 at the Totem Lake exit (NE 124th St / Totem Lake Blvd, Kirkland). The camera centres on the nearest
--- northbound off-ramp of the pack within 1.5 km of this point, else on the point itself.
+-- Spots: downtown Bellevue (default) or I-405 at the Totem Lake exit (NE 124th St / Totem Lake Blvd, Kirkland).
+-- The camera centres on the nearest northbound off-ramp of the pack within 1.5 km of this point, else on the point itself.
 M.SPOTS = {
+  -- half way between I-90 and SR-520 (NE 2nd St, downtown Bellevue): the only stretch where the I-405 pack has
+  -- both northbound and southbound
+  { id = 'bellevue', name = 'Downtown Bellevue (half way I-90 to SR-520)', lat = 47.6075, lon = -122.1880 },
   { id = 'totem', name = 'Totem Lake exit (NE 124th St)', lat = 47.7105, lon = -122.1862 },
   { id = 'here', name = 'Where I am now' },
 }
 
 M.opts = {
-  spot = 'totem',
+  spot = 'bellevue',
   slots = {
     { id = '0300', label = '03:00 overnight', hour = 3.0, on = true },
     { id = '0745', label = '07:45 AM peak', hour = 7.75, on = true },
@@ -73,9 +76,22 @@ local function gameCamera()
   if not ok then pcall(function() core_camera.setByName(0, 'orbit') end) end
 end
 
+-- BeamNG 0.40: the game's screenshot module (createScreenshotTracked -> engine createScreenshot2) takes a table
+-- with a user-folder-relative filename without extension; the old global createScreenshot(path, fmt) returned
+-- without writing a file (first capture test, 2026-12-01). The old call is kept as a fallback for older games.
 local function screenshot(path)
+  local rel = path:gsub('^/', '')
+  local dir = rel:match('^(.*)/[^/]*$')
+  if dir then pcall(function() if not FS:directoryExists(dir) then FS:directoryCreate(dir, true) end end) end
+  local jpg = M.opts.format == 'jpg'
+  local okM, sm = pcall(require, 'screenshot')
+  if okM and type(sm) == 'table' and sm.createScreenshotTracked then
+    local ok, id = pcall(sm.createScreenshotTracked, { filename = rel, writeJPG = jpg, superSampling = 1 })
+    if ok and id and id ~= 0 then world.api.createScreenshot = 'ok (tracked)'; return true end
+    world.api.createScreenshot = 'tracked failed: ' .. tostring(id)
+  end
   local ok, err = pcall(function() G.createScreenshot(path, M.opts.format) end)
-  world.api.createScreenshot = ok and 'ok' or tostring(err)
+  if ok then world.api.createScreenshot = 'ok (legacy)' else world.api.createScreenshot = tostring(err) end
   return ok
 end
 
@@ -152,7 +168,7 @@ function M.findSpot(S)
   local px, py
   if spot and spot.lat then
     px, py = world.toGame(spot.lat, spot.lon, 0)
-    if not px then return nil, 'BeamNG.Earth is not ready (cannot place the Totem Lake spot); use "Where I am now"' end
+    if not px then return nil, 'BeamNG.Earth is not ready (cannot place the capture spot); use "Where I am now"' end
   else
     local veh = world.playerVehicle()
     if not veh then return nil, 'no player vehicle' end

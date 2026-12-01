@@ -156,7 +156,10 @@ core_camera.setPosRot = function(_, x, y, z) E.camPos = { x = x, y = y, z = z };
 core_camera.setFOV = function() end
 core_camera.setByName = function() end
 commands = { setFreeCamera = function() E.freeCam = true end, setGameCamera = function() E.freeCam = false end }
-createScreenshot = function(path, fmt) E.shots[#E.shots + 1] = path .. '.' .. fmt end   -- 08:24
+createScreenshot = function(path, fmt) E.legacyShots = (E.legacyShots or 0) + 1 end   -- 08:24
+-- BeamNG 0.40 screenshot module: user-folder-relative filename without extension, returns a job id
+package.loaded.screenshot = { createScreenshotTracked = function(p)
+  E.shots[#E.shots + 1] = '/' .. p.filename .. (p.writeJPG and '.jpg' or '.png'); return #E.shots end }
 
 -- ------------------------------------------------------------------ road graph: divided highway along +y
 -- northbound one-way at x = 0, southbound one-way at x = -25; nodes every 100 m from y = -5000 to 15000;

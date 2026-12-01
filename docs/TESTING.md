@@ -103,8 +103,8 @@ What changed is in docs/CHANGES.md. On I-405 (or the stock-map smoke test), 10 m
 
 ## Top-down GIFs (Capture tab)
 
-1. Load the I-405 pack on BeamNG.Earth (you can be anywhere on the corridor). Capture tab: spot *Totem Lake exit*,
-   tick the times of day, check the line "Camera over ... at ... km".
+1. Load the I-405 pack on BeamNG.Earth (you can be anywhere on the corridor). Capture tab: spot
+   *Downtown Bellevue* (the only stretch with both directions; or *Totem Lake exit*), tick the times of day, check the line "Camera over ... at ... km".
 2. Press **Record times of day** and leave the game alone for a few minutes (about 1.5 min per time of day).
 3. When the debug window comes back, the Capture tab shows where the frames went
    (`settings/hwTraffic/captures/<date_time>/`).

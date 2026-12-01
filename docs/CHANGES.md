@@ -1,5 +1,15 @@
 # Changes
 
+## 0.3.2 (capture: frames written, Bellevue spot, 2026-12-01)
+
+- Wrong: no frames were written ("no screenshot file at ..."). BeamNG 0.40 takes screenshots through its
+  `screenshot` module (`createScreenshotTracked`); the old global `createScreenshot(path, fmt)` wrote nothing. The
+  capture now uses the module (folder made first), the old call only as a fallback.
+- New default spot **Downtown Bellevue**, half way between I-90 and SR-520: the only stretch where the I-405 pack
+  has both northbound and southbound. Totem Lake stays in the list.
+- Retest: Capture tab > Record times of day; frames appear in `settings/hwTraffic/captures/<run>/<time>/`, then
+  `python tools/make_gifs.py`.
+
 ## 0.3.1 (capture: car no longer falls out of the map, 2026-12-01)
 
 - Wrong: during "Record times of day" the parked player car fell out of the map and the fall unloaded the map. The
