@@ -92,6 +92,29 @@ function M.update(cw, i0, ahead, behind, now, budget)
   end
 end
 
+-- The carriageway moved on (stream.lua): cw.line is the new line, old s = new s + off. The profile is resampled
+-- onto the new s, so the cars round the player stay on the road with no new rays.
+function M.shift(cw, oldLine, off)
+  local p = M.prof[cw.id]
+  if not p or p.line ~= oldLine then return end
+  local lo, hi
+  for i in pairs(p.z) do lo, hi = min(lo or i, i), max(hi or i, i) end
+  local n = { line = cw.line, z = {}, est = {}, t = {} }
+  if lo then
+    for j = floor((lo * M.STEP - off) / M.STEP), floor((hi * M.STEP - off) / M.STEP) + 1 do
+      local u = (j * M.STEP + off) / M.STEP
+      local i = floor(u)
+      local a, b = p.z[i], p.z[i + 1]
+      if a and b then
+        n.z[j] = a + (b - a) * (u - i)
+        n.est[j] = p.est[i] or p.est[i + 1]
+        n.t[j] = min(p.t[i] or 0, p.t[i + 1] or 0)
+      end
+    end
+  end
+  M.prof[cw.id] = n
+end
+
 -- Road height at s on carriageway cw (centreline), or nil if the profile does not cover s yet.
 function M.at(cw, s)
   local p = M.prof[cw.id]

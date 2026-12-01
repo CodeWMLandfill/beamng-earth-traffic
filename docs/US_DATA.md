@@ -123,9 +123,14 @@ The output is the folder `mod/hwTraffic/us/` (`index.json`, `profiles.json`, one
 ## In the game
 
 1. Load BeamNG.Earth and go to any US motorway in a state you built. Spawn traffic as usual.
-2. The mod loads the motorway under you by itself (15 km ahead, 5 km back, both directions). It moves the corridor on
-   when you get within 3 km of its end, and loads the new road 8 seconds after you leave the corridor for another
-   motorway. **Data > Load the US highway under me** does it by hand.
+2. The mod loads the motorway under you by itself (15 km ahead, 5 km back, both directions). As you drive it moves
+   the corridor on in 1 km chunks (`stream.lua`): each time you have covered a kilometre, the kilometre furthest behind
+   is dropped and a new one is added ahead, and all the traffic on the road that stays (queues, the cars round you,
+   real cars) carries on as it was. The new kilometre is warmed up over the frames before the move, so it arrives
+   with the traffic a fresh load would have there, including a queue that its bottlenecks push back. A jump of more
+   than 4 km (a teleport) reloads the whole corridor. It loads the new road 8 seconds after you leave the corridor
+   for another motorway. **Data > Load the US highway under me** does it by hand; the Data tab shows the window and
+   how often it moved.
 3. The **Overview** tab shows one line about the data where you are. The **Data** tab shows, for the road you are on:
    the grade and score breakdown, the source, the resolution, the data year, the daily volume, the profile used, road
    class, lanes and trucks; then every data run along both carriageways, the ramps whose volumes came from the data,
@@ -146,7 +151,9 @@ loads the I-405 pack by hand.
 
 ## Known limits
 
-- The traffic round you restarts when the corridor moves on or switches road (a new model warm start).
+- The traffic round you restarts when the corridor switches road (another motorway, or past the end of a chain in
+  the data: the next chain is a new corridor with a new warm start). Moving on along the same road keeps it.
+- Windows are snapped to 200 m along the chain, so the last < 200 m of a chain is left out.
 - A corridor ends at a state line (each state is built on its own); the next state's road loads once you are past it,
   if that state is installed.
 - Heights: the road starts at your altitude and is calibrated against the ground as you drive; far traffic on long

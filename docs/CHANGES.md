@@ -23,6 +23,14 @@ numbers in docs/CALIBRATION.md.
   built-in day shapes scale by day of week (a Sunday carried as many cars as a Tuesday). Over the district's real
   mix of roads the hourly error is now 0.9 points and the total slow share 3.5% (real 3.4%); weekends 1.29% (1.26%).
 
+- **The corridor streams in 1 km chunks.** A US-data corridor used to reload whole (new model, new warm start,
+  every car round you respawned) when you came within 3 km of its end. Now every kilometre you drive, the kilometre
+  furthest behind is dropped and one is added ahead; everything on the road that stays keeps its state, and the new
+  kilometre arrives warmed (from 03:00 like a fresh load, fed with the flow the model sends down the road, with any
+  queue its bottlenecks push back). Offline: ~0.2 ms per move plus 10-25 ms of warming spread at 1 ms per frame.
+  A jump of more than 4 km still reloads. Windows snap to 200 m along the chain. Settings: `usChunk_m`,
+  `usStreamMax_m`, `usPrewarmLead_m`, `usPrewarmPad_m`, `usPrewarmBudget_ms`.
+
 ## 0.5.1 (swap choice follows the motion vector, 2026-12-01)
 
 Which model cars become real (soft-body) cars now follows where the player is **moving**, not where the car is

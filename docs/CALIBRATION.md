@@ -165,8 +165,10 @@ midnight had the same 18:00 jam as one with a whole previous day (30/24, 32/19, 
 
 ## Not tested in game
 
-- The warm-start hitch on load and on each US-corridor move (`usFollow`, which reloads the corridor while driving):
-  offline 0.1-0.3 s for two 20 km carriageways at worst; in game unknown.
+- The warm-start hitch on load: offline 0.1-0.3 s for two 20 km carriageways at worst; in game unknown. Moving the
+  US corridor on no longer reloads it (1 km chunks, `stream.lua`): offline the move itself takes ~0.2 ms and warming
+  the new kilometre 10-25 ms spread over 1 ms per frame; in game the extra cost is BeamNG.Earth's `toGame` for the
+  new window's points, not measured.
 - Whether the new jam frequency feels right from the driver's seat, and how the micro window (unchanged) looks
   inside the denser rush hours.
 - Corridors from the all-US data (their volumes and TMAS profiles were not available here; only the synthetic

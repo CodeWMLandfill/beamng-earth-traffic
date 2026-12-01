@@ -128,7 +128,12 @@ M.v = {
   demandPoisson = true,           -- entry and on-ramp flows scatter like Poisson arrivals (PeMS D8: 5-min CV 6%)
   usAhead_m = 15000,              -- US data: corridor length ahead of the player ...
   usBehind_m = 5000,              -- ... and behind
-  usFollowMargin_m = 3000,        -- move the corridor when the player is this close to its end (and the road goes on)
+  usFollowMargin_m = 3000,        -- reload the corridor when the player is this close to its end (only if a move failed)
+  usChunk_m = 1000,               -- the corridor moves on in chunks this long (stream.lua): one added ahead, one dropped
+  usStreamMax_m = 4000,           -- a jump further than this (a teleport) reloads the corridor instead
+  usPrewarmLead_m = 400,          -- start warming the next chunk this far before the move ...
+  usPrewarmPad_m = 2000,          -- ... together with this much known road next to it (its inflow / queue spill-back)
+  usPrewarmBudget_ms = 1.0,       -- ... at most this much time per frame
   timeScale = 1.0,                -- model time per game time (debug)
 
   -- budgets (ms per frame of our GE Lua)
@@ -172,7 +177,7 @@ M.t = {
   puppetLodShapes = false,       -- puppets use <name>_lod.dae (near + far detail level) instead of <name>.dae
   impostorShapes = true,         -- day impostors in their car's paint and size, with a cabin when near
   -- all-US highway data (us/ folder, tools/build_us.py): load the road under the player when BeamNG.Earth is ready,
-  -- and move the corridor along with the player (the traffic round the player restarts at each move)
+  -- and move the corridor along with the player in 1 km chunks (stream.lua: the traffic is carried over)
   autoLoadUS = true,
   usFollow = true,
 }

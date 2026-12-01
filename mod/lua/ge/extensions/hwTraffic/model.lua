@@ -147,9 +147,11 @@ function M.warmStart(W, hours, fresh)
     for _, part in ipairs({ { coarse, dtc }, { fine, v.macroStep_s } }) do
       local dt = part[2]
       local steps = math.floor(part[1] * 3600 / dt + 0.5)
-      for _ = 1, steps do
+      for k = 1, steps do
         h = h + dt / 3600
         macro.step(st, dt, M.stepDemand(W, cw, h % 24))
+        -- W.warmYield: stream.lua warms new road in slices over several frames (called in a coroutine)
+        if W.warmYield and k % 25 == 0 then W.warmYield() end
       end
     end
     st.t = 0
