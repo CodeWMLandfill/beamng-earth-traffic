@@ -10,6 +10,7 @@
 --   Probes     the M0 probe pack (P1 to P9) and their verdicts
 --   Recorder   last 10 min of the model: save, load, replay as ghosts
 --   Capture    top-down GIF frames of one spot at several times of day (capture.lua, tools/make_gifs.py)
+--   Models     the puppet mesh variants (lookalikes of the stock traffic cars): lineup in the world, LOD switch
 --   Log        recent log lines and events
 local config = require('hwTraffic/config')
 local diag = require('hwTraffic/diag')
@@ -23,6 +24,9 @@ local recorder = require('hwTraffic/recorder')
 local scenarios = require('hwTraffic/scenarios')
 local corridorLoad = require('hwTraffic/corridorLoad')
 local capture = require('hwTraffic/capture')
+local shapes = require('hwTraffic/shapes')
+local puppets = require('hwTraffic/puppets')
+local lineup = require('hwTraffic/lineup')
 
 local M = {}
 
@@ -485,6 +489,47 @@ local function logTab()
 end
 
 -- ------------------------------------------------------------------ window
+local BODY_LABEL = { 'car', 'SUV', 'pickup', 'van', 'truck' }
+
+local function modelsTab()
+  txt('Puppet meshes: our own low-poly lookalikes of the stock traffic cars (tools/make_meshes.py). Put a lineup out')
+  txt('to check them: every variant beside you or across the road ahead; front row one detail level, back row two.')
+  check('puppetLodShapes (puppets use the 2-level files)', config.t, 'puppetLodShapes')
+  check('impostorShapes (day impostors in paint colour, with a cabin when near)', config.t, 'impostorShapes')
+  check('puppetFlip (meshes face backwards: cars point against the yellow arrows)', config.t, 'puppetFlip')
+  im.Separator()
+  if im.Button('Lineup beside me') then lineup.show(nil) end
+  for _, d in ipairs({ 30, 80, 150, 300 }) do
+    im.SameLine()
+    if im.Button(string.format('Across the road at %d m', d)) then lineup.show(d) end
+  end
+  if lineup.count() > 0 then
+    if im.Button('Repaint') then lineup.repaint() end
+    im.SameLine()
+    if im.Button('Clear lineup') then lineup.clear() end
+    im.SameLine()
+    txt(string.format('%d meshes out%s', lineup.count(), lineup.distance and string.format(', %d m ahead', lineup.distance) or ' beside you'))
+  end
+  if lineup.error then ctxt(RED, 'lineup: ' .. lineup.error) end
+  lineup.update(world.camera())
+  im.Separator()
+  local using, objs = {}, {}
+  for car in pairs(puppets.byCar) do
+    local n = car.variant and car.variant.name or '?'
+    using[n] = (using[n] or 0) + 1
+  end
+  for shape, p in pairs(puppets.pool) do objs[shape] = #p end
+  if table_('variants', 8, { 'variant', 'type', 'length m', 'width m', 'height m', 'share', 'tris near/far', 'puppets (objects)' }) then
+    for _, v in ipairs(shapes.VARIANTS) do
+      local nObj = (objs[puppets.shapeFile(v, false)] or 0) + (objs[puppets.shapeFile(v, true)] or 0)
+      row(v.name, BODY_LABEL[v.body] or tostring(v.body), f2(v.len), f2(v.width), f2(v.height),
+        string.format('%.0f%%', v.share * 100), string.format('%d / %d', v.tris, v.trisLow),
+        string.format('%d (%d)', using[v.name] or 0, nObj))
+    end
+    endTable()
+  end
+end
+
 function M.draw(S, main)
   im = im or ui_imgui
   if not im then return end
@@ -498,7 +543,8 @@ function M.draw(S, main)
         { 'Swaps', swapsTab }, { 'Macro', function() macroTab(S) end }, { 'Micro', function() microTab(S) end },
         { 'Config', function() configTab(main) end }, { 'Overlays', overlaysTab },
         { 'Scenarios', function() scenariosTab(main) end }, { 'Probes', probesTab },
-        { 'Recorder', function() recorderTab(S) end }, { 'Capture', function() captureTab(S, main) end }, { 'Log', logTab },
+        { 'Recorder', function() recorderTab(S) end }, { 'Capture', function() captureTab(S, main) end },
+        { 'Models', modelsTab }, { 'Log', logTab },
       }
       for _, t in ipairs(tabs) do
         if im.BeginTabItem(t[1]) then

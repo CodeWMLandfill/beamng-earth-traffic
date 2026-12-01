@@ -398,6 +398,7 @@ local function teardown()
   pcall(capture.cancel)
   pcall(M.releaseTraffic)
   pcall(puppets.clear)
+  pcall(function() require('hwTraffic/lineup').clear() end)
   world.flush()
 end
 

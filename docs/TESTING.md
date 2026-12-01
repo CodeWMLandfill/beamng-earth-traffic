@@ -113,6 +113,24 @@ What changed is in docs/CHANGES.md. On I-405 (or the stock-map smoke test), 10 m
 If the camera is in the wrong place, change `along_m` (metres along the road) or `height_m`. Screenshot and free
 camera calls are new: if the run ends with no frames, the Overview's *Engine API checks* show which call failed.
 
+## Car models (Models tab)
+
+The puppets are low-poly lookalikes of the stock traffic cars, 11 variants (see docs/CAR_MODELS.md). To check them:
+
+1. Park on a straight, empty road in daylight. Debug window > **Models** > **Lineup beside me**. Two rows of cars
+   appear on your right: the front row is what puppets use (`<name>.dae`), the back row the two-level files
+   (`<name>_lod.dae`). Each has a label and a yellow arrow pointing the way puppets drive.
+2. Look at them from close up and walk around: paint on the body only, dark glass, wheels on the ground,
+   lamps at the right end (red at the back, white at the front). If every car points against its arrow, tick
+   `puppetFlip`. **Repaint** cycles the paint colours.
+3. **Across the road at 30 / 80 / 150 / 300 m**: the same rows ahead of you. At 150 m and more the back row should
+   switch to its plain far level (no wheels arches, no lamps) without popping badly; the front row never changes.
+   If the back row looks broken (missing, all levels at once, an error in the console), keep `puppetLodShapes` off
+   and send a screenshot.
+4. Drive with traffic on the corridor: puppets now come in several shapes per type, sized to their car. Far traffic
+   in daylight is drawn in each car's paint colour, with a cabin box nearer than 700 m (`impostorShapes`,
+   `impostorCabin_m`). The table at the bottom of the Models tab counts puppets per variant.
+
 ## What is not verified yet
 
 These are written from the game's Lua sources and earlier research but have never run in the game:
@@ -125,7 +143,8 @@ These are written from the game's Lua sources and earlier research but have neve
 
 ## Known limits of v1
 
-- Puppets are simple generated meshes, so a swap changes how a car looks; swaps are kept out of view or past 30 m.
+- Puppets are low-poly lookalikes, not the game's own meshes, so a swap still changes how a car looks a little;
+  swaps are kept out of view or past 30 m. A puppet's variant does not follow the real car it swaps with.
 - Puppet lights and all impostors are drawn with the debug drawer (cheap, but they look like debug shapes).
 - Cars on ramps appear at the start of the acceleration lane and leave at the gore; there is no ramp roadway.
 - Real cars choose their own lane (the game AI); the model follows them.
