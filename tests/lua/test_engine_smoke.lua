@@ -11,6 +11,13 @@ function S.main_runs_on_fake_engine()
   local main = require('hwTraffic/main')
   local real = require('hwTraffic/real')
   local puppets = require('hwTraffic/puppets')
+  for _, m in ipairs({ 'overlays', 'debugui', 'probes', 'scenarios', 'recorder', 'impostors', 'corridorLoad' }) do require('hwTraffic/' .. m) end
+  -- strict globals from here: any accidental global write or read of an undefined global fails the test
+  local allowedNil = { beamngEarth_api = true, hwTraffic_main = true, hwTrafficVE = true }
+  setmetatable(_G, {
+    __newindex = function(t, k, v) error('global write: ' .. tostring(k), 2) end,
+    __index = function(t, k) if allowedNil[k] then return nil end; error('undefined global read: ' .. tostring(k), 2) end,
+  })
   main.onExtensionLoaded()
   E.player = E.newVehicle(vec3(1.8, 0, 0.5), vec3(0, 1, 0), 27)
   E.spawnTraffic(12)
@@ -86,6 +93,7 @@ function S.main_runs_on_fake_engine()
   end
   main.releaseTraffic()
   T.ok(not real.taken, 'released')
+  setmetatable(_G, nil)
 end
 
 return S
