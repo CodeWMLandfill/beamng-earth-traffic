@@ -16,6 +16,9 @@
   van trailer) one every 0.5 s out of sight once you are on a highway. At most 10 drive at once; the rest stay parked
   and cost no physics. Turning the mod off deletes them. The game's own traffic cars, if any, still join the pool.
   Each car's kind comes from the game's body style for its model, else from its size.
+- **LOD 1 and LOD 2 settings** (ESC menu > Traffic > Performance): max LOD 1 models (10 to 300) and LOD 1 range,
+  max LOD 2 cars (0 to 5000) and LOD 2 range by day and at night (1 to 10 km). They start from the preset; changing
+  one makes the preset "Custom".
 - **Pool size setting** (`poolSize`, 11 to 40, ESC menu > Traffic > Performance): one of each kind first, the
   rest by the default mix. A change applies at once: missing cars spawn, spare parked ones are deleted.
 - **Standby by kind.** The cars kept ready for an instant swap are the best stand-ins for the next cars to be swapped

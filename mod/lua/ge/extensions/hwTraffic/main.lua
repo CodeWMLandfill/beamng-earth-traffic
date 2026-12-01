@@ -555,6 +555,10 @@ local UI_SETTINGS = {
   standby = { 'v', 'standby', 'int', 0, 4 },
   poolSize = { 'v', 'poolSize', 'int', 11, 40 },
   puppetRange_m = { 'v', 'puppetRange_m', 'num', 150, 600 },
+  puppetCap = { 'v', 'puppetCap', 'int', 10, 300, preset = true },
+  impostorCap = { 'v', 'impostorCap', 'int', 0, 5000, preset = true },
+  impostorRangeDay_m = { 'v', 'impostorRangeDay_m', 'num', 1000, 10000, preset = true },
+  impostorRangeNight_m = { 'v', 'impostorRangeNight_m', 'num', 1000, 10000, preset = true },
   autoEnabled = { 'v', 'autoEnabled', 'bool' },
   autoTargetFrame_ms = { 'v', 'autoTargetFrame_ms', 'num', 6.9, 33.4 },
   matchMaxCost = { 'v', 'matchMaxCost', 'num', 1, 8 },
@@ -609,6 +613,7 @@ function M.uiSet(key, value)
     if d[3] == 'int' then value = math.floor(value + 0.5) end
   end
   config[d[1]][d[2]] = value
+  if d.preset then config.preset = 'Custom' end      -- a preset value changed by hand
   M.saveConfig(true)
   if key == 'poolSize' then fleet.resize() end    -- grow or shrink the pool now
   return M.uiState()

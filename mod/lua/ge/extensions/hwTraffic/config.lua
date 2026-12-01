@@ -217,7 +217,9 @@ M.o = {
   quality = false,               -- the corridor coloured by data-quality grade, with source labels near the camera
 }
 
+-- 'Custom' (a preset value changed in the ESC menu) keeps the values as they are.
 function M.applyPreset(name)
+  if name == 'Custom' then M.preset = 'Custom'; return true end
   local p = M.PRESETS[name]
   if not p then return false end
   for k, v in pairs(p) do M.v[k] = v end

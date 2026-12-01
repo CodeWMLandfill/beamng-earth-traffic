@@ -30,9 +30,25 @@
         pool cars cost no physics, only memory. Changes apply at once: missing cars spawn, spare parked ones are deleted.
       </p>
 
-      <BngCardHeading>LOD 1</BngCardHeading>
-      <label>LOD 1 (moving models) range: {{ Math.round(v.puppetRange_m || 0) }} m</label>
+      <BngCardHeading>LOD 1 (moving models)</BngCardHeading>
+      <label>Max LOD 1 models: {{ v.puppetCap }}</label>
+      <BngSlider :min="10" :max="300" :step="10" :modelValue="v.puppetCap" @update:modelValue="x => (last['puppetCap'] = x)"
+        @change="x => set('puppetCap', num(x, 'puppetCap'))" />
+      <label>LOD 1 range: {{ Math.round(v.puppetRange_m || 0) }} m</label>
       <BngSlider :min="150" :max="600" :step="25" :modelValue="v.puppetRange_m" @update:modelValue="x => (last['puppetRange_m'] = x)" @change="x => set('puppetRange_m', num(x, 'puppetRange_m'))" />
+
+      <BngCardHeading>LOD 2 (far cars, lights at night)</BngCardHeading>
+      <label>Max LOD 2 cars: {{ v.impostorCap }}</label>
+      <BngSlider :min="0" :max="5000" :step="100" :modelValue="v.impostorCap" @update:modelValue="x => (last['impostorCap'] = x)"
+        @change="x => set('impostorCap', num(x, 'impostorCap'))" />
+      <label>LOD 2 range by day: {{ ((v.impostorRangeDay_m || 0) / 1000).toFixed(1) }} km</label>
+      <BngSlider :min="1000" :max="10000" :step="500" :modelValue="v.impostorRangeDay_m"
+        @update:modelValue="x => (last['impostorRangeDay_m'] = x)" @change="x => set('impostorRangeDay_m', num(x, 'impostorRangeDay_m'))" />
+      <label>LOD 2 range at night: {{ ((v.impostorRangeNight_m || 0) / 1000).toFixed(1) }} km</label>
+      <BngSlider :min="1000" :max="10000" :step="500" :modelValue="v.impostorRangeNight_m"
+        @update:modelValue="x => (last['impostorRangeNight_m'] = x)" @change="x => set('impostorRangeNight_m', num(x, 'impostorRangeNight_m'))" />
+      <p class="hw-note">These start from the preset. Changing one makes the preset Custom. With automatic trimming on, the game may
+        draw fewer when the frame rate drops.</p>
     </div>
   </BngCard>
 </template>
