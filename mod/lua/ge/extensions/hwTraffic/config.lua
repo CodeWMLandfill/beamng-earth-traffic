@@ -195,6 +195,21 @@ M.t = {
   usFollow = true,
 }
 
+-- What players and the menus call each tier, nearest to farthest (Aidan, 2026-12-01). Internal names (car.tier,
+-- module names, config keys) stay as they are; only what is shown uses these.
+M.LOD = {
+  real = 'LOD Soft Body',       -- the game's own physics car
+  puppet = 'LOD 1',             -- our moving low-poly model (puppets.lua)
+  impostor = 'LOD 2',           -- far cars: a box by day, lights at night (impostors.lua)
+  micro = 'LOD 3',              -- simulated car by car, not drawn
+  macro = 'LOD 4',              -- traffic flow numbers only (macro.lua)
+}
+M.LOD_INFO = {
+  real = 'physics car', puppet = 'moving model', impostor = 'far cars, lights at night', micro = 'simulated, not drawn',
+  macro = 'traffic flow only',
+}
+function M.lodName(tier) return M.LOD[tier] or tostring(tier) end
+
 -- Overlays shown in the world.
 M.o = {
   tiers = true, reach = false, swaps = true, macro = false, flow = false, routes = false,

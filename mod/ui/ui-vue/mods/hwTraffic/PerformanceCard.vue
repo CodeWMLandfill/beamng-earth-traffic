@@ -8,17 +8,17 @@
         <BngButton v-for="p in state.presets" :key="p" :label="p + (state.preset === p ? ' (current)' : '')"
           :accent="state.preset === p ? ACCENTS.primary : undefined" @click="set('preset', p)" />
       </div>
-      <p class="hw-note">How many distant cars are drawn and how far. Low suits a laptop or Steam Deck.</p>
+      <p class="hw-note">How many LOD 1 and LOD 2 cars are drawn and how far. Low suits a laptop or Steam Deck.</p>
 
       <BngSwitch :modelValue="!!v.autoEnabled" @update:modelValue="x => set('autoEnabled', x)">
-        Cut distant cars automatically when the frame rate drops
+        Trim LOD 1 and LOD 2 automatically when the frame rate drops
       </BngSwitch>
       <label>Keep the frame rate above: {{ fps }} fps</label>
       <BngSlider :min="30" :max="144" :step="1" :modelValue="fps" @update:modelValue="x => (last['autoTargetFrame_ms'] = x)" @change="x => set('autoTargetFrame_ms', 1000 / num(x, 'autoTargetFrame_ms'))" />
-      <p class="hw-note">Now {{ nowFps }} fps, distant cars at {{ Math.round((state.autoScale || 1) * 100) }}%.</p>
+      <p class="hw-note">Now {{ nowFps }} fps, LOD 1 and LOD 2 at {{ Math.round((state.autoScale || 1) * 100) }}%.</p>
 
-      <BngCardHeading>Real cars</BngCardHeading>
-      <label>Real (physics) cars around you: {{ v.realSlots }}</label>
+      <BngCardHeading>LOD Soft Body</BngCardHeading>
+      <label>LOD Soft Body (physics) cars around you: {{ v.realSlots }}</label>
       <BngSlider :min="1" :max="10" :step="1" :modelValue="v.realSlots" @update:modelValue="x => (last['realSlots'] = x)" @change="x => set('realSlots', num(x, 'realSlots'))" />
       <label>Cars kept ready for an instant swap: {{ v.standby }}</label>
       <BngSlider :min="0" :max="4" :step="1" :modelValue="v.standby" @update:modelValue="x => (last['standby'] = x)" @change="x => set('standby', num(x, 'standby'))" />
@@ -26,12 +26,12 @@
       <BngSlider :min="11" :max="40" :step="1" :modelValue="v.poolSize" @update:modelValue="x => (last['poolSize'] = x)"
         @change="x => set('poolSize', num(x, 'poolSize'))" />
       <p class="hw-note">
-        Real cars of every kind, a semi included. A bigger pool means a car of the right kind is free more often. Parked
+        LOD Soft Body cars of every kind, a semi included. A bigger pool means a car of the right kind is free more often. Parked
         pool cars cost no physics, only memory. Changes apply at once: missing cars spawn, spare parked ones are deleted.
       </p>
 
-      <BngCardHeading>Distant cars</BngCardHeading>
-      <label>Distance shown as moving models: {{ Math.round(v.puppetRange_m || 0) }} m</label>
+      <BngCardHeading>LOD 1</BngCardHeading>
+      <label>LOD 1 (moving models) range: {{ Math.round(v.puppetRange_m || 0) }} m</label>
       <BngSlider :min="150" :max="600" :step="25" :modelValue="v.puppetRange_m" @update:modelValue="x => (last['puppetRange_m'] = x)" @change="x => set('puppetRange_m', num(x, 'puppetRange_m'))" />
     </div>
   </BngCard>

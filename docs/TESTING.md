@@ -89,12 +89,12 @@ A saved recording can be replayed in the game as ghost boxes over the live traff
 
 What changed is in docs/CHANGES.md. On I-405 (or the stock-map smoke test), 10 minutes each:
 
-1. **Hitting puppets**: drive close behind cars, change lanes next to them, brake and accelerate. Tiers tab:
+1. **Hitting puppets**: drive close behind cars, change lanes next to them, brake and accelerate. LODs tab:
    *Safety bubble* "cars in it now" should match what you see next to you, and *waits* should stay near 0. Any
    car you can touch should show green with the `tiers` overlay.
 2. **Real cars crashing**: watch the real cars round you for a few minutes. *Swaps blocked* counts swaps that waited
    for clear space; a crash anyway: Recorder > Save recording and note the time.
-3. **Puppets in the sky**: drive under overpasses and sign gantries and over hills. Tiers tab: *Road height profile*
+3. **Puppets in the sky**: drive under overpasses and sign gantries and over hills. LODs tab: *Road height profile*
    with few "estimated" samples. Any puppet off the road: note where.
 4. **Game AI cars coming back**: spawn more traffic cars than slots (e.g. 16), drive for a few minutes. *Parked
    cars re-parked* shows how often the game tried; nobody should drive around with their own logic.

@@ -4,11 +4,11 @@
     <BngCardHeading type="ribbon">Debug</BngCardHeading>
     <div class="hw-body" v-if="state">
       <BngSwitch :modelValue="!!v.showUI" @update:modelValue="x => set('showUI', x)">Debug window (all tabs and tunables)</BngSwitch>
-      <BngSwitch :modelValue="!!v.showOverlays" @update:modelValue="x => set('showOverlays', x)">World overlays (tiers, swaps)</BngSwitch>
+      <BngSwitch :modelValue="!!v.showOverlays" @update:modelValue="x => set('showOverlays', x)">World overlays (LODs, swaps)</BngSwitch>
 
       <BngCardHeading>Car matching</BngCardHeading>
       <BngSwitch :modelValue="!!v.matchCars" @update:modelValue="x => set('matchCars', x)">
-        Swap in a real car of the same kind (off: any free car)
+        LOD Soft Body uses the same kind of car as the LOD 1 model (off: any free car)
       </BngSwitch>
       <label>How strict: {{ strictLabel }} ({{ (v.matchMaxCost || 0).toFixed(1) }})</label>
       <BngSlider :min="1" :max="8" :step="0.5" :modelValue="v.matchMaxCost" @update:modelValue="x => (last['matchMaxCost'] = x)" @change="x => set('matchMaxCost', num(x, 'matchMaxCost'))" />

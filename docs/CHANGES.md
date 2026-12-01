@@ -22,6 +22,10 @@
   (a semi coming up gets the semi ready).
 - **Semis with trailers.** The model semi is as long as the real tractor + trailer; the trailer is placed behind
   the tractor on the same lane at the same speed and hitched (`hwTrafficVE.couple`).
+- **LOD names.** What the menus, the debug window and the overlays show is now, nearest to farthest: **LOD Soft
+  Body** (physics car, was "real"), **LOD 1** (moving model, was "puppet"), **LOD 2** (far cars and lights, was
+  "impostor"), **LOD 3** (simulated, not drawn, was "micro-only") and **LOD 4** (traffic flow only, was "macro").
+  The debug window's Tiers tab is now **LODs**. Code and config keys keep their old names (`config.LOD`).
 - **Traffic tab in the ESC menu** through the game's own pause menu API (`ui_pause_actions.registerModTab`,
   `pausetab.lua`, Vue cards in `ui/ui-vue/mods/hwTraffic/`): on/off and the pool, performance settings, debug.
 

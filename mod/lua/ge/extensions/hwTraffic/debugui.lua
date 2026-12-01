@@ -1,6 +1,6 @@
 -- hwTraffic debugui: the in-game debug window (ImGui). Tabs:
 --   Overview   status, counts per tier, frame time and our budget per module, auto mode, API checks, actions
---   Tiers      real slots, the next candidates with reach times, promotion stats, the vehicle pool
+--   LODs       LOD Soft Body slots (real cars), the next candidates with reach times, promotion stats, the vehicle pool
 --   Swaps      the last swaps (time, settle, heading error, spin-out, prime log) and the swap A/B switches
 --   Macro      per carriageway: demand tier, entry flow, queues, conservation; the cells around the player
 --   Data       where the traffic numbers come from: source, resolution, year and quality grade of the road you are
@@ -115,8 +115,10 @@ local function overview(S, main)
       S.onCorridor and ('on ' .. tostring(S.playerCw) .. string.format(' s=%.0f m lane %d', S.player.s, S.player.lane))
         or 'OFF the corridor',
       real.taken and ('pool ' .. #real.pool) or 'traffic not taken over'))
-    txt(string.format('Cars: real %d   puppets %d (budget %d, farthest %.0f m)   micro-only %d   impostors drawn %d%s',
-      n.real, n.puppet, config.puppetBudget(), S.T.puppetFarthest or 0, n.micro, impostors.stats.drawn, impostors.stats.capped and ' (capped)' or ''))
+    local L = config.LOD
+    txt(string.format('Cars: %s %d   %s %d (budget %d, farthest %.0f m)   %s drawn %d%s   %s (not drawn) %d',
+      L.real, n.real, L.puppet, n.puppet, config.puppetBudget(), S.T.puppetFarthest or 0, L.impostor, impostors.stats.drawn,
+      impostors.stats.capped and ' (capped)' or '', L.micro, n.micro))
   end
   if S.W then
     local info, cw = M.dataHere(S)
@@ -178,7 +180,7 @@ local function tiersTab(S)
       pmo.vs * 3.6, pmo.vs < -1 and 'AGAINST traffic' or 'with traffic', pmo.vl, pmo.omega, pmo.omegaT, math.deg(m.slip or 0),
       m.steer or 0, (m.steerSign or 0) ~= 0 and 'sign learned' or 'sign not learned yet'))
   end
-  ctxt(st.misses > 0 and RED or GREEN, string.format('Misses (a car within contact distance and not real): %d', st.misses))
+  ctxt(st.misses > 0 and RED or GREEN, string.format('Misses (a car within contact distance and not ' .. config.LOD.real .. '): %d', st.misses))
   ctxt((st.bubbleWait or 0) > 0 and YELLOW or GREEN, string.format(
     'Safety bubble: %d cars in it now   bubble swaps %d   frames a bubble car waited for a slot %d   swaps blocked (no clear space) %d',
     T.nBubble or 0, st.bubble or 0, st.bubbleWait or 0, real.stats.blocked or 0))
@@ -196,7 +198,7 @@ local function tiersTab(S)
   local why = {}
   for k, n in pairs(real.badWhy or {}) do why[#why + 1] = k .. ' ' .. n end
   ctxt(((rs.turns or 0) + (rs.swapYaw or 0) > 0) and RED or GREEN, string.format(
-    'Real cars: swap slews %d   sharp turns %d   lane wander episodes %d   drive mode %s   route nodes rejected: %s',
+    config.LOD.real .. ' cars: swap slews %d   sharp turns %d   lane wander episodes %d   drive mode %s   route nodes rejected: %s',
     rs.swapYaw or 0, rs.turns or 0, rs.wander or 0, tostring(config.t.realDrive), #why > 0 and table.concat(why, ', ') or 'none'))
   if table_('real', 12, { 'vid', 'car', 'state', 's m', 'lane', 'km/h', 'reach s', 'route', 'lane err m', 'lc/min',
     'wander', 'turns' }) then
@@ -440,6 +442,8 @@ local function microTab(S)
   end
 end
 
+local ISOLATE_LABEL = { none = 'none', real = 'LOD Soft Body', puppets = 'LOD 1', impostors = 'LOD 2', macro = 'LOD 4' }
+local OVERLAY_LABEL = { tiers = 'LOD colours (green Soft Body, blue LOD 1, grey LOD 3)' }
 local CHOICES = { isolate = { 'none', 'real', 'puppets', 'impostors', 'macro' }, takeoverMode = { 'remove', 'protect' },
   realDrive = { 'path', 'pathNoAvoid', 'traffic' } }
 
@@ -451,7 +455,7 @@ local function configTab(main)
   end
   im.SameLine()
   if im.Button('Save settings') then main.saveConfig() end
-  check('auto mode (trim puppets/impostors to the frame-time target)', config.v, 'autoEnabled')
+  check('auto mode (trim ' .. config.LOD.puppet .. ' / ' .. config.LOD.impostor .. ' to the frame-time target)', config.v, 'autoEnabled')
   if header('Switches') then
     local keys = {}
     for k in pairs(config.t) do keys[#keys + 1] = k end
@@ -463,7 +467,8 @@ local function configTab(main)
         txt(k .. ':')
         for _, o in ipairs(CHOICES[k]) do
           im.SameLine()
-          if im.Button(o .. (v == o and ' *' or '') .. '##' .. k) then config.t[k] = o end
+          local lbl = k == 'isolate' and ISOLATE_LABEL[o] or o
+          if im.Button(lbl .. (v == o and ' *' or '') .. '##' .. k .. o) then config.t[k] = o end
         end
       end
     end
@@ -483,7 +488,7 @@ local function captureTab(S, main)
   local o = capture.opts
   txt('Top-down frames of the traffic at one spot for several times of day. Turn them into GIFs on your PC with')
   txt('  python tools/make_gifs.py   (one GIF per time and a side-by-side comparison)')
-  txt('While it runs your car is hidden, every car is a puppet, and this window is hidden.')
+  txt('While it runs your car is hidden, every car is ' .. config.LOD.puppet .. ', and this window is hidden.')
   txt('Stop early from the console: hwTraffic_main.captureCancel()')
   im.Separator()
   txt('Spot:')
@@ -520,7 +525,9 @@ local function captureTab(S, main)
 end
 
 local function overlaysTab()
-  for _, k in ipairs({ 'tiers', 'reach', 'swaps', 'macro', 'micro', 'routes', 'overlap', 'quality' }) do check(k, config.o, k) end
+  for _, k in ipairs({ 'tiers', 'reach', 'swaps', 'macro', 'micro', 'routes', 'overlap', 'quality' }) do
+    check(OVERLAY_LABEL[k] or k, config.o, k)
+  end
   check('show overlays', config.t, 'showOverlays')
   im.Separator()
   txt('Freeze:')
@@ -532,7 +539,8 @@ local function overlaysTab()
   txt('Isolate one tier:')
   for _, o in ipairs(CHOICES.isolate) do
     im.SameLine()
-    if im.Button(o .. (config.t.isolate == o and ' *' or '') .. '##iso') then config.t.isolate = o end
+    local lbl = ISOLATE_LABEL[o] or o
+    if im.Button(lbl .. (config.t.isolate == o and ' *' or '') .. '##iso' .. o) then config.t.isolate = o end
   end
 end
 
@@ -586,7 +594,7 @@ local function recorderTab(S)
   end
   local r = recorder.replay
   if r then
-    txt(string.format('Replay: snapshot %d of %d, model t %.1f s, real %d puppets %d', r.idx, #r.snaps, r.t,
+    txt(string.format('Replay: snapshot %d of %d, model t %.1f s, LOD Soft Body %d, LOD 1 %d', r.idx, #r.snaps, r.t,
       r.snaps[r.idx].nReal or 0, r.snaps[r.idx].nPuppets or 0))
     if im.Button(r.playing and 'Pause' or 'Play') then r.playing = not r.playing end
     im.SameLine()
@@ -615,10 +623,10 @@ end
 local BODY_LABEL = { 'car', 'SUV', 'pickup', 'van', 'truck' }
 
 local function modelsTab()
-  txt('Puppet meshes: our own low-poly lookalikes of the stock traffic cars (tools/make_meshes.py). Put a lineup out')
+  txt('LOD 1 meshes (puppets): our own low-poly lookalikes of the stock traffic cars (tools/make_meshes.py). Put a lineup out')
   txt('to check them: every variant beside you or across the road ahead; front row one detail level, back row two.')
-  check('puppetLodShapes (puppets use the 2-level files)', config.t, 'puppetLodShapes')
-  check('impostorShapes (day impostors in paint colour, with a cabin when near)', config.t, 'impostorShapes')
+  check('puppetLodShapes (LOD 1 uses the 2-level files)', config.t, 'puppetLodShapes')
+  check('impostorShapes (LOD 2 by day in paint colour, with a cabin when near)', config.t, 'impostorShapes')
   check('puppetFlip (meshes face backwards: cars point against the yellow arrows)', config.t, 'puppetFlip')
   im.Separator()
   if im.Button('Lineup beside me') then lineup.show(nil) end
@@ -642,7 +650,7 @@ local function modelsTab()
     using[n] = (using[n] or 0) + 1
   end
   for shape, p in pairs(puppets.pool) do objs[shape] = #p end
-  if table_('variants', 8, { 'variant', 'type', 'length m', 'width m', 'height m', 'share', 'tris near/far', 'puppets (objects)' }) then
+  if table_('variants', 8, { 'variant', 'type', 'length m', 'width m', 'height m', 'share', 'tris near/far', 'LOD 1 cars (objects)' }) then
     for _, v in ipairs(shapes.VARIANTS) do
       local nObj = (objs[puppets.shapeFile(v, false)] or 0) + (objs[puppets.shapeFile(v, true)] or 0)
       row(v.name, BODY_LABEL[v.body] or tostring(v.body), f2(v.len), f2(v.width), f2(v.height),
@@ -662,7 +670,7 @@ function M.draw(S, main)
   if im.Begin('hwTraffic ' .. config.VERSION .. '###hwTraffic', open) then
     if im.BeginTabBar('hwtabs') then
       local tabs = {
-        { 'Overview', function() overview(S, main) end }, { 'Tiers', function() tiersTab(S) end },
+        { 'Overview', function() overview(S, main) end }, { 'LODs', function() tiersTab(S) end },
         { 'Swaps', swapsTab }, { 'Macro', function() macroTab(S) end }, { 'Data', function() dataTab(S, main) end },
         { 'Micro', function() microTab(S) end },
         { 'Config', function() configTab(main) end }, { 'Overlays', overlaysTab },

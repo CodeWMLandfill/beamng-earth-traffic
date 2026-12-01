@@ -13,7 +13,8 @@
       <template v-if="state.enabled">
         <BngCardHeading>Status</BngCardHeading>
         <p>{{ state.status }}</p>
-        <p v-if="state.onCorridor">Around you: {{ state.cars.real || 0 }} real cars, {{ state.cars.puppets || 0 }} distant cars</p>
+        <p v-if="state.onCorridor">Around you: {{ state.cars.real || 0 }} LOD Soft Body, {{ state.cars.puppets || 0 }} LOD 1</p>
+        <p class="hw-note">LOD Soft Body: physics cars. LOD 1: moving models. LOD 2: far cars and lights. LOD 3: simulated, not drawn.</p>
         <BngCardHeading>Traffic pool</BngCardHeading>
         <p>{{ poolLine }}</p>
         <table class="hw-table" v-if="state.pool.kinds.length">
