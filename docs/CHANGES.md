@@ -1,0 +1,119 @@
+# Changes
+
+## 0.3.7 (capture: manual exposure at night, 2026-12-01)
+
+- Wrong: night frames stayed black with the 0.3.5 exposure bias (03:00 mean pixel 4 of 255 either way).
+- Now night times (20:30 to 06:00) switch the game's exposure to manual (`autoExposure` off, `manualEV`
+  `capture.opts.nightManualEV`, default 2, lower = brighter); day times and the end of the run put the game's own
+  settings back. Tune live in the console: `require('hwTraffic/capture').opts.nightManualEV = <value>`.
+- Retest: Record times of day with 03:00 ticked; the 03:00 frames should show the road and cars.
+
+## 0.3.6 (right lanes no longer jam near on-ramps, 2026-12-01)
+
+- Wrong: in busy traffic the right two lanes filled up while the left ones ran. Lane-0 cars eased off for any
+  ramp car waiting to merge up to 60 m ahead, even one stopped at the end of the acceleration lane, so lane 0 stopped
+  behind the ramp queue and the queue never found a gap.
+- Now lane 0 only makes room for a ramp car still moving faster than 5 m/s. Offline on the I-405 pack near
+  capacity: cars per 400 m in lanes 0/1/2 went from 37/22/13 to 14/13/11; light traffic unchanged.
+- Retest: a busy time (07:45, 17:15) at an on-ramp; lanes should load evenly, lane 0 a little busier at the ramp.
+
+## 0.3.5 (capture: your camera view, brighter nights, 2026-12-01)
+
+- New default spot **Current camera view**: the camera's position and angle when you press Record are held for
+  the whole run (fly the free camera to the view you want first). The car is parked on the road nearest the view.
+- Night times of day (20:30 to 06:00) are filmed with +4 EV exposure bias (`capture.opts.nightEV`); the first
+  03:00 frames were black except the lamps. The game's own bias is put back at the end.
+- Retest: free camera to a view, Capture > Record times of day with 03:00 ticked; the 03:00 frames show the road.
+
+## 0.3.4 (capture: fresh traffic for each time of day, 2026-12-01)
+
+- Wrong: a jam from one time carried into the next (southbound backed up at 03:00). The warm start continued from
+  the old model state.
+- Now each time of day (and the return to your own time) starts from an empty road, drops the micro window first,
+  then warm-starts 1.5 h of that time's demand.
+- Retest: Record times of day; 03:00 should be near empty in both directions.
+
+## 0.3.3 (cars no longer jump in and out of the ground, 2026-12-01)
+
+- Wrong: puppets often jumped up and down, in and out of the road. Each car's small height correction was replaced
+  by every new ray (road mesh one time, terrain under it the next) and reset to 0 on a miss, and cars just past
+  the end of the road profile swapped between the profile and the corridor line's height (metres apart).
+- Now a missed ray keeps the last correction, a hit moves it only part of the way (`ground.CORR_BLEND` 0.35), it
+  is capped at +-0.6 m, and past the profile's end a car holds the nearest profile height (within 300 m).
+- Retest: watch puppets near you and in a capture GIF; they should stay on the road surface.
+
+## 0.3.2 (capture: frames written, Bellevue spot, 2026-12-01)
+
+- Wrong: no frames were written ("no screenshot file at ..."). BeamNG 0.40 takes screenshots through its
+  `screenshot` module (`createScreenshotTracked`); the old global `createScreenshot(path, fmt)` wrote nothing. The
+  capture now uses the module (folder made first), the old call only as a fallback.
+- New default spot **Downtown Bellevue**, half way between I-90 and SR-520: the only stretch where the I-405 pack
+  has both northbound and southbound. Totem Lake stays in the list.
+- Retest: Capture tab > Record times of day; frames appear in `settings/hwTraffic/captures/<run>/<time>/`, then
+  `python tools/make_gifs.py`.
+
+## 0.3.1 (capture: car no longer falls out of the map, 2026-12-01)
+
+- Wrong: during "Record times of day" the parked player car fell out of the map and the fall unloaded the map. The
+  car was moved up to 14 km to the Totem Lake spot, set down unbraked at a guessed height and never held, so it
+  rolled off or dropped through while BeamNG.Earth swapped the terrain blocks under it.
+- Now the car is frozen for the whole run, set down on the real ground once it has loaded, and put back (and
+  frozen again) whenever it moves; it is let go at the end or on Cancel. The log says "player car had moved" each
+  time it had to be put back.
+- Retest: Capture tab > Record times of day at Totem Lake; the run should finish and the map stay loaded.
+
+## 0.3.0 (top-down GIF capture, 2026-12-01)
+
+- New **Capture** tab in the debug window: "Record times of day" films the traffic from straight above one spot for
+  several times of day (default 03:00, 07:45, 12:30, 17:15; 21:00 optional). Spot: the I-405 Totem Lake exit
+  (NE 124th St; the camera centres just before the nearest northbound off-ramp) or "Where I am now".
+- For each time: model clock and sky set, model warm-started and the micro window refilled, 90 s of traffic settles
+  (run 4x faster), then 48 frames every 0.15 s of model time (a 7 s GIF at real speed, 6.7 fps).
+- While it runs your car is hidden and left out of the model, real cars are parked so every car is a puppet,
+  impostors and overlays are off, and the debug window is hidden. All of it is put back at the end.
+  Stop early: console `hwTraffic_main.captureCancel()`.
+- `python tools/make_gifs.py` (needs `pip install pillow`) turns the newest run into one labelled GIF per time of
+  day (cars in view, mean speed, flow) and `compare.gif` with all times side by side.
+
+## 0.2.0 (fixes from the first in-game test, 2026-12-01)
+
+Reported: puppets in the sky; unused game AI cars coming back with their own logic; cars weaving instead of keeping
+their lane; real cars crashing into each other; the player crashing into puppets.
+
+**Which cars are real (tiers.lua)**
+- Safety bubble round the player: any model car in your lane or the next one, within 35 m ahead / 20 m behind
+  (plus 2.5 s of closing speed), must be real. These go first, skip the "wait until hidden" rule, can take the slot
+  of any real car outside the bubble at once, and up to 3 can swap in one frame.
+- Earlier promotion: 7 s ahead when slots are free (was 5), 4 s when busy (was 3); forced swap at 2 s (was 1).
+- Demotion only outside the bubble, at reach time over 9 s (was 6), and only when the car is out of view or more
+  than 30 m away. A car right next to you no longer turns into a puppet.
+
+**No crashes at the swap (real.lua, micro.lua)**
+- A swap-in needs clear space: 2 m ahead and behind and 0.6 m beside, against you and every real car. If the spot
+  is taken the swap waits.
+- The swapped-in car lands on its lane centre heading along the road (a car caught mid lane change landed
+  diagonally between lanes).
+- A model car can no longer sit inside a real car or you: it is pushed out along its lane.
+
+**Puppets in the sky (new ground.lua)**
+- Road height comes from a profile built outward from your own wheels, every 10 m, with short rays that start only
+  2.5 m above the expected road. v1 cast rays from high up and landed puppets on overpasses and sign gantries.
+- Swapped-in real cars use the same height. The elevation calibration now uses the road under your car only.
+- Standby real cars wait 2 km to the side and 600 m up (were 400 m straight above you, visible in the sky).
+
+**Unused game AI cars (real.lua)**
+- Taken out of the game's vehicle pool as well as its traffic list, and their AI is switched off.
+- A watchdog checks every second: a parked car that the game switched on or moved is parked again, and traffic
+  cars the game spawns later are taken over too.
+
+**Weaving (micro.lua, real.lua)**
+- Model cars: no change straight back to the lane just left within 30 s, and a 7 to 13 s pause after each change.
+- Lane positions no longer jump half a lane where the OSM lane count changes (blended over 120 m).
+- A real car on a lane line no longer flips lanes every frame in the model (hysteresis).
+- AI routes: waypoints every 150 m on the carriageway centreline, and only nodes on our carriageway (v1 sometimes
+  picked a ramp node and the AI crossed lanes to reach it). Routes are re-planned less often.
+
+**Debug window**: the Tiers tab shows the bubble (cars in it, bubble swaps, waits, blocked swaps), re-parked cars,
+late takeovers, rejected route nodes and the road height profile.
+
+**Retest**: see "Retest after 0.2" in docs/TESTING.md.

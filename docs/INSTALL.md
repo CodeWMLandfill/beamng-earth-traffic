@@ -1,0 +1,72 @@
+# Installing the v1 test build
+
+This is a **test build**: it runs the whole traffic system on one corridor so each part can be checked with the
+in-game debug tools. Expect rough edges; the debug window shows what every part is doing.
+
+## What you need
+
+- BeamNG.drive (written against the 0.40 game Lua; other versions may differ, the debug window's *Engine API checks*
+  shows anything missing).
+- BeamNG.Earth (1.8 or newer) for the I-405 corridor. Without it you can still test on any stock map with
+  **Build corridor here** (see below).
+- Python 3.8 or newer, only to build the I-405 corridor pack and to run the offline tests.
+
+Your **user folder** is shown in the BeamNG launcher (Manage user folder). It is usually
+`%LOCALAPPDATA%\BeamNG\BeamNG.drive\current\` on Windows. Paths below are relative to it.
+
+## 1. Install the mod (unpacked, easiest while testing)
+
+1. Download the branch as a zip from GitHub (Code > Download ZIP) or `git clone` it.
+2. Copy the **contents** of the repo's `mod/` folder into `mods/unpacked/hwTraffic/` in your user folder, so that
+   you end up with `mods/unpacked/hwTraffic/lua/ge/extensions/hwTraffic/main.lua`,
+   `mods/unpacked/hwTraffic/scripts/hwTraffic/modScript.lua` and so on.
+3. Make sure the mod is enabled in the game's Mods screen.
+
+Alternative: `python tools/make_zip.py` writes `dist/hwTraffic.zip`; put it in `mods/`. With the zip, put the
+corridor pack in `settings/hwTraffic/corridors/` instead (step 2).
+
+## 2. Build the I-405 corridor pack (once)
+
+From the repo folder:
+
+```
+python tools/build_corridor.py
+```
+
+It downloads the I-405 geometry from OpenStreetMap (Overpass), tries FHWA HPMS for traffic volumes and writes
+`mod/hwTraffic/corridors/i405.json`. Copy that file to `mods/unpacked/hwTraffic/hwTraffic/corridors/` (or to
+`settings/hwTraffic/corridors/` in your user folder). Useful options:
+
+- `--elev` adds USGS elevations (a few minutes; without it the mod calibrates the height against the ground).
+- `--aadt 90000` sets the northbound daily volume yourself if HPMS fails (the script says which data tier it used).
+- `--counts counts.csv` uses your own hourly counts (columns `daytype,hour,veh_per_h`), e.g. from WSDOT loops.
+- `--osm-file dist/osm_cache.json` rebuilds from the saved download without the network.
+
+The script prints the length, ramps found and the data tier per direction. A "chain stopped early" warning means an
+OSM gap or an express-lane split cut the corridor short; send me the output.
+
+## 3. First start
+
+1. Start the game and load the **BeamNG.Earth** level, teleport to I-405 in Bellevue (near I-90).
+2. Spawn traffic with the game's own traffic button (any amount; **10 or more** cars is best). The mod takes these
+   cars over: it uses them as its real cars and hides the rest.
+3. The **hwTraffic** debug window opens by itself. The status line says when the corridor pack is loaded.
+4. Drive onto I-405 northbound. Once you are on the corridor the mod takes over the traffic and the model fills
+   the road around you.
+
+The window can be closed and reopened with the console (`~`, GE Lua): `hwTraffic_main.toggleUI()`. You can bind a
+key to **hwTraffic: show / hide the debug window** in Options > Controls.
+
+## Testing on a stock map (no BeamNG.Earth)
+
+(On BeamNG.Earth itself use the pack: its road graph only reaches about 1 km round the player, so a corridor built
+there would be short.)
+
+Load West Coast USA (or any map with a highway), spawn traffic, drive onto the highway and press
+**Build corridor here (road graph)** in the Overview tab. The mod traces the road 8 km ahead and 3 km back (and
+the other direction), with default demand. Everything except the I-405 data and the rebase probe works the same.
+
+## Turning it off
+
+**Release traffic to the game** gives every car back to the game's traffic; **Unload corridor** stops the model.
+Disabling the mod in the Mods screen does both.

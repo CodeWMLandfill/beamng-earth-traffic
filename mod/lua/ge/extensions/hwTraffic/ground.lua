@@ -1,0 +1,160 @@
+-- hwTraffic ground: the road surface height along each carriageway, so puppets, impostors and swapped-in real cars
+-- sit on the road and never on an overpass, a sign gantry or a tree (v1 test feedback: "puppets in the sky").
+--
+-- How: a height profile every STEP m along the line, built outward from the player's own wheels. Each new sample is
+-- a downward ray that starts only UP m above the height expected from its neighbour (road grades stay under ~8 %,
+-- overpass decks and gantries are 5 m or more above the road), and the hit is accepted only inside a narrow band.
+-- A sample with no acceptable hit is extrapolated and retried later (terrain tiles may still be streaming in).
+-- The pack's own elevations and the global offset are only a fallback.
+local world = require('hwTraffic/world')
+local geo = require('hwTraffic/geo')
+
+local M = {}
+
+M.STEP = 10
+M.UP = 2.5            -- ray start above the expected road height
+M.DOWN = 2.5          -- accepted below the expected height
+M.MAX_GRADE = 0.08
+M.prof = {}           -- cwId -> { line, z = {}, est = {}, t = {} }
+M.stats = { rays = 0, hits = 0, estimated = 0, seeds = 0, seedFail = 0, budgetHit = 0 }
+
+local floor, max, min = math.floor, math.max, math.min
+
+function M.reset() M.prof = {} end
+
+local function P(cw)
+  local p = M.prof[cw.id]
+  if not p or p.line ~= cw.line then
+    p = { line = cw.line, z = {}, est = {}, t = {} }
+    M.prof[cw.id] = p
+  end
+  return p
+end
+
+-- downward ray starting `up` m above zRef; nil unless the hit is within [zRef - down, zRef + up]
+local function probe(x, y, zRef, up, down)
+  M.stats.rays = M.stats.rays + 1
+  local g = world.groundZ(x, y, zRef + up - 4)           -- world.groundZ starts its ray 4 m above the given z
+  if g and g <= zRef + up + 0.01 and g >= zRef - down then
+    M.stats.hits = M.stats.hits + 1
+    return g
+  end
+  return nil
+end
+M.probe = probe
+
+-- Seed a carriageway's profile at s from a known road height (the player's wheels).
+function M.seed(cw, s, zRoad, now)
+  local p = P(cw)
+  local i = floor(s / M.STEP + 0.5)
+  local x, y = geo.sample(cw.line, i * M.STEP, 0)
+  local g = probe(x, y, zRoad, M.UP, 4.0)
+  if not g then M.stats.seedFail = M.stats.seedFail + 1; g = zRoad end
+  p.z[i], p.est[i], p.t[i] = g, nil, now
+  M.stats.seeds = M.stats.seeds + 1
+  return i
+end
+
+local function fill(cw, p, i, from, dirn, now)
+  local zPrev = p.z[from]
+  local zPrev2 = p.z[from - dirn]
+  local slope = 0
+  if zPrev2 then slope = max(-M.MAX_GRADE * M.STEP, min(M.MAX_GRADE * M.STEP, zPrev - zPrev2)) end
+  local zExp = zPrev + slope
+  local s = i * M.STEP
+  if s < 0 or s > cw.line.length then p.z[i], p.est[i], p.t[i] = zExp, true, now; return end
+  local x, y = geo.sample(cw.line, s, 0)
+  local g = probe(x, y, zExp, M.UP, M.DOWN)
+  if g then p.z[i], p.est[i] = g, nil
+  else p.z[i], p.est[i] = zExp, true; M.stats.estimated = M.stats.estimated + 1 end
+  p.t[i] = now
+end
+
+-- Extend / refresh the profile around sCentre (ahead and behind in m), at most `budget` rays this call.
+-- Walks outward from the seed so every sample is checked against a known neighbour.
+function M.update(cw, i0, ahead, behind, now, budget)
+  local p = P(cw)
+  if not p.z[i0] then return end
+  local used = 0
+  for _, dirn in ipairs({ 1, -1 }) do
+    local last = dirn > 0 and i0 + floor(ahead / M.STEP) or i0 - floor(behind / M.STEP)
+    local i = i0 + dirn
+    while (dirn > 0 and i <= last) or (dirn < 0 and i >= last) do
+      local known = p.z[i] ~= nil
+      local stale = known and p.est[i] and now - (p.t[i] or 0) > 2
+      if not known or stale then
+        if used >= budget then M.stats.budgetHit = M.stats.budgetHit + 1; return end
+        fill(cw, p, i, i - dirn, dirn, now)
+        used = used + 1
+      end
+      i = i + dirn
+    end
+  end
+end
+
+-- Road height at s on carriageway cw (centreline), or nil if the profile does not cover s yet.
+function M.at(cw, s)
+  local p = M.prof[cw.id]
+  if not p or p.line ~= cw.line then return nil end
+  local u = s / M.STEP
+  local i = floor(u)
+  local a, b = p.z[i], p.z[i + 1]
+  if a and b then return a + (b - a) * (u - i) end
+  return a or b
+end
+
+-- Height for a model car at (x, y): profile height plus a small per-car correction (cross slope, lane offset)
+-- from an occasional ray inside a +-1 m band around the profile. Off the profile's ends: the nearest profile
+-- sample within EDGE_M (held flat), and only past that the line height (zLine).
+-- v1 test feedback "cars jumping up and down, in and out of the ground": the correction used to be replaced by
+-- each new ray (a hit on the road mesh one time, the terrain under it the next) and set to 0 on a miss, and cars
+-- just past the profile's end swapped between the profile and the line height (metres apart). Now a miss keeps
+-- the last correction, a hit only moves it part of the way (CORR_BLEND), it is capped at CORR_MAX, and the ends
+-- hold the nearest sample.
+M.CORR_MAX = 0.6
+M.CORR_BLEND = 0.35
+M.EDGE_M = 300
+function M.near(cw, s)
+  local p = M.prof[cw.id]
+  if not p or p.line ~= cw.line then return nil end
+  local i = floor(s / M.STEP + 0.5)
+  for k = 1, floor(M.EDGE_M / M.STEP) do
+    local a, b = p.z[i - k], p.z[i + k]
+    if a or b then return a or b end
+  end
+  return nil
+end
+
+function M.carZ(cw, car, x, y, zLine, refresh)
+  local sc = car.s - (car.len or 4.6) / 2
+  local zp = cw and M.at(cw, sc)
+  if not zp then
+    local zn = cw and M.near(cw, sc)
+    if zn then return zn + (car.zr or 0) end
+    return zLine + (car.zc or 0)
+  end
+  if refresh or car.zr == nil then
+    local g = probe(x, y, zp, 1.2, 1.2)
+    if g then
+      local c = max(-M.CORR_MAX, min(M.CORR_MAX, g - zp))
+      car.zr = car.zr and (car.zr + (c - car.zr) * M.CORR_BLEND) or c
+    else
+      car.zr = car.zr or 0
+    end
+  end
+  return zp + car.zr
+end
+
+-- Profile height or the line height when the profile does not cover s (no ray).
+function M.zAt(cw, s, zLine)
+  return (cw and M.at(cw, s)) or zLine
+end
+
+-- Profile coverage for the debug window: samples, estimated share
+function M.summary()
+  local n, e = 0, 0
+  for _, p in pairs(M.prof) do for i in pairs(p.z) do n = n + 1; if p.est[i] then e = e + 1 end end end
+  return n, e
+end
+
+return M

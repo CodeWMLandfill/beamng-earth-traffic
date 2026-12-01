@@ -1,0 +1,449 @@
+-- hwTraffic_main: the one GE extension of the mod. Loads a corridor, runs the traffic model every frame, keeps the
+-- tiers (real cars, puppets, impostors) in sync with it, and draws the debug window and overlays.
+-- Everything else is a plain module (require('hwTraffic/x')). Per-frame work is wrapped in diag.run, so an error in
+-- one part is logged and counted in the debug window instead of stopping the game.
+local config = require('hwTraffic/config')
+local diag = require('hwTraffic/diag')
+local world = require('hwTraffic/world')
+local corridorLoad = require('hwTraffic/corridorLoad')
+local model = require('hwTraffic/model')
+local micro = require('hwTraffic/micro')
+local cars = require('hwTraffic/cars')
+local tiers = require('hwTraffic/tiers')
+local real = require('hwTraffic/real')
+local puppets = require('hwTraffic/puppets')
+local impostors = require('hwTraffic/impostors')
+local recorder = require('hwTraffic/recorder')
+local scenarios = require('hwTraffic/scenarios')
+local geo = require('hwTraffic/geo')
+local ground = require('hwTraffic/ground')
+local capture = require('hwTraffic/capture')
+
+local M = {}
+M.dependencies = { 'ui_imgui' }
+
+-- shared state (the debug window, overlays and probes read it)
+local S = {
+  cor = nil, W = nil, T = tiers.new(), player = nil, playerCw = nil, playerLat = 0, onCorridor = false,
+  status = 'no corridor loaded', frame = 0, lastFrameT = nil, frameMs = 0, alive = true,
+  puppetSet = {}, puppetT = 0, steerAcc = 0, night = false, autoTried = 0, calibT = 0, msgs = {},
+}
+M.S = S
+
+local function msg(text)
+  S.status = text
+  diag.log('I', 'main', '%s', text)
+  local api = world.earth()
+  if api and api.notify then pcall(api.notify, 'hwTraffic: ' .. text, 4) end
+end
+
+-- ------------------------------------------------------------------ corridor
+local function onRemove(car, why)
+  car.removed = true
+  if car.vid then real.unbind(car) end
+  puppets.release(car)
+  if S.T.real[car] then tiers.onDemoted(S.T, car, world.now()) end
+end
+
+local function startModel(cor)
+  S.cor = cor
+  ground.reset()
+  S.groundSeed = {}
+  local hour = world.todHour()
+  S.W = model.new(cor, { hour = hour, dayType = world.dayType(), seed = os.time() % 100000 })
+  model.warmStart(S.W, config.v.warmStart_h)
+  S.T = tiers.new()
+  S.player = cars.newPinned('player', 4.6)
+  S.playerCw = nil
+  recorder.clear()
+  local km = 0
+  for _, id in ipairs(cor.order) do km = km + cor.cways[id].line.length / 1000 end
+  msg(string.format('corridor "%s": %d carriageways, %.1f km, model clock %02d:%02d', cor.name or '?', #cor.order, km,
+    math.floor(hour), math.floor((hour % 1) * 60)))
+  diag.event('corridor', { name = cor.name, source = cor.source, km = km, carriageways = #cor.order })
+end
+
+function M.loadPack(path)
+  local cor, err = corridorLoad.loadPack(path)
+  if not cor then msg('cannot load ' .. tostring(path) .. ': ' .. tostring(err)); return false end
+  startModel(cor)
+  return true
+end
+
+function M.buildHere(ahead, behind)
+  local cor, err = corridorLoad.buildHere(ahead, behind)
+  if not cor then msg('cannot build a corridor here: ' .. tostring(err)); return false end
+  startModel(cor)
+  return true
+end
+
+function M.unloadCorridor()
+  if S.W then
+    for _, id in ipairs(S.W.cor.order) do
+      for _, c in ipairs(S.W.mic[id].cars) do if c.vid then real.unbind(c) end end
+    end
+  end
+  puppets.clear()
+  S.cor, S.W, S.T, S.player, S.puppetSet = nil, nil, tiers.new(), nil, {}
+  msg('corridor unloaded')
+end
+
+function M.takeover() return real.takeover() end
+function M.releaseTraffic()
+  if S.W then
+    for _, id in ipairs(S.W.cor.order) do
+      for _, c in ipairs(S.W.mic[id].cars) do
+        if c.vid then real.unbind(c) end
+        if S.T.real[c] then tiers.onDemoted(S.T, c, world.now()) end
+      end
+    end
+  end
+  real.release()
+end
+
+-- ------------------------------------------------------------------ helpers
+local function msOf(car) return S.W and car.cwId and S.W.mic[car.cwId] end
+
+local function cwOf(car) local ms = msOf(car); return ms and ms.cw end
+M.cwOf = cwOf
+
+local function poseOf(car)
+  local ms = msOf(car)
+  if not ms then return nil end
+  return micro.pose(ms, car, S.W.alpha)
+end
+M.poseOf = poseOf
+
+-- which carriageway the player is on: nearest line within the road width, heading along it
+local function locatePlayer()
+  local veh = world.playerVehicle()
+  if not veh then S.onCorridor = false; return nil end
+  local c = world.vehCentre(veh)
+  local _, vel, dir = world.vehPose(veh)
+  local best, bestD, bestS, bestLat
+  if S.capture then
+    -- top-down capture: the (hidden) player car is not traffic; leave it out of the model
+    S.playerVeh = veh
+    S.onCorridor = false
+    if S.playerCw and S.W then micro.removeCar(S.W.mic[S.playerCw], S.player) end
+    S.playerCw = nil
+    return veh
+  end
+  for _, id in ipairs(S.cor.order) do
+    local cw = S.cor.cways[id]
+    local hint = (id == S.playerCw and S.player and S.player.s - S.player.len / 2) or nil
+    local s, lat, d2 = geo.project(cw.line, c.x, c.y, hint, 300)
+    if s then
+      local _, _, _, dx, dy = geo.sample(cw.line, s, 0)
+      local along = dir.x * dx + dir.y * dy
+      local n = cw.cells.lanes[math.max(1, math.min(cw.cells.n, math.floor(s / cw.cells.len) + 1))]
+      local half = n * config.v.laneWidth_m / 2 + 5
+      if math.abs(lat) < half and along > 0.3 and (not bestD or d2 < bestD) then best, bestD, bestS, bestLat = id, d2, s, lat end
+    end
+  end
+  S.playerVeh = veh
+  if not best then
+    S.onCorridor = false
+    if S.playerCw and S.W then micro.removeCar(S.W.mic[S.playerCw], S.player) end
+    S.playerCw = nil
+    return veh
+  end
+  if best ~= S.playerCw then
+    if S.playerCw then micro.removeCar(S.W.mic[S.playerCw], S.player) end
+    S.playerCw = best
+    S.player.len = world.vehLength(veh)
+    micro.addPinned(S.W.mic[best], S.player)
+    S.player.s = bestS + S.player.len / 2
+    S.player.sPrev = S.player.s
+  end
+  local cw = S.cor.cways[best]
+  local _, _, _, dx, dy = geo.sample(cw.line, bestS, 0)
+  micro.pin(S.W.mic[best], S.player, bestS + S.player.len / 2, bestLat, vel.x * dx + vel.y * dy, 0)
+  S.onCorridor = true
+  S.playerX, S.playerY, S.playerDx, S.playerDy = c.x, c.y, dir.x, dir.y
+  return veh
+end
+
+-- micro window centres per carriageway: the player's s on its own; the projection on the others when near
+local env = { centre = {}, playerS = {}, onRemove = onRemove }
+local function windowCentres(cam)
+  for k in pairs(env.centre) do env.centre[k] = nil end
+  for k in pairs(env.playerS) do env.playerS[k] = nil end
+  env.playerCw = S.playerCw
+  local px, py
+  if S.playerVeh then local p = S.playerVeh:getPosition(); px, py = p.x, p.y else px, py = cam.x, cam.y end
+  for _, id in ipairs(S.cor.order) do
+    local cw = S.cor.cways[id]
+    if id == S.playerCw then
+      env.centre[id], env.playerS[id] = S.player.s, S.player.s
+    else
+      local s, lat = geo.project(cw.line, px, py)
+      if s and math.abs(lat) < 400 then env.centre[id] = s end
+    end
+  end
+  -- spawning: never pop a ramp car into view within 150 m of the camera
+  env.canSpawnAt = function(cw2, s, lane)
+    local x, y, z = geo.sample(cw2.line, s, 0)
+    local inView, d = tiers.view(cam, x, y, z + 1)
+    return not (inView and d < 150)
+  end
+end
+
+-- ------------------------------------------------------------------ road height profile (ground.lua)
+-- Seeded from the road under the player's wheels every 2 s, on every carriageway near the player, then extended
+-- along the micro windows with at most 40 rays per frame.
+local function stepGround(now)
+  local veh = S.playerVeh or world.playerVehicle()
+  if not veh then return end
+  S.groundSeed = S.groundSeed or {}
+  local p = veh:getPosition()
+  local zRoad = world.groundZ(p.x, p.y, p.z - 3)         -- ray from 1 m above the vehicle's reference point
+  if not zRoad or zRoad > p.z + 0.5 or zRoad < p.z - 3 then zRoad = p.z - 0.5 end
+  local budget = 40
+  for _, id in ipairs(S.cor.order) do
+    local s = env.centre[id]
+    local cw = S.cor.cways[id]
+    if s then
+      local sd = S.groundSeed[id]
+      if not sd or now - sd.t > 2 or math.abs(sd.s - s) > 60 then
+        sd = { i = ground.seed(cw, s, zRoad, now), s = s, t = now }
+        S.groundSeed[id] = sd
+      end
+      local before = ground.stats.rays
+      ground.update(cw, sd.i, config.v.window_m + 200, config.v.windowBehind_m + 150, now, budget)
+      budget = budget - (ground.stats.rays - before)
+      if budget <= 0 then break end
+    end
+  end
+end
+
+-- ------------------------------------------------------------------ the frame
+local function stepTiers(cam, now)
+  local T = S.T
+  local standby, parked = real.free()
+  local ctx = { now = now, cam = cam, lists = S.W.mic, posOf = function(c) return poseOf(c) end,
+    freeSlots = standby + parked,
+    player = S.onCorridor and { car = S.player, cw = S.playerCw, x = S.playerX, y = S.playerY, dx = S.playerDx,
+      dy = S.playerDy, onCorridor = true } or nil }
+  if not real.taken then ctx.freeSlots = 0 end
+  tiers.update(T, ctx)
+  for _, c in ipairs(T.demote) do
+    if c.vid then real.unbind(c) end
+    tiers.onDemoted(T, c, now)
+    c.tier = 'puppet'               -- shown as a puppet in this same frame (no gap)
+    S.puppetSet[c] = true
+  end
+  for _, c in ipairs(T.promote) do
+    local ms = msOf(c)
+    local ok, why = real.bind(c, ms and ms.cw, poseOf)
+    if not ok then tiers.onPromoteFailed(T, c); diag.log('T', 'tiers', 'promotion of %d failed: %s', c.id, tostring(why)) end
+  end
+end
+
+real.onBound = function(car)
+  tiers.onPromoted(S.T, car, world.now())
+  puppets.release(car)
+  S.puppetSet[car] = nil
+  diag.event('tier', { car = car.id, to = 'real', reach = car.reachT, s = car.s })
+end
+real.onBindFailed = function(car, err)
+  tiers.onPromoteFailed(S.T, car)
+  diag.log('W', 'real', 'bind failed for car %d: %s', car.id, tostring(err))
+end
+
+local function stepPuppets(cam, dt)
+  S.puppetT = S.puppetT + dt
+  if S.puppetT >= 0.2 then
+    S.puppetT = 0
+    local list = {}
+    for _, id in ipairs(S.cor.order) do
+      local ms = S.W.mic[id]
+      for _, c in ipairs(ms.cars) do
+        if not c.pinned then
+          local x, y, z = micro.pose(ms, c, S.W.alpha)
+          list[#list + 1] = { car = c, cwId = id, x = x, y = y, z = c.zDraw or z }
+        end
+      end
+    end
+    local set = tiers.updatePuppets(S.T, { all = list, cam = cam, player = { cw = S.playerCw } })
+    -- recently demoted cars stay puppets for at least 2 s (no blink at the swap)
+    local now = world.now()
+    for c in pairs(S.puppetSet) do
+      if c.demotedAt and now - c.demotedAt < 2 and not c.removed and c.tier ~= 'real' then set[c] = true end
+    end
+    for _, id in ipairs(S.cor.order) do
+      for _, c in ipairs(S.W.mic[id].cars) do
+        if c.tier ~= 'real' and c.tier ~= 'player' then c.tier = set[c] and 'puppet' or 'micro' end
+      end
+    end
+    S.puppetSet = set
+  end
+  if config.t.isolate == 'none' or config.t.isolate == 'puppets' then
+    puppets.update(S.puppetSet, poseOf, cam, S.night, S.frame, cwOf)
+  else
+    puppets.update({}, poseOf, cam, S.night, S.frame, cwOf)
+  end
+end
+
+local overlays, debugui, probes
+local function lazy()
+  overlays = overlays or require('hwTraffic/overlays')
+  debugui = debugui or require('hwTraffic/debugui')
+  probes = probes or require('hwTraffic/probes')
+end
+
+local function update(dtReal, dtSim)
+  local now = world.now()
+  local cam = world.camera()
+  S.frame = S.frame + 1
+  if not S.W then return cam end
+  if world.rebasing() then return cam end
+  local tg = config.t
+  S.night = world.isNight(model.hour(S.W))
+  diag.run('player', locatePlayer)
+  windowCentres(cam)
+  diag.run('ground', stepGround, now)
+  if dtSim > 0 and tg.enabled then
+    diag.run('model', model.update, S.W, dtSim, env)
+    scenarios.update(S.W)
+  end
+  if capture.running() then diag.run('capture', capture.update, S) end
+  -- real cars: pin + steer (steering 5 Hz)
+  S.steerAcc = S.steerAcc + dtSim
+  local steerNow = S.steerAcc >= 0.2
+  if steerNow then S.steerAcc = 0 end
+  diag.run('real', function()
+    local bys = {}
+    for _, e in ipairs(real.pool) do
+      if e.state == 'bound' and e.car then
+        local ms = msOf(e.car)
+        if ms then
+          bys[ms] = bys[ms] or micro.sortLanes(ms)
+          real.updateBound(e, ms, bys[ms], steerNow)
+        end
+      end
+    end
+    real.update((S.onCorridor and real.taken) and config.v.standby or 0)
+  end)
+  if not tg.freezeTiers then diag.run('tiers', stepTiers, cam, now) end
+  diag.run('puppets', stepPuppets, cam, dtReal)
+  if tg.isolate == 'none' or tg.isolate == 'impostors' then
+    diag.run('impostors', impostors.update, S.W, cam, S.playerCw, S.night, S.puppetSet, S.W.t)
+  end
+  recorder.update(S.W, S.T, dtSim, { frameMs = S.frameMs, ours = diag.frame.ours })
+  -- elevation calibration for packs (every 10 s near the player)
+  if S.cor.source == 'pack' and S.playerVeh and now - S.calibT > 10 then
+    S.calibT = now
+    local p = S.playerVeh:getPosition()
+    local off = corridorLoad.calibrateZ(S.cor, p.x, p.y, p.z)
+    if off and math.abs(off) > 0.05 then diag.log('I', 'corridor', 'elevation offset %.2f m', off) end
+  end
+  return cam
+end
+
+local function tryAutoLoad()
+  if S.W or not config.t.autoLoad then return end
+  local now = world.now()
+  if now - S.autoTried < 3 then return end
+  S.autoTried = now
+  if not world.earthReady() then return end
+  local packs = corridorLoad.listPacks()
+  if #packs > 0 then M.loadPack(packs[1]) end
+end
+
+function M.onUpdate(dtReal, dtSim, dtRaw)
+  if not S.alive then return end
+  lazy()
+  local t = world.now()
+  if S.lastFrameT then S.frameMs = (t - S.lastFrameT) * 1000 end
+  S.lastFrameT = t
+  tryAutoLoad()
+  if S.W and config.t.autoTakeover and not real.taken and S.onCorridor then
+    local gt = rawget(_G, 'gameplay_traffic')
+    if gt and gt.getTrafficList and #(gt.getTrafficList() or {}) > 0 then real.takeover() end
+  end
+  local cam = update(dtReal or 0, dtSim or 0)
+  diag.run('probes', probes.update, dtSim or 0, S)
+  if config.t.showOverlays then diag.run('debug', overlays.draw, S, cam) end
+  if config.t.showUI then diag.run('debug', debugui.draw, S, M) end
+  diag.endFrame(S.frameMs, dtReal or 0)
+  config.autoUpdate(t, S.frameMs, dtReal or 0)
+  if S.frame % 60 == 0 then world.flush() end
+end
+
+-- ------------------------------------------------------------------ hooks
+function M.onVehicleResetted(vid) real.onVehicleResetted(vid); if probes then probes.onReset(vid) end end
+function M.onVehicleDestroyed(vid) real.vehicleDestroyed(vid) end
+function M.onBeamNGEarthRebased(info)
+  if S.cor then corridorLoad.replace(S.cor) end
+  ground.reset()
+  S.groundSeed = {}
+  S.calibT = 0
+  diag.event('rebase', { lat = info and info.lat, lon = info and info.lon, purpose = info and info.purpose })
+  if probes then probes.onRebase(info, S) end
+end
+function M.onPrime(vid, text) real.onPrimeReport(vid, text); if probes then probes.onPrime(vid, text) end end
+function M.onSlip(vid, tag, slip) if probes then probes.onSlip(vid, tag, slip) end end
+function M.onAiReport(vid, tag, mode) if probes then probes.onAiReport(vid, tag, mode) end end
+
+local function teardown()
+  pcall(capture.cancel)
+  pcall(M.releaseTraffic)
+  pcall(puppets.clear)
+  world.flush()
+end
+
+function M.onClientEndMission() teardown(); S.cor, S.W = nil, nil; S.status = 'level unloaded' end
+function M.onExtensionUnloaded() teardown(); world.closeFiles() end
+
+function M.onExtensionLoaded()
+  diag.clock = world.now
+  diag.writeLine = world.appendLine
+  diag.echo = function(lvl, tag, m) if lvl == 'E' or lvl == 'W' then log(lvl, tag, m) end end
+  -- user overrides saved from the debug window
+  local saved = world.readJson(world.userPath('config.json'))
+  if type(saved) == 'table' then
+    if saved.preset then config.applyPreset(saved.preset) end
+    for k, v in pairs(saved.v or {}) do if config.v[k] ~= nil and type(v) == type(config.v[k]) then config.v[k] = v end end
+    for k, v in pairs(saved.t or {}) do if config.t[k] ~= nil and type(v) == type(config.t[k]) then config.t[k] = v end end
+  end
+  diag.log('I', 'main', 'hwTraffic %s loaded', config.VERSION)
+end
+
+function M.saveConfig()
+  local ok = world.writeJson(world.userPath('config.json'), { preset = config.preset, v = config.v, t = config.t })
+  msg(ok and 'settings saved' or 'could not save settings')
+end
+
+-- console helpers
+function M.toggleUI() config.t.showUI = not config.t.showUI end
+function M.status() return S.status end
+local function setTimeOfDay(h)
+  pcall(function()
+    local tod = core_environment.getTimeOfDay()
+    tod.time = ((h - 12) / 24) % 1
+    core_environment.setTimeOfDay(tod)
+  end)
+end
+
+-- top-down GIF capture (capture.lua); console: hwTraffic_main.captureStart() / captureCancel()
+function M.captureStart()
+  local ok, res = capture.start({ S = S, env = env, setTimeOfDay = setTimeOfDay })
+  msg(ok and ('capture ' .. res .. ' started (hwTraffic_main.captureCancel() stops it)') or ('capture: ' .. tostring(res)))
+  return ok, res
+end
+function M.captureCancel() capture.cancel() end
+
+function M.scenario(id)
+  if not S.W or not S.onCorridor then return false, 'drive on the corridor first' end
+  return scenarios.run(id, { W = S.W, cwId = S.playerCw, s = S.player.s, lane = S.player.lane, onRemove = onRemove,
+    setTimeOfDay = function(h)
+      pcall(function()
+        local tod = core_environment.getTimeOfDay()
+        tod.time = ((h - 12) / 24) % 1
+        core_environment.setTimeOfDay(tod)
+      end)
+    end })
+end
+
+return M

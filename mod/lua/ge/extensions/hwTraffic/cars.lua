@@ -1,0 +1,83 @@
+-- hwTraffic cars: the one table of model cars shared by every tier. A model car always exists in the micro model;
+-- its tier ('micro' = no visual, 'puppet', 'real') only decides how it is shown and who moves it. Pure Lua.
+local config = require('hwTraffic/config')
+
+local M = {}
+
+-- Seeded xorshift RNG (same as the dashboard's sim.js rng), so offline runs and recordings repeat exactly.
+function M.rng(seed)
+  local bit = require('bit')
+  local s = bit.tobit(math.floor(seed or 1))
+  if s == 0 then s = 1 end
+  local r = {}
+  local function u32(x) return x % 4294967296 end
+  function r.next()
+    s = bit.bxor(s, bit.lshift(s, 13))
+    s = bit.bxor(s, bit.arshift(s, 17))   -- JS ">>" is arithmetic
+    s = bit.bxor(s, bit.lshift(s, 5))
+    return u32(s) / 4294967296
+  end
+  function r.normal()
+    local u = 0
+    while u == 0 do u = r.next() end
+    local v = r.next()
+    return math.sqrt(-2 * math.log(u)) * math.cos(2 * math.pi * v)
+  end
+  setmetatable(r, { __call = function() return r.next() end })
+  return r
+end
+
+-- Body types: index into the puppet meshes (tools/make_meshes.py writes one .dae per type).
+M.BODIES = {
+  { name = 'sedan', len = 4.7, width = 1.85, share = 0.42 },
+  { name = 'suv', len = 4.8, width = 1.95, share = 0.30 },
+  { name = 'pickup', len = 5.6, width = 2.0, share = 0.12 },
+  { name = 'van', len = 5.2, width = 2.0, share = 0.08 },
+  { name = 'truck', len = 16.5, width = 2.55, share = 0.0 },   -- chosen by truckShare
+}
+
+M.COLORS = {
+  { 0.92, 0.92, 0.92 }, { 0.08, 0.08, 0.09 }, { 0.55, 0.56, 0.58 }, { 0.75, 0.76, 0.78 },
+  { 0.12, 0.18, 0.35 }, { 0.50, 0.06, 0.06 }, { 0.20, 0.22, 0.20 }, { 0.70, 0.62, 0.48 },
+  { 0.05, 0.25, 0.12 }, { 0.85, 0.85, 0.80 },
+}
+
+local nextId = 0
+function M.resetIds() nextId = 0 end
+
+-- A new driver + body. Matches the dashboard's _driver() spread (heterogeneity on T, a, b; v0 as a factor of the
+-- cell's free speed so it follows the speed limit).
+function M.newCar(r, truck)
+  local v = config.v
+  local h = v.heterogeneity
+  local function f() return math.max(0.6, 1 + h * r.normal()) end
+  nextId = nextId + 1
+  local c = { id = nextId, tier = 'micro', s = 0, lane = 0, v = 0, acc = 0, lat = 0, latPrev = 0, sPrev = 0,
+    lcCool = 0, lcPhase = r(), lcT = nil, lcFrom = 0, courteous = r() < v.courtesy, born = 0 }
+  if truck then
+    local b = M.BODIES[5]
+    c.body, c.len, c.width, c.truck = 5, b.len, b.width, true
+    c.v0f = math.min(1.0, 25 / v.v0_ms) * math.max(0.85, 1 + 0.05 * r.normal())
+    c.T, c.s0, c.a, c.b = v.T_s * 1.3 * f(), v.s0_m + 1, v.a_ms2 * 0.6, v.b_ms2
+  else
+    local x, body = r(), 1
+    local acc = 0
+    for i = 1, 4 do acc = acc + M.BODIES[i].share / 0.92; if x <= acc then body = i; break end end
+    local b = M.BODIES[body]
+    c.body, c.len, c.width, c.truck = body, b.len + (r() - 0.5) * 0.4, b.width, false
+    c.v0f = math.max(0.75, 1 + 0.6 * h * r.normal()) * (v.v0_ms / 30)
+    c.T, c.s0, c.a, c.b = v.T_s * f(), v.s0_m * (0.8 + 0.4 * r()), v.a_ms2 * f(), v.b_ms2 * f()
+  end
+  c.color = M.COLORS[math.floor(r() * #M.COLORS) + 1]
+  return c
+end
+
+-- The player (or any pinned real vehicle) as a model car: never moved by the model, others react to it.
+function M.newPinned(kind, len)
+  nextId = nextId + 1
+  return { id = nextId, tier = kind or 'player', pinned = true, s = 0, lane = 0, v = 0, acc = 0, lat = 0,
+    latPrev = 0, sPrev = 0, len = len or 4.6, width = 1.9, lcCool = 0, lcPhase = 0, v0f = 1, T = 1.2, s0 = 2,
+    a = 1.3, b = 1.6 }
+end
+
+return M
