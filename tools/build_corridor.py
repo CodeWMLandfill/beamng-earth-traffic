@@ -25,11 +25,18 @@ import math
 import os
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OVERPASS = 'https://overpass-api.de/api/interpreter'
+# Overpass servers, tried in order. The main one often answers 502/504 when busy; the mirrors carry the same data.
+OVERPASS_MIRRORS = [
+    'https://overpass-api.de/api/interpreter',
+    'https://overpass.kumi.systems/api/interpreter',
+    'https://overpass.private.coffee/api/interpreter',
+    'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+]
 EPQS = 'https://epqs.nationalmap.gov/v1/json'
 HPMS_DEFAULT = 'https://geo.dot.gov/server/rest/services/Hosted/HPMS_Full_WA_2022/FeatureServer/0/query'
 
@@ -42,17 +49,39 @@ PRESETS = {
 UA = {'User-Agent': 'hwTraffic-corridor-builder/1.0'}
 
 
-def http_json(url, data=None, tries=3):
+class NetError(Exception):
+    """A download that failed after all retries; main() prints it without a traceback."""
+
+
+def short_err(e):
+    if isinstance(e, urllib.error.HTTPError):
+        return f'HTTP {e.code} {e.reason}'
+    if isinstance(e, urllib.error.URLError):
+        return f'network error: {e.reason}'
+    return f'{type(e).__name__}: {e}'
+
+
+def http_json(url, data=None, tries=3, timeout=120, backoff=(2, 5, 10, 20)):
+    last = None
     for k in range(tries):
         try:
             req = urllib.request.Request(url, data=data.encode() if data else None, headers=UA)
-            with urllib.request.urlopen(req, timeout=120) as r:
-                return json.loads(r.read().decode('utf-8'))
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                body = r.read().decode('utf-8')
+            try:
+                return json.loads(body)
+            except ValueError:
+                # Overpass sometimes answers 200 with an HTML/XML error page when overloaded
+                raise NetError('the server answered, but not with JSON (busy or rate limited)')
         except Exception as e:  # noqa: BLE001 - report and retry any network error
-            if k == tries - 1:
-                raise
-            print(f'  retry after error: {e}')
-            time.sleep(2 * (k + 1))
+            last = e
+            if isinstance(e, urllib.error.HTTPError) and e.code in (400, 404):
+                break  # a bad query or URL: retrying will not help
+            if k < tries - 1:
+                wait = backoff[min(k, len(backoff) - 1)]
+                print(f'  {short_err(e)}; retrying in {wait} s')
+                time.sleep(wait)
+    raise NetError(short_err(last))
 
 
 # ------------------------------------------------------------------ geometry helpers
@@ -110,10 +139,30 @@ out body;"""
 
 def load_osm(p, osm_file):
     if osm_file:
-        with open(osm_file) as f:
+        with open(osm_file, encoding='utf-8-sig') as f:
             return json.load(f)
-    print('Downloading OSM from Overpass (about a minute)...')
-    data = http_json(OVERPASS, 'data=' + urllib.parse.quote(overpass_query(p)))
+    q = overpass_query(p)
+    data, errors = None, []
+    for i, url in enumerate(OVERPASS_MIRRORS):
+        host = urllib.parse.urlparse(url).netloc
+        print(f'Downloading OSM from {host} (about a minute)...')
+        try:
+            data = http_json(url, 'data=' + urllib.parse.quote(q), tries=3, timeout=200, backoff=(10, 30))
+            if not data.get('elements'):
+                raise NetError('the answer had no roads in it (server-side timeout?)')
+            break
+        except NetError as e:
+            errors.append(f'{host}: {e}')
+            print(f'  {host} failed ({e})' + ('; trying the next server' if i < len(OVERPASS_MIRRORS) - 1 else ''))
+    if data is None:
+        cache = os.path.join(ROOT, 'dist', 'osm_cache.json')
+        get_url = OVERPASS_MIRRORS[0] + '?data=' + urllib.parse.quote(q)
+        raise NetError('could not download the road data from any Overpass server:\n    ' + '\n    '.join(errors) +
+                       '\n\nThese public servers get busy; usually it works again in a few minutes. You can also:\n'
+                       '  1. Wait a few minutes and run the same command again, or\n'
+                       '  2. Open this link in a browser, save the page as a file, and run\n'
+                       f'     python tools/build_corridor.py --osm-file <that file>\n\n  {get_url}\n\n'
+                       f'     (saving it as {os.path.relpath(cache, ROOT)} keeps it with the other files)')
     cache = os.path.join(ROOT, 'dist', 'osm_cache.json')
     os.makedirs(os.path.dirname(cache), exist_ok=True)
     with open(cache, 'w') as f:
@@ -369,4 +418,12 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
-    sys.exit(0 if main() else 1)
+    try:
+        ok = main()
+    except NetError as e:
+        print(f'\nSTOPPED: {e}')
+        sys.exit(2)
+    except KeyboardInterrupt:
+        print('\nstopped')
+        sys.exit(130)
+    sys.exit(0 if ok else 1)
