@@ -3,6 +3,8 @@
 --   Tiers      real slots, the next candidates with reach times, promotion stats, the vehicle pool
 --   Swaps      the last swaps (time, settle, heading error, spin-out, prime log) and the swap A/B switches
 --   Macro      per carriageway: demand tier, entry flow, queues, conservation; the cells around the player
+--   Data       where the traffic numbers come from: source, resolution, year and quality grade of the road you are
+--              on, the data runs along each carriageway, ramp volumes from the data, the installed US states
 --   Micro      window, counts, lane changes, blocks; car inspector (nearest car or by id)
 --   Config     every tunable and switch, presets, save
 --   Overlays   world overlay layers, isolate / freeze switches
@@ -23,6 +25,7 @@ local recorder = require('hwTraffic/recorder')
 local scenarios = require('hwTraffic/scenarios')
 local corridorLoad = require('hwTraffic/corridorLoad')
 local capture = require('hwTraffic/capture')
+local usdata = require('hwTraffic/usdata')
 
 local M = {}
 
@@ -107,6 +110,14 @@ local function overview(S, main)
       real.taken and ('pool ' .. #real.pool) or 'traffic not taken over'))
     txt(string.format('Cars: real %d   puppets %d (budget %d, farthest %.0f m)   micro-only %d   impostors drawn %d%s',
       n.real, n.puppet, config.puppetBudget(), S.T.puppetFarthest or 0, n.micro, impostors.stats.drawn, impostors.stats.capped and ' (capped)' or ''))
+  end
+  if S.W then
+    local info, cw = M.dataHere(S)
+    if info then
+      ctxt(usdata.GRADE_COLOUR[info.grade] or GREY, string.format('Traffic data on %s: grade %s (%d/100), %s, %s%s',
+        cw.name or cw.id, info.grade or '?', info.score or 0, usdata.RES_LABEL[info.res] or tostring(info.res),
+        tostring(info.src), info.year and (', ' .. info.year) or ''))
+    end
   end
   txt(string.format('Frame %.1f ms   ours %.2f ms (budget %.1f)   auto scale %.1f (%s)   spikes %d', S.frameMs or 0, f.ours or 0,
     config.v.budgetTotal_ms, config.auto.scale, config.auto.reason or '', #f.spikes))
@@ -251,6 +262,109 @@ local function macroTab(S)
   end
 end
 
+-- the data on the road the player is on (else the first carriageway's start): info, carriageway, s
+function M.dataHere(S)
+  if not S.W then return nil end
+  local cor = S.W.cor
+  local id = (S.onCorridor and S.playerCw) or cor.order[1]
+  local cw = cor.cways[id]
+  local s = (S.onCorridor and S.player and S.player.s) or 0
+  return usdata.infoAt(cw, s), cw, s
+end
+
+local function kfmt(x) return x and string.format('%d', math.floor(x + 0.5)) or '-' end
+
+local function dataTab(S, main)
+  local ok, nStates = corridorLoad.usAvailable()
+  if ok then
+    local st = {}
+    for code, e in pairs(corridorLoad.us().states()) do
+      st[#st + 1] = string.format('%s %d km', code, e.km or 0)
+    end
+    table.sort(st)
+    txt(string.format('US highway data: %d states installed (%s)', nStates, table.concat(st, ', ')))
+  else
+    ctxt(YELLOW, 'No US highway data installed: build it on your PC with tools/build_us.py (docs/US_DATA.md).')
+  end
+  if im.Button('Load the US highway under me') then main.loadUS(false) end
+  im.SameLine()
+  if im.Button('Re-read the data files') then corridorLoad.usReload() end
+  im.SameLine()
+  check('follow the player', config.t, 'usFollow')
+  im.SameLine()
+  check('quality overlay', config.o, 'quality')
+  if S.usWhy then ctxt(GREY, 'Last try: ' .. tostring(S.usWhy)) end
+  if not S.W then txt('No corridor.'); return end
+  im.Separator()
+  local info, cw, s = M.dataHere(S)
+  if not info then txt('No data for this road.'); return end
+  local nowYear = tonumber(os.date('%Y'))
+  local col = usdata.GRADE_COLOUR[info.grade] or GREY
+  ctxt(col, string.format('%s at %.2f km%s:  GRADE %s  (%d/100)', cw.name or cw.id, s / 1000,
+    S.onCorridor and '' or ' (you are not on the corridor: its start)', info.grade or '?', info.score or 0))
+  local pk = info.profKind or 'default'
+  if table_('dhere', 2, { 'what', 'value' }) then
+    row('source', tostring(info.src))
+    row('resolution', usdata.RES_LABEL[info.res] or tostring(info.res))
+    row('data year / dates', (info.year and tostring(info.year) or 'unknown') .. (info.date and ('  (' .. info.date .. ')') or ''))
+    row('daily volume this way', kfmt(info.dirAadt) .. ' veh/day' .. (info.aadt and ('   (two-way AADT ' .. kfmt(info.aadt) ..
+      (info.oneWay and ', one-way section' or '') .. ')') or ''))
+    row('hourly profile', (info.profSrc or 'built-in typical profile') .. '  [' .. (usdata.PROF_LABEL[pk] or pk) .. ']')
+    if info.fclass then
+      row('road class (HPMS)', tostring(info.fclass) .. (info.urban == true and ', urban' or info.urban == false and ', rural' or ''))
+    end
+    if info.dataLanes then
+      local ci = math.max(1, math.min(cw.cells.n, math.floor(s / cw.cells.len) + 1))
+      row('lanes', string.format('data %s both ways%s; model %s this way', tostring(info.dataLanes),
+        info.dirLanes and (' (' .. info.dirLanes .. ' this way)') or '', tostring(cw.cells.lanes[ci])))
+    end
+    if info.truckPct then row('trucks', string.format('%.1f %%', info.truckPct)) end
+    row('score', string.format('resolution %d + profile %d + age %d = %d', usdata.RES_POINTS[info.res] or 0,
+      usdata.PROF_POINTS[pk] or 0, usdata.agePoints(info.year, nowYear), info.score or 0))
+    endTable()
+  end
+  txt('Grades: A >= 85, B >= 70, C >= 55, D >= 35, else E.  Resolution: detector 50, AADT 35, borrowed AADT 20, OSM default 5;')
+  txt('profile: measured here 25, state TMAS 20, national TMAS 12, built-in 5;  age: 0-2 y 25, 3-5 y 15, 6-10 y 8, else 3.')
+  im.Separator()
+  for _, id in ipairs(S.W.cor.order) do
+    local c = S.W.cor.cways[id]
+    local data = c.spec and c.spec.data
+    local ch = c.spec and c.spec.chain
+    local km = usdata.gradeKm(data)
+    local parts = {}
+    for _, g in ipairs({ 'A', 'B', 'C', 'D', 'E' }) do if km[g] then parts[#parts + 1] = string.format('%s %.1f', g, km[g]) end end
+    local title = string.format('%s (%s): %.1f km%s%s##data%s', c.name or id, id, c.line.length / 1000,
+      ch and string.format(', chain %s %.1f-%.1f of %.0f km', tostring(ch.id), ch.s0 / 1000, ch.s1 / 1000, ch.length / 1000) or '',
+      #parts > 0 and ('; km by grade: ' .. table.concat(parts, ', ')) or '', id)
+    if header(title) then
+      if c.demand and c.demand.provenance then txt('entry demand: ' .. tostring(c.demand.provenance)) end
+      if data and data.runs and #data.runs > 0 then
+        if table_('runs' .. id, 6, { 'from km', 'to km', 'grade', 'resolution', 'veh/day', 'source' }) then
+          for _, r in ipairs(data.runs) do
+            local i = data.infos[r[3] + 1] or {}
+            local here = id == S.playerCw and S.player and S.player.s >= r[1] and S.player.s <= r[2]
+            row(f1(r[1] / 1000) .. (here and ' YOU' or ''), f1(r[2] / 1000), (i.grade or '?') .. ' ' .. tostring(i.score or ''),
+              tostring(i.res), kfmt(i.dirAadt), tostring(i.src))
+          end
+          endTable()
+        end
+      else
+        txt('No data runs (a corridor pack or the road graph): one data tier for the whole carriageway.')
+      end
+      local nr = 0
+      for _, r in ipairs(c.ramps) do if r.fromData then nr = nr + 1 end end
+      if nr > 0 and table_('ramps' .. id, 4, { 'km', 'ramp', 'from the data', 'share / split' }) then
+        for _, r in ipairs(c.ramps) do
+          if r.fromData then
+            row(f1(r.s / 1000), r.kind .. ' ' .. tostring(r.name), r.fromData, f2(r.kind == 'on' and r.share or r.split))
+          end
+        end
+        endTable()
+      end
+    end
+  end
+end
+
 local function nearestCar(S)
   local cam = world.camera()
   local best, bd
@@ -383,7 +497,7 @@ local function captureTab(S, main)
 end
 
 local function overlaysTab()
-  for _, k in ipairs({ 'tiers', 'reach', 'swaps', 'macro', 'micro', 'routes', 'overlap' }) do check(k, config.o, k) end
+  for _, k in ipairs({ 'tiers', 'reach', 'swaps', 'macro', 'micro', 'routes', 'overlap', 'quality' }) do check(k, config.o, k) end
   check('show overlays', config.t, 'showOverlays')
   im.Separator()
   txt('Freeze:')
@@ -485,7 +599,8 @@ function M.draw(S, main)
     if im.BeginTabBar('hwtabs') then
       local tabs = {
         { 'Overview', function() overview(S, main) end }, { 'Tiers', function() tiersTab(S) end },
-        { 'Swaps', swapsTab }, { 'Macro', function() macroTab(S) end }, { 'Micro', function() microTab(S) end },
+        { 'Swaps', swapsTab }, { 'Macro', function() macroTab(S) end }, { 'Data', function() dataTab(S, main) end },
+        { 'Micro', function() microTab(S) end },
         { 'Config', function() configTab(main) end }, { 'Overlays', overlaysTab },
         { 'Scenarios', function() scenariosTab(main) end }, { 'Probes', probesTab },
         { 'Recorder', function() recorderTab(S) end }, { 'Capture', function() captureTab(S, main) end }, { 'Log', logTab },

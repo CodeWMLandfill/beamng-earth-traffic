@@ -80,7 +80,8 @@ function M.buildCarriageway(spec)
   end
   for _, r in ipairs(spec.ramps or {}) do
     local ramp = { s = clamp(r.s_m or 0, 0, line.length), kind = r.kind, lanes = r.lanes or 1,
-      length = r.length_m or 250, name = r.name, flow = r.flow, split = r.split, aadt = r.aadt }
+      length = r.length_m or 250, name = r.name, flow = r.flow, split = r.split, aadt = r.aadt,
+      share = r.share, fromData = r.fromData }
     ramp.cell = clamp(math.floor(ramp.s / cl) + 1, 1, nCells)
     cw.ramps[#cw.ramps + 1] = ramp
   end
@@ -167,7 +168,7 @@ function M.fromPack(pack, toGame, zOf)
     end
     local spec = { id = c.id, name = c.name, points = pts, lanes = c.lanes, speed_kmh = c.speed_kmh,
       ramps = c.ramps, demand = c.demand, opposite = c.opposite, bottlenecks = c.bottlenecks,
-      linkTiers = c.linkTiers, ll = c.points }
+      linkTiers = c.linkTiers, ll = c.points, data = c.data, chain = c.chain }
     local cw, err = M.buildCarriageway(spec)
     if cw then M.add(cor, cw) else return nil, 'carriageway ' .. tostring(c.id) .. ': ' .. tostring(err) end
   end

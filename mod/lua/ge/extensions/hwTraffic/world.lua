@@ -102,6 +102,15 @@ function M.toGame(lat, lon, h)
   return nil
 end
 
+-- Where the player (or the free camera) is: { lat, lon, alt, heading (degrees from north, nil without a car), ... }
+function M.pose()
+  local api = M.earth()
+  if not api or not api.pose then return nil end
+  local ok, p = pcall(api.pose)
+  if ok and type(p) == 'table' and p.lat and p.lon then return p end
+  return nil
+end
+
 function M.rebasing()
   local api = M.earth()
   if not api or not api.rebasing then return false end

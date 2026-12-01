@@ -42,7 +42,7 @@ mod/                              Everything shipped in the mod zip
 tests/lua/                        Lua tests (test_*.lua) and engine stubs
 tests/py/                         Python tests (corridor builder)
 tests/golden/                     Golden data for trace tests
-tools/                            make_zip.py, run_tests.py
+tools/                            make_zip.py, run_tests.py, build_us.py + usdata/ (all-US data, docs/US_DATA.md)
 .github/                          Issue forms, labels, workflows
 ```
 
