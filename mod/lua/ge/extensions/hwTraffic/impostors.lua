@@ -11,8 +11,15 @@ local ground = require('hwTraffic/ground')
 
 local M = {}
 
-M.stats = { drawn = 0, cells = 0, ms = 0, capped = false }
+M.stats = { drawn = 0, cells = 0, ms = 0, capped = false, softCap = nil }
 M.TIME_CAP_MS = 0.6
+-- The time cap used to cut drawing off part way through each frame, so a different number of impostors was drawn
+-- every frame (they flashed). Now it only adjusts a count cap slowly: down after 0.5 s over the time cap, up after
+-- 2 s well under it. The same impostors are drawn from frame to frame.
+local over, under = 0, 0
+-- Pseudo-car phase per macro cell, advanced by the cell's speed each frame. v1 used t x speed, so any change of the
+-- cell speed moved every pseudo-car by up to hundreds of metres at once (flashing).
+M.phase = setmetatable({}, { __mode = 'k' })
 
 local GOLD = 0.6180339887
 
@@ -30,10 +37,13 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
   -- freeze: the pseudo-cars of the macro cells stop moving (drawing still happens every frame)
   if config.t.freezeImpostors then t = M.frozenT or t else M.frozenT = t end
   local cap = config.impostorBudget()
+  if M.stats.softCap then cap = math.min(cap, M.stats.softCap) end
   local range = night and v.impostorRangeNight_m or v.impostorRangeDay_m
   local t0 = world.now()
   local drawn, cells = 0, 0
-  local function budgetLeft() return drawn < cap and (world.now() - t0) * 1000 < M.TIME_CAP_MS end
+  local dtPhase = math.max(0, math.min(1, t - (M.lastT or t)))
+  M.lastT = t
+  local function budgetLeft() return drawn < cap end
   local function draw(x, y, z, dx, dy, d, len, width)
     local towards = (dx * (cam.x - x) + dy * (cam.y - y)) > 0
     if night then
@@ -82,10 +92,13 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
               local lanes = c.lanes[i]
               local n = math.floor(st.k[i] * c.len + 0.5)
               local vC = st.v[i] or 0
+              local ph = M.phase[st]
+              if not ph then ph = {}; M.phase[st] = ph end
+              ph[i] = ((ph[i] or 0) + dtPhase * vC / c.len) % 1
               for k = 1, n do
                 if not budgetLeft() then break end
                 local lane = (k - 1) % lanes
-                local frac = ((k * GOLD) + (t * vC / c.len)) % 1
+                local frac = ((k * GOLD) + ph[i]) % 1
                 local s = (i - 1) * c.len + frac * c.len
                 local x, y, z, dx, dy = geo.sample(line, s, micro.laneLat(cw, lane, s))
                 local d = math.sqrt((x - cam.x) ^ 2 + (y - cam.y) ^ 2)
@@ -106,7 +119,17 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
     end
   end
   M.stats.drawn, M.stats.cells, M.stats.ms = drawn, cells, (world.now() - t0) * 1000
-  M.stats.capped = drawn >= cap or M.stats.ms >= M.TIME_CAP_MS
+  M.stats.capped = drawn >= cap
+  -- slow count cap from the time cap (see above)
+  local hard = config.impostorBudget()
+  if M.stats.ms > M.TIME_CAP_MS then over, under = over + 1, 0 else over = 0 end
+  if M.stats.ms < 0.6 * M.TIME_CAP_MS then under = under + 1 end
+  if over >= 30 then M.stats.softCap = math.max(100, math.floor(drawn * 0.85)); over = 0 end
+  if under >= 120 and M.stats.softCap then
+    M.stats.softCap = math.floor(M.stats.softCap * 1.1) + 10
+    if M.stats.softCap >= hard then M.stats.softCap = nil end
+    under = 0
+  end
 end
 
 return M

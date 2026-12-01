@@ -168,11 +168,20 @@ local function tiersTab(S)
   local parts = {}
   for k, v in pairs(counts) do parts[#parts + 1] = k .. ' ' .. v end
   txt('Vehicle pool: ' .. (#parts > 0 and table.concat(parts, ', ') or 'empty') .. string.format('   (standby %d, parked %d)', sb, pk))
-  if table_('real', 8, { 'vid', 'car', 'state', 's m', 'lane', 'km/h', 'reach s', 'route' }) then
+  local rs = real.stats
+  local why = {}
+  for k, n in pairs(real.badWhy or {}) do why[#why + 1] = k .. ' ' .. n end
+  ctxt(((rs.turns or 0) > 0) and RED or GREEN, string.format(
+    'Real cars: sharp turns %d   lane wander episodes %d   drive mode %s   route nodes rejected: %s',
+    rs.turns or 0, rs.wander or 0, tostring(config.t.realDrive), #why > 0 and table.concat(why, ', ') or 'none'))
+  if table_('real', 12, { 'vid', 'car', 'state', 's m', 'lane', 'km/h', 'reach s', 'route', 'lane err m', 'lc/min',
+    'wander', 'turns' }) then
     for _, e in ipairs(real.pool) do
       local c = e.car
+      local w = e.w
       row(tostring(e.vid), c and tostring(c.id) or '-', e.state, c and f1(c.s) or '-', c and tostring(c.lane) or '-',
-        c and f1(c.v * 3.6) or '-', c and f1(c.reachT) or '-', e.routeErr or (e.routeKey and 'ok' or '-'))
+        c and f1(c.v * 3.6) or '-', c and f1(c.reachT) or '-', e.routeErr or (e.routeKey and 'ok' or '-'),
+        w and f1(w.err) or '-', w and tostring(#w.lc) or '-', w and tostring(w.episodes) or '-', tostring(e.turns or 0))
     end
     endTable()
   end
@@ -304,7 +313,8 @@ local function microTab(S)
   end
 end
 
-local CHOICES = { isolate = { 'none', 'real', 'puppets', 'impostors', 'macro' }, takeoverMode = { 'remove', 'protect' } }
+local CHOICES = { isolate = { 'none', 'real', 'puppets', 'impostors', 'macro' }, takeoverMode = { 'remove', 'protect' },
+  realDrive = { 'path', 'pathNoAvoid', 'traffic' } }
 
 local function configTab(main)
   txt('Preset:')

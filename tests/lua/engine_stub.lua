@@ -174,6 +174,11 @@ for i = -50, 150 do addNode('nb' .. i, 0, i * 100); addNode('sb' .. i, -25, i * 
 for i = -50, 149 do link('nb' .. i, 'nb' .. (i + 1), true); link('sb' .. (i + 1), 'sb' .. i, true) end
 addNode('onr1', 30, 1700, 3); addNode('onr2', 12, 1850, 3); link('onr1', 'onr2', true); link('onr2', 'nb20', true)
 addNode('offr1', 12, 4150, 3); addNode('offr2', 30, 4300, 3); link('nb40', 'offr1', true); link('offr1', 'offr2', true)
+-- a street crossing over the highway on a bridge at y = 5050, 8 m up: in plan view its middle node lies right on the
+-- northbound line, the trap that made real cars turn 90 degrees (0.4)
+addNode('xo1', -150, 5050); addNode('xo2', 0, 5050); addNode('xo3', 150, 5050)
+for _, n in ipairs({ 'xo1', 'xo2', 'xo3' }) do nodes[n].pos = vec3(nodes[n].pos.x, nodes[n].pos.y, 8) end
+link('xo1', 'xo2', false); link('xo2', 'xo3', false)
 local mapData = { nodes = nodes }
 map = {
   getMap = function() return mapData end,

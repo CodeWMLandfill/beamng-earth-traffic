@@ -288,6 +288,7 @@ function M.finishBind(e)
     tg.swapGearMatch and '1' or 'nil', tg.swapFlipSpin and 'true' or 'false', tg.swapSpinUp and 'true' or 'false',
     tg.swapBrakeRelease and 'true' or 'false'))
   e.state, e.car, e.since, e.routeT, e.lastSpeed = 'bound', car, now(), -1e9, nil
+  e.w, e.trafficOn, e.routeKey = nil, nil, nil
   e.bindMs = t and t:stop() or nil
   car.vid = e.vid
   M.stats.binds = M.stats.binds + 1
@@ -340,6 +341,7 @@ function M.route(e, cw, force)
   if not m then e.routeErr = 'no road graph'; return end
   local wps, last = {}, nil
   local firstS, lastS
+  local wpPos = {}
   -- waypoints every 150 m on the carriageway centreline. A node is used only if it lies on our carriageway (within
   -- the road width of the line, near the sampled distance): v1 sometimes picked a ramp or the other carriageway,
   -- and the AI then crossed lanes to reach it (seen as weaving).
@@ -347,17 +349,36 @@ function M.route(e, cw, force)
   for _, d in ipairs({ 150, 300, 450, 600, 750 }) do
     local s = math.min(cw.line.length - 5, car.s + d)
     local x, y, z = geo.sample(cw.line, s, 0)
-    local ok, n1, n2 = pcall(map.findClosestRoad, vec3(x, y, z))
+    local zRoad = ground.at(cw, s) or z
+    local ok, n1, n2 = pcall(map.findClosestRoad, vec3(x, y, zRoad + 1))
     if ok and n1 and n2 then
       local n = aheadNode(m, cw.line, n1, n2, s)
       local node = m.nodes[n]
-      local good = false
+      local good, why = false, 'no node'
       if node and node.pos then
         local ns, nlat = geo.project(cw.line, node.pos.x, node.pos.y, s, 200)
         good = ns and math.abs(nlat) <= halfW and math.abs(ns - s) < 120 and ns > car.s + 30
+        why = 'off our road'
+        -- a crossing road on an overpass lies right above our line in plan view: v1 took its nodes, and the AI
+        -- turned 90 degrees to reach them. Reject nodes at another height and edges not running along our road.
+        if good and math.abs(node.pos.z - zRoad) > 4 then good, why = false, 'other level' end
+        local a, b = m.nodes[n1], m.nodes[n2]
+        if good and a and b and a.pos and b.pos then
+          local ex, ey = b.pos.x - a.pos.x, b.pos.y - a.pos.y
+          local el = math.sqrt(ex * ex + ey * ey)
+          local _, _, _, dx, dy = geo.sample(cw.line, s, 0)
+          if el > 1 and math.abs((ex * dx + ey * dy) / el) < 0.85 then good, why = false, 'crossing road' end
+        end
       end
-      if not good then M.stats.badNodes = M.stats.badNodes + 1
-      elseif n ~= last then wps[#wps + 1] = n; last = n; firstS = firstS or s; lastS = s end
+      if not good then
+        M.stats.badNodes = M.stats.badNodes + 1
+        M.badWhy = M.badWhy or {}
+        M.badWhy[why] = (M.badWhy[why] or 0) + 1
+      elseif n ~= last then
+        wps[#wps + 1] = n; last = n; firstS = firstS or s; lastS = s
+        local np = m.nodes[n].pos
+        wpPos[#wpPos + 1] = { math.floor(np.x), math.floor(np.y), math.floor(np.z), math.floor(s) }
+      end
     end
   end
   if #wps == 0 then e.routeErr = 'no road under the corridor ahead'; return end
@@ -365,14 +386,59 @@ function M.route(e, cw, force)
   e.routeT = t
   if key == e.routeKey and not force then return end
   e.routeKey, e.wpS, e.wpEnd, e.routeErr = key, firstS, lastS, nil
+  e.wpPos = wpPos
   local names = {}
   for i, n in ipairs(wps) do names[i] = string.format('%q', n) end
   local v0 = (car.v0f or 1) * cw.cells.vf[math.max(1, math.min(cw.cells.n, math.floor(car.s / cw.cells.len) + 1))] / 1.1
-  veh:queueLuaCommand(string.format(
-    'ai.driveUsingPath({wpTargetList = {%s}, driveInLane = "on", avoidCars = "on", routeSpeed = %.2f, routeSpeedMode = "limit", aggression = 0.3})',
-    table.concat(names, ','), v0))
+  local mode = config.t.realDrive or 'path'
+  e.driveMode = mode
+  if mode == 'traffic' then
+    -- the game's own traffic driving: lane keeping and lane changes; no route of ours
+    if e.trafficOn then return end
+    e.trafficOn = true
+    veh:queueLuaCommand(string.format('ai.setMode("traffic"); ai.driveInLane("on"); ai.setAvoidCars("on"); '
+      .. 'ai.setAggression(%.2f); ai.setSpeedMode("limit"); ai.setSpeed(%.2f)', config.v.aiAggression, v0))
+  else
+    e.trafficOn = nil
+    veh:queueLuaCommand(string.format(
+      'ai.driveUsingPath({wpTargetList = {%s}, driveInLane = "on", avoidCars = "%s", routeSpeed = %.2f, '
+        .. 'routeSpeedMode = "limit", aggression = %.2f})',
+      table.concat(names, ','), mode == 'pathNoAvoid' and 'off' or 'on', v0, config.v.aiAggression))
+  end
   M.stats.routeCalls = M.stats.routeCalls + 1
   diag.event('route', { vid = e.vid, wps = wps, v0 = v0 })
+end
+
+-- Lane wander meter (real cars weaving, 0.4): distance from the nearest lane centre, lane changes per minute, and
+-- "wander" episodes (off centre by more than wanderLimit_m for wanderTime_s). Shown in the Tiers tab, logged as
+-- 'wander' events with the drive mode, speed and the AI's route state, so a log shows when and how cars weave.
+function M.wander(e, cw, car, s, lat)
+  local v = config.v
+  local t = now()
+  local w = e.w
+  if not w then w = { lc = {}, maxErr = 0, episodes = 0, since = t }; e.w = w end
+  local lane = math.max(0, car.lane or 0)
+  local err = lat - micro.laneLat(cw, lane, s)
+  w.err = err
+  w.maxErr = math.max(w.maxErr * 0.995, math.abs(err))       -- decaying max (about 3 s at 60 fps)
+  if w.lane and car.lane ~= w.lane then
+    w.lc[#w.lc + 1] = t
+    diag.event('realLane', { vid = e.vid, from = w.lane, to = car.lane, s = s, mode = e.driveMode, v = car.v })
+  end
+  w.lane = car.lane
+  while w.lc[1] and t - w.lc[1] > 60 do table.remove(w.lc, 1) end
+  if math.abs(err) > v.wanderLimit_m then
+    w.offSince = w.offSince or t
+    if not w.inEpisode and t - w.offSince > v.wanderTime_s then
+      w.inEpisode = true
+      w.episodes = w.episodes + 1
+      M.stats.wander = (M.stats.wander or 0) + 1
+      diag.event('wander', { vid = e.vid, err = err, lane = car.lane, s = s, v = car.v, mode = e.driveMode,
+        sinceBind = t - e.since, route = e.routeErr or 'ok' })
+    end
+  else
+    w.offSince, w.inEpisode = nil, nil
+  end
 end
 
 -- per frame for bound cars: pin the model car to the vehicle, steer speed, refresh the route
@@ -389,6 +455,31 @@ function M.updateBound(e, ms, by, steerNow)
   local _, _, _, dx, dy = geo.sample(cw.line, s, 0)
   local vAlong = vel.x * dx + vel.y * dy
   micro.pin(ms, car, s + car.len / 2, lat, vAlong, 0)
+  M.wander(e, cw, car, s, lat)
+  -- sharp turn: heading more than turnLimit_deg off the road (Aidan: some cars turn 90 degrees). Log the car, place
+  -- and its route nodes, then re-plan the route once a second while it lasts.
+  local hd = veh:getDirectionVector()
+  local hn = math.sqrt(hd.x * hd.x + hd.y * hd.y)
+  if hn > 0.1 and not e.check and car.v > 3 then
+    local cosA = (hd.x * dx + hd.y * dy) / hn
+    local ang = math.deg(math.acos(math.max(-1, math.min(1, cosA))))
+    if ang > config.v.turnLimit_deg then
+      local t = now()
+      if not e.turnAt or t - e.turnAt > 1.0 then
+        e.turnAt = t
+        e.turns = (e.turns or 0) + 1
+        M.stats.turns = (M.stats.turns or 0) + 1
+        local okN, n1, n2 = pcall(map.findClosestRoad, veh:getPosition())
+        diag.log('W', 'real', 'car %d turned %.0f deg off the road at s %.0f (lane %s, %.0f km/h, mode %s)', e.vid, ang, s,
+          tostring(car.lane), car.v * 3.6, tostring(e.driveMode))
+        diag.event('turn', { vid = e.vid, deg = ang, s = s, lat = lat, x = c.x, y = c.y, z = c.z, v = car.v,
+          mode = e.driveMode, sinceBind = t - e.since, wps = e.routeKey, wpPos = e.wpPos,
+          nearRoad = okN and { tostring(n1), tostring(n2) } or nil, badWhy = M.badWhy })
+        e.routeKey = nil
+        M.route(e, cw, true)
+      end
+    end
+  end
   -- swap settle check (first 2 s): speed and lateral error vs the intended pose
   local ck = e.check
   if ck then

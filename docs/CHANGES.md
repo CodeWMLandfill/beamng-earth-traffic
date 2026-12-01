@@ -1,5 +1,22 @@
 # Changes
 
+## 0.4.0 (real cars turning 90 degrees, impostors flashing, 2026-12-01)
+
+**Real cars turning 90 degrees (real.lua).** The AI route was built from the road-graph node nearest to points on our
+line, checked only in plan view. Where a street crosses over the highway on a bridge, the bridge's node lies right on
+our line, so it was accepted: the AI was told to drive to the bridge and turned across the lanes to get there (only
+cars passing under a bridge did it). Route nodes must now be within 4 m of the road height and on an edge that runs
+along the road. Reproduced in the tests with a bridge in the fake road graph.
+- New: a real car heading more than 35 degrees off the road is logged as a sharp turn (car, place, route nodes,
+  nearest road) and its route is re-planned. Tiers tab: sharp turns, lane wander per car (distance from lane centre,
+  lane changes per minute), rejected route nodes by reason.
+- New switches: Config > Switches > `realDrive` = path (default) / pathNoAvoid / traffic, and `aiAggression`.
+
+**Impostors flashing (impostors.lua).** Far pseudo-cars were placed at (model time x cell speed), so every small
+change of a cell's speed moved them all by up to hundreds of metres. They now move by a phase that advances with the
+speed each frame. The per-frame time cap also cut drawing off at a different point each frame; it now adjusts a
+count cap slowly instead, so the same impostors are drawn every frame.
+
 ## 0.3.7 (capture: manual exposure at night, 2026-12-01)
 
 - Wrong: night frames stayed black with the 0.3.5 exposure bias (03:00 mean pixel 4 of 255 either way).

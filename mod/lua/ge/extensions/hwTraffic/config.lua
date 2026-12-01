@@ -2,7 +2,7 @@
 -- change all of them. Values follow the v1 plan (Traffic mod v1: programming plan, 2026-12-01).
 local M = {}
 
-M.VERSION = '0.3.7-v1test'
+M.VERSION = '0.4.0-v1test'
 
 -- Tunables. Units in the names: _s seconds, _m metres, _ms m/s (speeds) unless noted, _kmh, _vkl (veh/km/lane).
 M.v = {
@@ -31,6 +31,10 @@ M.v = {
   standby = 2,                    -- real vehicles kept active + reset out of sight, ready for an instant swap
   yieldAt_s = 0.6,                -- a puppet with no slot under this reach time yields
   urgentDist_m = 15,
+  aiAggression = 0.3,             -- ai aggression for real cars (lower = calmer)
+  wanderLimit_m = 0.9,            -- a real car this far from its lane centre for wanderTime_s counts as wandering
+  wanderTime_s = 1.0,
+  turnLimit_deg = 35,             -- a real car heading this far off the road is logged as a sharp turn
   overlapPad_m = 0.4,             -- ghost-overlap box padding
 
   -- puppets (tier 2)
@@ -98,6 +102,11 @@ M.t = {
   showUI = true,                 -- the debug window (console: hwTraffic_main.toggleUI())
   autoLoad = true,               -- load the first corridor pack when BeamNG.Earth is ready
   autoTakeover = true,           -- take over the game's traffic cars once the player is on the corridor
+  -- how the game AI drives a real car (A/B for lane weaving, debug window > Config > Switches):
+  --   'path'        ai.driveUsingPath on our route (v1 default)
+  --   'pathNoAvoid' the same with avoidCars off (the AI does not swerve round other cars)
+  --   'traffic'     the game's traffic mode (its own lane keeping and lane changes; may take an exit)
+  realDrive = 'path',
   takeoverMode = 'remove',       -- 'remove' (out of gameplay_traffic) | 'protect' (claim flags, stays listed)
   quatOrder = 1,                 -- swap rotation: 1 = inv(cur) * target, 2 = target * inv(cur) (probe P2 decides)
   puppetFlip = false,            -- puppet meshes face the other way (probe P9 / visual check)
