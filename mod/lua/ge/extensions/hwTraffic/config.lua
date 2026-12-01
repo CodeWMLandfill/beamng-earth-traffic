@@ -2,7 +2,7 @@
 -- change all of them. Values follow the v1 plan (Traffic mod v1: programming plan, 2026-12-01).
 local M = {}
 
-M.VERSION = '0.5.1'
+M.VERSION = '0.6.0'
 
 -- Master switch. false = the mod does nothing at all: no corridor, no model, no swaps, no puppets or impostors, no
 -- debug window or overlays, and the game's own traffic is left alone. Saved in config.json, so it stays off across
@@ -104,9 +104,23 @@ M.v = {
   link_m = 10000,
   loadRadius_m = 100000,
   macroStep_s = 2.0,              -- model seconds per macro step (CFL: 200 m / 30 m/s = 6.7 s max)
-  vf_kmh = 108, capacity_vhl = 2160, waveSpeed_kmh = 15, jamDensity_vkl = 133, capacityDrop = 0.09,
+  entryQueueMax_m = 2000,         -- the hidden queue before the corridor start holds at most this much road (2 km)
+  capFitTarget = 1.0,             -- a road whose data peak exceeds its merge capacity gets capacity up to peak / this
+  capFitMax = 1.2,                -- ... raised by at most this factor
+  mergeCapFactor = 0.87,          -- an on-ramp merge cell keeps this share of the capacity (fit to PeMS, was 0.95)
+  laneDropCapFactor = 0.90,       -- ... and a lane drop's cell this share
+  vf_kmh = 108, capacity_vhl = 2160, jamDensity_vkl = 133, capacityDrop = 0.09,
+  waveSpeed_kmh = 20,             -- was 15: with 2160 veh/h/lane that put jam density at 164 veh/km/lane, not 133
+  overPosted = 1.04,              -- free-flow speed / posted limit (PeMS D8: 108 km/h on 65 mph roads; was 1.10)
   macroSliceCells = 400,          -- cells updated per frame at most (time slicing)
-  warmStart_h = 1.5,              -- fast-forward this much model time on load
+  warmStart_h = 0,                -- > 0: fast-forward exactly this much model time on load; 0 = auto (below)
+  warmFrom_h = 3.0,               -- auto: warm from the last 03:00 (quietest hour) up to now ...
+  warmMin_h = 0.75,               -- ... at least this long (fills the corridor) ...
+  warmMax_h = 16,                 -- ... at most this long (after 19:00 it starts 16 h back: still before the AM peak)
+  warmStep_s = 5.0,               -- macro step for the older part of a warm start (CFL-limited per corridor)
+  warmCoarseAfter_h = 1.0,        -- the last hour runs at the live macroStep_s
+  demandDaySd = 0.05,             -- day-to-day spread of the demand level (PeMS D8 weekdays: 4-6% per hour)
+  demandPoisson = true,           -- entry and on-ramp flows scatter like Poisson arrivals (PeMS D8: 5-min CV 6%)
   usAhead_m = 15000,              -- US data: corridor length ahead of the player ...
   usBehind_m = 5000,              -- ... and behind
   usFollowMargin_m = 3000,        -- move the corridor when the player is this close to its end (and the road goes on)

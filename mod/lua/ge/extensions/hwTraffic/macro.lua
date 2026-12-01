@@ -76,6 +76,15 @@ function M.step(st, dt, demand)
   if wa and wa <= 1 then r0 = math.huge end
   fl[1] = min(st.upQ / dt, r0)
   st.upQ = st.upQ - fl[1] * dt
+  -- a queue that would reach far upstream of the corridor start: the excess drivers take another road (and are
+  -- booked as diverted, so the conservation check still balances). Without this the hidden entry queue grows by
+  -- thousands of cars in a long jam and keeps the corridor jammed for hours after demand has fallen.
+  local qmax = config.v.entryQueueMax_m * c.lanes[1] * config.v.jamDensity_vkl / 1000
+  if st.upQ > qmax then
+    st.diverted = (st.diverted or 0) + st.upQ - qmax
+    st.totalOut = st.totalOut + st.upQ - qmax
+    st.upQ = qmax
+  end
   if wa and wa <= 1 then st.pendingIn = st.pendingIn + fl[1] * dt end
   -- ramp lookup per cell
   local onAt, offAt = st._onAt, st._offAt

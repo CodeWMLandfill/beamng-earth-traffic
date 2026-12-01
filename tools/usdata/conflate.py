@@ -20,7 +20,7 @@ from .tmas import group_key
 STEP_M = 100
 MATCH_M = 60
 MATCH_DEG = 25
-DEFAULT_AADT_PER_LANE = {True: 22000, False: 8000}  # two-way AADT per (one-direction) lane, as corridor.lua
+DEFAULT_AADT_PER_LANE = {True: 40000, False: 12500}  # two-way AADT per (one-direction) lane, as corridor.lua
 DIR_BEARING = {1: 0, 2: 45, 3: 90, 4: 135, 5: 180, 6: 225, 7: 270, 8: 315}
 
 

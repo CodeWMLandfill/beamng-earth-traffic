@@ -5,6 +5,7 @@ local macro = require('hwTraffic/macro')
 local json = require('json')
 
 local S = {}
+local savedQ
 
 local function goldenSetup(g)
   local cfg = g.cfg
@@ -21,6 +22,8 @@ local function goldenSetup(g)
     c.bneck[i] = 1
   end
   config.v.capacityDrop = cfg.capDrop
+  savedQ = config.v.entryQueueMax_m
+  config.v.entryQueueMax_m = 1e9          -- the dashboard's runCTM keeps the whole entry queue
   local st = macro.newState(cw, 1)
   for i = 1, st.n do st.dayCap[i] = 1 end
   return cw, st
@@ -58,6 +61,7 @@ function S.golden_runCTM()
   T.eq(sample, #g.speed, 'samples')
   T.ok(worst <= 0.51, 'worst speed error ' .. worst .. ' at ' .. worstAt)
   config.v.cell_m = 200
+  config.v.entryQueueMax_m = savedQ
 end
 
 function S.conservation_with_offramp()
@@ -121,6 +125,51 @@ function S.fresh_warm_start_drops_the_old_jam()
   local fresh = macro.vehicles(st)
   T.ok(fresh < macro.vehicles(carried) * 0.5 and fresh < jam * 0.2,
     string.format('fresh %.0f vehicles, carried over %.0f, jam %.0f', fresh, macro.vehicles(carried), jam))
+end
+
+
+-- 0.6.0 warm start: from the last 03:00, so an evening jam that began hours before the player arrived is there.
+-- Reference: the same corridor run continuously from midnight the day before (demand noise off: deterministic).
+function S.auto_warm_start_matches_a_full_day()
+  local model = require('hwTraffic/model')
+  config.v.cell_m = 200
+  local saved = { config.v.demandPoisson, config.v.capFitTarget }
+  config.v.demandPoisson, config.v.capFitTarget = false, 0
+  local busy = { weekday = { .006, .004, .004, .005, .012, .035, .062, .072, .066, .052, .046, .046,
+    .047, .048, .053, .062, .070, .073, .063, .045, .033, .025, .017, .010 } }
+  local ramps = {}
+  for s = 1200, 15000, 2500 do
+    ramps[#ramps + 1] = { s_m = s, kind = 'off', lanes = 1, split = 0.08 }
+    ramps[#ramps + 1] = { s_m = s + 400, kind = 'on', lanes = 1, share = 0.08 }
+  end
+  local cw = T.straightCorridor(16000, 3, ramps, { demand = { tier = 3, tiers = { ['3'] = { dirAadt = 3 * 27000, profile = busy } } } })
+  local cor = corridor.new('t', 't'); corridor.add(cor, cw)
+  local function slowAndVeh(st)
+    local slow, veh = 0, 0
+    for i = 1, st.n do veh = veh + st.k[i] * cw.cells.len; if st.v[i] * 3.6 < 72 then slow = slow + 1 end end
+    return slow, veh
+  end
+  local hour = 18.5
+  T.eq(model.warmHours(hour), 15.5, 'auto warm hours at 18:30')
+  -- reference
+  local R = model.new(cor, { hour = 0, seed = 5 })
+  local steps = math.floor((24 + hour) * 3600 / 2 + 0.5)
+  for k = 1, steps do macro.step(R.mac.test, 2, model.stepDemand(R, cw, (k * 2 / 3600) % 24)) end
+  local rs, rv = slowAndVeh(R.mac.test)
+  T.ok(rs >= 5, 'the reference has an evening jam: ' .. rs .. ' slow cells')
+  -- the default (auto) warm start
+  local A = model.new(cor, { hour = hour, seed = 5 })
+  local wm = model.warmStart(A, nil, true)
+  local as, av = slowAndVeh(A.mac.test)
+  T.ok(math.abs(as - rs) <= 1 and math.abs(av - rv) < 0.05 * rv,
+    string.format('auto warm (%.1f h): %d slow cells, %.0f veh; reference %d, %.0f', wm.hours, as, av, rs, rv))
+  -- the old fixed 1.5 h misses it
+  local F = model.new(cor, { hour = hour, seed = 5 })
+  model.warmStart(F, 1.5, true)
+  local fs = slowAndVeh(F.mac.test)
+  print(string.format('      evening jam at 18:30: reference %d slow cells, auto warm %d (%.1f h, %.0f ms), fixed 1.5 h %d',
+    rs, as, wm.hours, wm.ms, fs))
+  config.v.demandPoisson, config.v.capFitTarget = saved[1], saved[2]
 end
 
 return S

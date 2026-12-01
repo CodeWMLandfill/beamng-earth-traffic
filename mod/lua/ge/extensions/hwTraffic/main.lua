@@ -53,16 +53,17 @@ local function startModel(cor)
   S.groundSeed = {}
   local hour = world.todHour()
   S.W = model.new(cor, { hour = hour, dayType = world.dayType(), seed = os.time() % 100000 })
-  model.warmStart(S.W, config.v.warmStart_h)
+  local wm = model.warmStart(S.W)
   S.T = tiers.new()
   S.player = cars.newPinned('player', 4.6)
   S.playerCw = nil
   recorder.clear()
   local km = 0
   for _, id in ipairs(cor.order) do km = km + cor.cways[id].line.length / 1000 end
-  msg(string.format('corridor "%s": %d carriageways, %.1f km, model clock %02d:%02d', cor.name or '?', #cor.order, km,
-    math.floor(hour), math.floor((hour % 1) * 60)))
-  diag.event('corridor', { name = cor.name, source = cor.source, km = km, carriageways = #cor.order })
+  msg(string.format('corridor "%s": %d carriageways, %.1f km, model clock %02d:%02d, warmed %.1f h in %.0f ms',
+    cor.name or '?', #cor.order, km, math.floor(hour), math.floor((hour % 1) * 60), wm.hours, wm.ms))
+  diag.event('corridor', { name = cor.name, source = cor.source, km = km, carriageways = #cor.order,
+    warm_h = wm.hours, warm_ms = wm.ms })
 end
 
 function M.loadPack(path)

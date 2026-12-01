@@ -14,37 +14,136 @@ function M.new(cor, opts)
   opts = opts or {}
   local W = { cor = cor, mac = {}, mic = {}, t = 0, hour0 = opts.hour or 8, dayType = opts.dayType or 'weekday',
     accMacro = 0, accMicro = 0, alpha = 1, steps = { macro = 0, micro = 0 }, seed = opts.seed or 7 }
+  M.seedNoise(W, W.seed)
   for k, id in ipairs(cor.order) do
     local cw = cor.cways[id]
+    M.fitCapacity(cw)
     W.mac[id] = macro.newState(cw, (opts.seed or 7) * 31 + k)
     W.mic[id] = micro.new(cw, (opts.seed or 7) * 131 + k)
   end
   return W
 end
 
-function M.hour(W) return (W.hour0 + W.t / 3600) % 24 end
-
--- demand table for macro.step at a given hour
-function M.demand(W, cw, hour)
-  local entry, tier = corridor.entryFlow(cw, hour, W.dayType, config.t.forceDataTier)
-  local ramps = {}
-  for j, r in ipairs(cw.ramps) do
-    if r.kind == 'on' then ramps[j] = corridor.rampFlow(cw, r, hour, W.dayType, entry)
-    else r.splitNow = corridor.offSplit(r) end
+-- A road that the data says carries more than our capacity could serve must have more capacity: busy detector
+-- stations in PeMS D8 carry 30000+ veh/day per lane, which at a 6% peak hour is more than a 2160 veh/h/lane road
+-- with 0.87 merges can pass, and the model would sit jammed from the morning peak to midnight. So when the weekday
+-- peak hour of the entry demand (per lane) is above what the narrowest merge passes, every cell's capacity is raised
+-- so that peak lands at capFitTarget of it (a short peak jam, as on real busy roads), by at most capFitMax.
+function M.fitCapacity(cw)
+  local v = config.v
+  if cw.capFit or not v.capFitTarget or v.capFitTarget <= 0 then return end
+  local peak = 0
+  for h = 0, 23 do
+    local f = corridor.entryFlow(cw, h + 0.5, 'weekday', config.t.forceDataTier)
+    peak = math.max(peak, f)
   end
-  return { entry = entry, ramps = ramps, tier = tier }
+  local c = cw.cells
+  local need = peak / (c.lanes[1] or 1) / (v.capacity_vhl / 3600 * v.mergeCapFactor * v.capFitTarget)
+  local scale = math.max(1, math.min(v.capFitMax, need))
+  cw.capFit = scale
+  if scale > 1 then for i = 1, c.n do c.cap[i] = c.cap[i] * scale end end
 end
 
--- Fast-forward the macro model so the road is not empty at the start (warmStart_h of model time before now).
--- fresh: start from an empty road (a jump in time), else continue from the current state
+function M.hour(W) return (W.hour0 + W.t / 3600) % 24 end
+
+-- Demand noise, calibrated on PeMS D8 (docs/CALIBRATION.md): within an hour, 5-minute counts at free-flowing
+-- detectors scatter exactly as Poisson arrivals do (CV 6.1% measured, 6.4% Poisson; 15-minute CV 3.6%, so the
+-- 5-minute blocks are independent); from one weekday to the next the same hour's volume varies by ~5% (sd). So each
+-- model day draws one demand level for the corridor, and every 5 minutes of model time each source (entry, on-ramps)
+-- draws a new Poisson-sized multiplier. The scatter is held over the block: per-step (2 s) scatter would make every
+-- 200 m cell flicker over critical density and jam the whole road.
+function M.seedNoise(W, seed)
+  local s = (seed or 7) * 7919 % 2147483647
+  if s <= 0 then s = s + 2147483646 end
+  W.rngS = s
+  W.dayFactor = math.max(0.85, math.min(1.15, 1 + config.v.demandDaySd * M.normal(W)))
+  W.noise = {}
+end
+
+local function rnd(W)
+  W.rngS = (W.rngS * 16807) % 2147483647
+  return W.rngS / 2147483647
+end
+
+function M.normal(W)
+  local u1, u2 = math.max(rnd(W), 1e-9), rnd(W)
+  return math.sqrt(-2 * math.log(u1)) * math.cos(2 * math.pi * u2)
+end
+
+-- demand table for macro.step at a given hour (mean flows: the debug window shows these)
+function M.demand(W, cw, hour)
+  local entry, tier = corridor.entryFlow(cw, hour, W.dayType, config.t.forceDataTier)
+  local df = W.dayFactor or 1
+  local ramps = {}
+  for j, r in ipairs(cw.ramps) do
+    if r.kind == 'on' then ramps[j] = corridor.rampFlow(cw, r, hour, W.dayType, entry) * df
+    else r.splitNow = corridor.offSplit(r) end
+  end
+  return { entry = entry * df, ramps = ramps, tier = tier }
+end
+
+-- the demand a macro step actually feeds in: the mean demand times this 5-minute block's arrival scatter
+local BLOCK_S = 300
+local function mul(W, nz, key, f)
+  local m = nz[key]
+  if not m then
+    m = math.max(0.5, math.min(1.5, 1 + M.normal(W) / math.sqrt(math.max(f * BLOCK_S, 1))))
+    nz[key] = m
+  end
+  return f * m
+end
+
+function M.stepDemand(W, cw, hour)
+  local d = M.demand(W, cw, hour)
+  if not config.v.demandPoisson then return d end
+  local block = math.floor(hour * 3600 / BLOCK_S)
+  local nz = W.noise[cw.id]
+  if not nz or nz.block ~= block then nz = { block = block }; W.noise[cw.id] = nz end
+  d.entry = mul(W, nz, 'e', d.entry)
+  for j, f in pairs(d.ramps) do d.ramps[j] = mul(W, nz, j, f) end
+  return d
+end
+
+-- How much model time a warm start runs: from the last warmFrom_h (03:00, the quietest hour of every day type in
+-- PeMS: no jam survives it) up to now, at least warmMin_h (time to fill the corridor at free-flow speed), at most
+-- warmMax_h. A fixed warmStart_h > 0 overrides it. Measured in docs/CALIBRATION.md: a fixed 1.5 h misses the evening
+-- jam whenever it started more than ~1.5 h before the player arrived.
+function M.warmHours(hNow)
+  local v = config.v
+  if v.warmStart_h and v.warmStart_h > 0 then return v.warmStart_h end
+  local h = (hNow - v.warmFrom_h) % 24
+  return math.max(v.warmMin_h, math.min(v.warmMax_h, h))
+end
+
+-- Fast-forward the macro model so the player starts in warm traffic. hours: nil = M.warmHours (the default).
+-- fresh: start from an empty road (a jump in time), else continue from the current state.
+-- The part older than warmCoarseAfter_h runs at warmStep_s (still inside the CTM's CFL limit), the last part at the
+-- live macro step, so a 20 h warm start costs about what 9 h did at the live step.
 function M.warmStart(W, hours, fresh)
-  hours = hours or config.v.warmStart_h
+  local v = config.v
   local hNow = M.hour(W)
+  hours = hours or M.warmHours(hNow)
+  local t0 = os.clock()
   for _, id in ipairs(W.cor.order) do
     local cw = W.cor.cways[id]
-    if fresh then macro.empty(W.mac[id]) end
-    macro.warmStart(W.mac[id], hNow, hours, function(h) return M.demand(W, cw, h % 24) end, config.v.macroStep_s)
+    local st = W.mac[id]
+    if fresh then macro.empty(st) end
+    local fine = math.min(hours, v.warmCoarseAfter_h)
+    local coarse = hours - fine
+    local h = hNow - hours
+    local dtc = math.min(v.warmStep_s, 0.85 * cw.cells.len / math.max(cw.cells.vf[1], 1))
+    for _, part in ipairs({ { coarse, dtc }, { fine, v.macroStep_s } }) do
+      local dt = part[2]
+      local steps = math.floor(part[1] * 3600 / dt + 0.5)
+      for _ = 1, steps do
+        h = h + dt / 3600
+        macro.step(st, dt, M.stepDemand(W, cw, h % 24))
+      end
+    end
+    st.t = 0
   end
+  W.warmed = { hours = hours, ms = (os.clock() - t0) * 1000 }
+  return W.warmed
 end
 
 -- Drop a carriageway's micro window: its cars go back to macro density (k already holds their count).
@@ -81,7 +180,7 @@ function M.update(W, dt, env)
       local h = M.hour(W)
       for _, id in ipairs(W.cor.order) do
         local cw = W.cor.cways[id]
-        macro.step(W.mac[id], v.macroStep_s, M.demand(W, cw, h))
+        macro.step(W.mac[id], v.macroStep_s, M.stepDemand(W, cw, h))
       end
       W.steps.macro = W.steps.macro + 1
     end

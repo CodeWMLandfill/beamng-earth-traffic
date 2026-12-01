@@ -146,7 +146,7 @@ local function overview(S, main)
     if im.Button('Take over the game traffic') then main.takeover() end
   end
   im.SameLine()
-  if S.W and im.Button('Warm start (1.5 h)') then model.warmStart(S.W, config.v.warmStart_h) end
+  if S.W and im.Button('Warm start (from 03:00)') then model.warmStart(S.W, nil, true) end
   im.Separator()
   if table_('budgets', 6, { 'module', 'now ms', 'avg 1s', 'max 1s', 'avg 10s', 'errors' }) then
     local names = {}

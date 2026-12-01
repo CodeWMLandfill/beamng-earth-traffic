@@ -322,7 +322,7 @@ local function restore(why)
     S.W.hour0 = sv.tod - S.W.t / 3600
     S.W.dayType = sv.dayType
     for _, id in ipairs(S.W.cor.order) do model.clearWindow(S.W, id, ctx.env) end
-    model.warmStart(S.W, config.v.warmStart_h, true)
+    model.warmStart(S.W, nil, true)
   end
   if ctx.setTimeOfDay then ctx.setTimeOfDay(sv.tod) end
   if sv.exposure then setExposure(false, nil, sv.exposure) end
@@ -392,7 +392,7 @@ function M.update(S)
     -- a fresh traffic load for the new time: window dropped, then an empty road warm-started to this time (the
     -- old state carried a jam into the next time: SB backed up at 03:00 in the first GIFs)
     for _, id in ipairs(W.cor.order) do model.clearWindow(W, id, ctx.env) end
-    model.warmStart(W, config.v.warmStart_h, true)
+    model.warmStart(W, nil, true)
     if ctx.setTimeOfDay then ctx.setTimeOfDay(slot.hour) end
     setExposure(M.isNight(slot.hour), o.nightManualEV, st.saved.exposure)
     config.v.timeScale = o.settleScale

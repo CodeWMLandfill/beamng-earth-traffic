@@ -47,12 +47,12 @@ M.list = {
       end
       return 'jam placed'
     end },
-  { id = 'rush', name = 'Rush hour (17:30)', desc = 'Model clock to 17:30 weekday, warm start 1.5 h.',
+  { id = 'rush', name = 'Rush hour (17:30)', desc = 'Model clock to 17:30 weekday, warm start from 03:00.',
     run = function(ctx)
       local W = ctx.W
       W.hour0 = 17.5 - W.t / 3600
       W.dayType = 'weekday'
-      model.warmStart(W, config.v.warmStart_h)
+      model.warmStart(W, nil, true)
       if ctx.setTimeOfDay then ctx.setTimeOfDay(17.5) end
       return 'clock 17:30'
     end },
