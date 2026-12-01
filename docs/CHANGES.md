@@ -1,5 +1,14 @@
 # Changes
 
+## 0.3.6 (right lanes no longer jam near on-ramps, 2026-12-01)
+
+- Wrong: in busy traffic the right two lanes filled up while the left ones ran. Lane-0 cars eased off for any
+  ramp car waiting to merge up to 60 m ahead, even one stopped at the end of the acceleration lane, so lane 0 stopped
+  behind the ramp queue and the queue never found a gap.
+- Now lane 0 only makes room for a ramp car still moving faster than 5 m/s. Offline on the I-405 pack near
+  capacity: cars per 400 m in lanes 0/1/2 went from 37/22/13 to 14/13/11; light traffic unchanged.
+- Retest: a busy time (07:45, 17:15) at an on-ramp; lanes should load evenly, lane 0 a little busier at the ramp.
+
 ## 0.3.5 (capture: your camera view, brighter nights, 2026-12-01)
 
 - New default spot **Current camera view**: the camera's position and angle when you press Record are held for

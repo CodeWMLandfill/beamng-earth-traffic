@@ -162,12 +162,15 @@ local function accIn(ms, d, lane, s, v, by)
   end
   local acc = idm(d, v, gap, vl or 0, v0)
   -- zipper: lane-0 drivers in an on-ramp zone ease off (max 1.5 m/s^2) for a ramp car just ahead of them
+  -- that is still moving (> 5 m/s). Easing off for a ramp car stopped in the queue jammed lane 0 for good: lane 0
+  -- stopped behind the queue, the queue never found a gap, lanes 1-2 ran on (capture feedback: "the right two
+  -- lanes always fill up"; near capacity L0/L1/L2 37/22/13 cars per 400 m before, 14/13/11 after).
   if lane == 0 and by[-1] then
     local rl = neigh(by[-1], s, d)
     if rl then
       local g = rl.s - rl.len - s
       local r = rampZone(ms.cw, rl.s)
-      if r and r.kind == 'on' and g > 0 and g < 60 and (not gap or g < gap) and rl.wantsIn then
+      if r and r.kind == 'on' and g > 0 and g < 60 and (not gap or g < gap) and rl.wantsIn and rl.v > 5 then
         local c = idm({ a = d.a, b = d.b, T = d.T * 0.5, s0 = d.s0 * 0.5 }, v, g, rl.v, v0)
         acc = min(acc, max(c, -1.5))
       end
