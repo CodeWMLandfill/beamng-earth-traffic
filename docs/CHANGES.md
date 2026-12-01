@@ -1,5 +1,28 @@
 # Changes
 
+## 0.5.1 (swap choice follows the motion vector, 2026-12-01)
+
+Which model cars become real (soft-body) cars now follows where the player is **moving**, not where the car is
+pointing.
+
+- **Driving against the traffic works.** The player's carriageway is picked by position; direction only counts when
+  taking a new carriageway, and then it is the direction of travel in either sense. Before, the body heading had to
+  point along the carriageway, so after a U-turn the player was on no carriageway and no car was ever swapped.
+- **Reach times and the safety bubble use the signed velocity.** Ahead / behind is the side the player is moving
+  towards; closing speeds include the player's speed in either direction (an oncoming car at 30 m/s with the
+  player at 30 m/s closes at 60 m/s).
+- **Predicted path.** `motion.lua` keeps the motion vector, how fast its direction is turning, and where the
+  steering input says it is about to turn (steering counts only while the tyres grip; in a slide the measured
+  turn rate is used). Tiers look for the first contact on that predicted path, so a car the player is sliding or
+  steering towards is swapped earlier. The steering sign is learned while driving (needs a few seconds of normal
+  cornering), so until then only the measured motion is used.
+- **No flicker.** In a spin the body pointed backwards for a moment, the player dropped off the carriageway and
+  every real car was handed back and taken again. Now the carriageway is kept for 2 s off its width, reach times
+  rise at most 3 s per second (they drop at once), and cars stay in the safety bubble 0.75 s after leaving it.
+  In the offline test this halves swaps in normal driving (82 to 40 in 3 min) with no extra misses.
+- Debug window > Tiers shows the motion line (speed with / against traffic, sideways speed, turn rate now and
+  predicted, slip, steering).
+
 ## 0.5.0 (combined build, 2026-12-01)
 
 One build with everything from the open 0.4 to 0.4.1 work, plus a master switch:

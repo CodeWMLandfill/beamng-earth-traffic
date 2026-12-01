@@ -2,7 +2,7 @@
 -- change all of them. Values follow the v1 plan (Traffic mod v1: programming plan, 2026-12-01).
 local M = {}
 
-M.VERSION = '0.5.0'
+M.VERSION = '0.5.1'
 
 -- Master switch. false = the mod does nothing at all: no corridor, no model, no swaps, no puppets or impostors, no
 -- debug window or overlays, and the game's own traffic is left alone. Saved in config.json, so it stays off across
@@ -35,6 +35,24 @@ M.v = {
   candidateRange_m = 600,
   maxPromotionsPerFrame = 1,
   standby = 2,                    -- real vehicles kept active + reset out of sight, ready for an instant swap
+  -- the player's motion (motion.lua) and how tiers use it: everything follows the motion vector, not the heading
+  motionMinSpeed_ms = 1.5,        -- below this the body heading stands in for the direction of travel
+  motionSmooth_s = 0.15,          -- smoothing of the measured turn rates
+  motionTau_s = 0.6,              -- the turn rate eases from the measured one to the steering's over this time
+  maxTurn_rad = 1.2,              -- predicted path turns at most this much in total
+  steerCurvMax = 0.12,            -- full steering = this curvature (1/m) at low speed ...
+  latAccMax_ms2 = 8.0,            -- ... limited by this lateral grip at speed
+  steerCalib = 0.05,              -- learned steering sign is trusted past this much evidence
+  gripSlip_rad = 0.10,            -- slip angle under which steering fully predicts the turn ...
+  gripFade_rad = 0.25,            -- ... fading to nothing this much further (sliding: measured rate only)
+  predictHorizon_s = 6.0,         -- predicted-path contact search
+  predictStep_s = 0.2,
+  predictPadS_m = 1.0, predictPadL_m = 0.3,
+  predictGrow_ms = 0.35,          -- the contact box grows this much per second ahead (prediction uncertainty)
+  reachRise = 3.0,                -- a car's reach time may rise at most this many seconds per second
+  bubbleHold_s = 0.75,            -- a car stays in the safety bubble this long after leaving it
+  offCorridorGrace_s = 2.0,       -- the player keeps its carriageway this long after leaving its width (spins)
+  stickLat_m = 2.0,               -- the current carriageway wins unless another line is this much closer
   yieldAt_s = 0.6,                -- a puppet with no slot under this reach time yields
   urgentDist_m = 15,
   aiAggression = 0.3,             -- ai aggression for real cars (lower = calmer)

@@ -4,6 +4,9 @@
 --     promoted 5 s ahead while slots are free and 3 s when busy, at a hidden moment (out of view or > 30 m from the
 --     camera) unless forced at 1 s, at most one per frame, 0.3 s incumbent bonus, 0.5 s minimum residency; a car
 --     that needs a slot and has none yields; a puppet overlapping the player promotes at once.
+--   motion rework (0.5.1): ahead / behind, closing speeds and the bubble follow the player's motion vector (velocity,
+--     signed along the carriageway) and a path predicted from it and the steering, never the body heading; reach
+--     rises slowly (drops at once) and bubble membership is held briefly, so cars do not flicker.
 --   v2 test fixes: a safety bubble round the player (M.inBubble) whose cars must be real and go first; longer
 --     horizons; demotions only out of the bubble and at a hidden moment.
 --   puppets: ranked by screen size (length / distance), off-screen x0.35, opposing carriageway x0.7, 15% hysteresis,
@@ -22,22 +25,85 @@ function M.new()
     horizon = config.v.promoteHorizonFree_s, busy = false, candidates = {} }
 end
 
--- Reach time (s) of car c to the player p on the same carriageway. 0 = within contact distance.
-function M.reach(c, p)
+-- The player's motion on its carriageway (pm), rebuilt every frame from ctx.player:
+--   s, lat     centre along the line and lateral offset (m right of travel, micro's lat frame)
+--   vs, vl     velocity along the line (SIGNED: negative = driving against this carriageway) and to the right
+--   omega(T)   turn rate of the travel direction relative to the road, now and where it is heading (motion.lua)
+--   sign       which way along s the player is travelling: the velocity's sign; the body only when nearly stopped
+--   path       predicted path offsets (motion.path), when main passes the motion (vs); offline tests without it
+--              use the straight-line estimate alone
+-- Ahead / behind, closing speeds and the bubble all come from the motion, never from where the body points.
+local motion = require('hwTraffic/motion')
+
+function M.playerMotion(p, pc, pm)
   local v = config.v
-  local laneDiff = abs((c.lane or 0) - (p.lane or 0))
-  local extra = max(0, laneDiff - 1) * v.laneChange_s
-  if c.s >= p.s then
-    local gap = c.s - c.len - p.s - v.contactGap_m
-    if gap <= 0 then return extra * 0.5, gap end
-    local closing = (p.v - c.v) + v.vMargin_ms
-    return gap / max(closing, 0.5) + extra, gap
+  pm = pm or {}
+  pm.s = pc.s - pc.len / 2
+  pm.len, pm.width, pm.lane = pc.len, pc.width or 1.9, pc.lane or 0
+  pm.lat = p.lat or pc.lat or 0
+  pm.vs = p.vs or pc.v or 0
+  pm.vl = p.vl or 0
+  pm.omega, pm.omegaT = p.omega or 0, p.omegaT or 0
+  if abs(pm.vs) > v.motionMinSpeed_ms then pm.sign = pm.vs > 0 and 1 or -1 else pm.sign = p.headSign or 1 end
+  if p.vs then
+    pm.path = motion.path(pm.vs, pm.vl, pm.omega, pm.omegaT, v.predictHorizon_s, v.predictStep_s, pm.path)
+    local P, k = pm.path, math.floor(1 / v.predictStep_s + 0.5) + 1
+    pm.lat1 = P.ls[min(k, P.n)]
   else
-    local gap = p.s - p.len - c.s - v.contactGap_m
-    if gap <= 0 then return extra * 0.5, gap end
-    local closing = (c.v - p.v) + v.vMargin_ms
-    return gap / max(closing, 0.5) / v.behindWeight + extra, gap
+    pm.path, pm.lat1 = nil, nil
   end
+  return pm
+end
+
+-- First time (s) the predicted player box meets car c (c keeps its lane and speed), or nil within the horizon.
+-- Swept: a pass between two samples counts (60 m/s closing moves 12 m per 0.2 s step).
+local function predictContact(c, pm)
+  local v = config.v
+  local P = pm.path
+  local halfS = (c.len + pm.len) / 2 + v.predictPadS_m
+  local halfL = ((c.width or 1.9) + pm.width) / 2 + v.predictPadL_m
+  local cs0 = (c.s - c.len / 2) - pm.s
+  local cl = (c.lat or 0) - pm.lat
+  local cv = c.v or 0
+  local prevD, prevOk
+  for i = 1, P.n do
+    local t = P.ts[i]
+    local grow = v.predictGrow_ms * t
+    local d = cs0 + cv * t - P.ss[i]
+    local ok = abs(cl - P.ls[i]) < halfL + grow
+    if ok and abs(d) < halfS + grow then return t end
+    if ok and prevOk and (d > 0) ~= (prevD > 0) then return t end
+    prevD, prevOk = d, ok
+  end
+  return nil
+end
+M.predictContact = predictContact
+
+-- Reach time (s) of car c to the player (pm) on the same carriageway; 0 = within contact distance. The smaller of
+--   straight-line: gap / closing speed (+ lane-change time for lanes beyond the next), x2 for cars on the side the
+--     player is moving away from;
+--   predicted: first contact on the path the motion vector and steering predict (catches slides and spins across
+--     lanes, and cars the player is about to steer into).
+function M.reach(c, pm)
+  local v = config.v
+  local laneDiff = abs((c.lane or 0) - (pm.lane or 0))
+  local extra = max(0, laneDiff - 1) * v.laneChange_s
+  local ds = (c.s - c.len / 2) - pm.s
+  local gap = abs(ds) - (c.len + pm.len) / 2 - v.contactGap_m
+  local r
+  if gap <= 0 then
+    r = extra * 0.5
+  else
+    local closing = (ds >= 0 and (pm.vs - c.v) or (c.v - pm.vs)) + v.vMargin_ms
+    r = gap / max(closing, 0.5)
+    if (ds >= 0) ~= (pm.sign >= 0) then r = r / v.behindWeight end
+    r = r + extra
+  end
+  if pm.path and r > 0 then
+    local tp = predictContact(c, pm)
+    if tp and tp < r then r = tp end
+  end
+  return r, gap
 end
 
 -- camera visibility: is world point (x, y, z) inside the view cone, and its distance
@@ -78,16 +144,17 @@ end
 -- }
 -- The safety bubble: a model car in the player's lane or the next one, within bubbleAhead_m / bubbleBehind_m plus
 -- the closing speed x bubbleTime_s (bumper to bumper). Such a car must be real, or the player can hit a puppet.
-function M.inBubble(c, p)
+function M.inBubble(c, pm)
   local v = config.v
-  if abs((c.lane or 0) - (p.lane or 0)) > 1 then return false end
-  if c.s >= p.s then
-    local gap = c.s - c.len - p.s
-    return gap < v.bubbleAhead_m + max(0, p.v - c.v) * v.bubbleTime_s
-  else
-    local gap = p.s - p.len - c.s
-    return gap < v.bubbleBehind_m + max(0, c.v - p.v) * v.bubbleTime_s
-  end
+  local near = abs((c.lane or 0) - (pm.lane or 0)) <= 1
+  -- sliding or steering across lanes: the lanes the player will be in within a second count too
+  if not near and pm.lat1 and c.lat then near = abs(c.lat - (pm.lat + pm.lat1)) < 1.5 * v.laneWidth_m end
+  if not near then return false end
+  local ds = (c.s - c.len / 2) - pm.s
+  local gap = abs(ds) - (c.len + pm.len) / 2
+  local closing = ds >= 0 and (pm.vs - c.v) or (c.v - pm.vs)
+  local ahead = (ds >= 0) == (pm.sign >= 0)
+  return gap < (ahead and v.bubbleAhead_m or v.bubbleBehind_m) + max(0, closing) * v.bubbleTime_s
 end
 
 function M.update(T, ctx)
@@ -104,12 +171,24 @@ function M.update(T, ctx)
   -- 1) reach times and the bubble on the player's carriageway
   local own = p and p.onCorridor and ctx.lists[p.cw]
   local nClose, nBubble = 0, 0
+  local pm
   if own then
+    pm = M.playerMotion(p, pc, T.pm)
+    T.pm = pm
     for _, c in ipairs(own.cars) do
       if c ~= pc and (not c.pinned or c.tier == 'real') then
-        local r, gap = M.reach(c, pc)
-        c.reachT, c.gap = r, gap
-        c.bubble = M.inBubble(c, pc)
+        local r, gap = M.reach(c, pm)
+        -- hysteresis: reach drops at once (danger is never delayed) but rises at most reachRise per second, so a
+        -- wobble in the motion vector (a spin, a twitch of the wheel) does not swap a car out and straight back in
+        if c.reachAt and c.reachT and now > c.reachAt and now - c.reachAt < 1 then
+          r = min(r, c.reachT + v.reachRise * (now - c.reachAt))
+        end
+        c.reachT, c.gap, c.reachAt = r, gap, now
+        if M.inBubble(c, pm) then
+          c.bubble, c.bubbleUntil = true, now + v.bubbleHold_s
+        else
+          c.bubble = (c.bubbleUntil or -huge) > now
+        end
         if c.bubble then nBubble = nBubble + 1 end
         if r < v.promoteHorizonFree_s then nClose = nClose + 1 end
         if c.bubble or (r < v.candidateRange_m / 10 and abs(c.s - pc.s) < v.candidateRange_m) then cands[#cands + 1] = c end

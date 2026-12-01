@@ -18,6 +18,7 @@ local scenarios = require('hwTraffic/scenarios')
 local geo = require('hwTraffic/geo')
 local ground = require('hwTraffic/ground')
 local capture = require('hwTraffic/capture')
+local motion = require('hwTraffic/motion')
 
 local M = {}
 M.dependencies = { 'ui_imgui' }
@@ -27,6 +28,7 @@ local S = {
   cor = nil, W = nil, T = tiers.new(), player = nil, playerCw = nil, playerLat = 0, onCorridor = false,
   status = 'no corridor loaded', frame = 0, lastFrameT = nil, frameMs = 0, alive = true,
   puppetSet = {}, puppetT = 0, steerAcc = 0, night = false, autoTried = 0, calibT = 0, msgs = {},
+  motion = motion.new(), playerMotion = { lat = 0, vs = 0, vl = 0, omega = 0, omegaT = 0, headSign = 1 },
 }
 M.S = S
 
@@ -149,13 +151,35 @@ local function poseOf(car)
 end
 M.poseOf = poseOf
 
--- which carriageway the player is on: nearest line within the road width, heading along it
+-- The player's steering input, polled from the vehicle at 10 Hz (vehicle Lua answers with onPlayerSteer). Used by
+-- motion.lua only as a predictor of how the direction of travel is about to change.
+local STEER_POLL = [[local s = electrics.values.steering_input or 0
+obj:queueGameEngineLua(string.format('if hwTraffic_main then hwTraffic_main.onPlayerSteer(%d, %.3f) end', obj:getId(), s))]]
+local function pollSteer(veh, now)
+  if now - (S.steerPollT or -1) < 0.1 then return end
+  S.steerPollT = now
+  pcall(function() veh:queueLuaCommand(STEER_POLL) end)
+end
+
+-- which carriageway the player is on, and the player's motion on it. Position decides the carriageway (nearest
+-- line within the road width); direction only matters when taking a NEW carriageway, and then it is the direction
+-- of travel (velocity; the body only when nearly stopped), either way along the line, so driving against the
+-- traffic still counts as being on that carriageway. The current carriageway wins ties (stickLat_m) and is kept for
+-- offCorridorGrace_s after the player leaves its width, so a spin onto the shoulder does not hand every real car
+-- back and take it again a moment later.
 local function locatePlayer()
   local veh = world.playerVehicle()
   if not veh then S.onCorridor = false; return nil end
+  local now = world.now()
   local c = world.vehCentre(veh)
   local _, vel, dir = world.vehPose(veh)
-  local best, bestD, bestS, bestLat
+  local dt = S.motionT and math.min(0.25, now - S.motionT) or 0
+  S.motionT = now
+  local steer = S.steerIn and S.steerIn.vid == veh:getID() and now - S.steerIn.t < 0.5 and S.steerIn.val or nil
+  motion.update(S.motion, dt, vel.x, vel.y, dir.x, dir.y, steer)
+  pollSteer(veh, now)
+  local mx, my = S.motion.dirX, S.motion.dirY
+  local best, bestScore, bestS, bestLat
   if S.capture then
     -- top-down capture: the (hidden) player car is not traffic; leave it out of the model
     S.playerVeh = veh
@@ -164,19 +188,31 @@ local function locatePlayer()
     S.playerCw = nil
     return veh
   end
+  local v = config.v
+  local cur, curS, curLat, curHalf
   for _, id in ipairs(S.cor.order) do
     local cw = S.cor.cways[id]
     local hint = (id == S.playerCw and S.player and S.player.s - S.player.len / 2) or nil
-    local s, lat, d2 = geo.project(cw.line, c.x, c.y, hint, 300)
+    local s, lat = geo.project(cw.line, c.x, c.y, hint, 300)
     if s then
       local _, _, _, dx, dy = geo.sample(cw.line, s, 0)
-      local along = dir.x * dx + dir.y * dy
+      local along = math.abs(mx * dx + my * dy)
       local n = cw.cells.lanes[math.max(1, math.min(cw.cells.n, math.floor(s / cw.cells.len) + 1))]
-      local half = n * config.v.laneWidth_m / 2 + 5
-      if math.abs(lat) < half and along > 0.3 and (not bestD or d2 < bestD) then best, bestD, bestS, bestLat = id, d2, s, lat end
+      local half = n * v.laneWidth_m / 2 + 5
+      local mine = id == S.playerCw
+      if mine then cur, curS, curLat, curHalf = id, s, lat, half end
+      local score = math.abs(lat) - (mine and v.stickLat_m or 0)
+      if math.abs(lat) < half and (mine or along > 0.3) and (not bestScore or score < bestScore) then
+        best, bestScore, bestS, bestLat = id, score, s, lat
+      end
     end
   end
   S.playerVeh = veh
+  if best then
+    S.onCorridorT = now
+  elseif cur and now - (S.onCorridorT or -math.huge) < v.offCorridorGrace_s and math.abs(curLat) < curHalf + 15 then
+    best, bestS, bestLat = cur, curS, curLat                   -- briefly off the lanes (spin, shoulder): keep it
+  end
   if not best then
     S.onCorridor = false
     if S.playerCw and S.W then micro.removeCar(S.W.mic[S.playerCw], S.player) end
@@ -193,9 +229,16 @@ local function locatePlayer()
   end
   local cw = S.cor.cways[best]
   local _, _, _, dx, dy = geo.sample(cw.line, bestS, 0)
-  micro.pin(S.W.mic[best], S.player, bestS + S.player.len / 2, bestLat, vel.x * dx + vel.y * dy, 0)
+  -- road curvature here (rad/m, counter-clockwise +) so following a bend is not read as turning
+  local _, _, _, dx2, dy2 = geo.sample(cw.line, bestS + 20, 0)
+  local kappa = motion.wrap(math.atan2(dy2, dx2) - math.atan2(dy, dx)) / 20
+  local vs, vl, om, omT = motion.roadFrame(S.motion, dx, dy, kappa)
+  micro.pin(S.W.mic[best], S.player, bestS + S.player.len / 2, bestLat, vs, 0)
   S.onCorridor = true
   S.playerX, S.playerY, S.playerDx, S.playerDy = c.x, c.y, dir.x, dir.y
+  local pmo = S.playerMotion
+  pmo.lat, pmo.vs, pmo.vl, pmo.omega, pmo.omegaT = bestLat, vs, vl, om, omT
+  pmo.headSign = (dir.x * dx + dir.y * dy) >= 0 and 1 or -1
   return veh
 end
 
@@ -259,7 +302,8 @@ local function stepTiers(cam, now)
   local ctx = { now = now, cam = cam, lists = S.W.mic, posOf = function(c) return poseOf(c) end,
     freeSlots = standby + parked,
     player = S.onCorridor and { car = S.player, cw = S.playerCw, x = S.playerX, y = S.playerY, dx = S.playerDx,
-      dy = S.playerDy, onCorridor = true } or nil }
+      dy = S.playerDy, onCorridor = true, lat = S.playerMotion.lat, vs = S.playerMotion.vs, vl = S.playerMotion.vl,
+      omega = S.playerMotion.omega, omegaT = S.playerMotion.omegaT, headSign = S.playerMotion.headSign } or nil }
   if not real.taken then ctx.freeSlots = 0 end
   tiers.update(T, ctx)
   for _, c in ipairs(T.demote) do
@@ -432,6 +476,7 @@ function M.onBeamNGEarthRebased(info)
 end
 function M.onPrime(vid, text) real.onPrimeReport(vid, text); if probes then probes.onPrime(vid, text) end end
 function M.onSlip(vid, tag, slip) if probes then probes.onSlip(vid, tag, slip) end end
+function M.onPlayerSteer(vid, val) S.steerIn = { vid = vid, val = tonumber(val) or 0, t = world.now() } end
 function M.onAiReport(vid, tag, mode) if probes then probes.onAiReport(vid, tag, mode) end end
 
 local function teardown()

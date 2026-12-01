@@ -10,6 +10,7 @@ local S = {}
 
 local function setup(opts)
   opts = opts or {}
+  cars.resetIds()     -- car ids pick the mesh variant (length): without this a test depends on the ones before it
   config.v.cell_m = 200
   local cw = T.straightCorridor(opts.length or 8000, opts.lanes or 3, opts.ramps or {
     { s_m = 3000, kind = 'on', lanes = 1, length_m = 300 },

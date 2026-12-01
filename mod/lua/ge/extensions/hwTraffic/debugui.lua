@@ -172,6 +172,12 @@ local function tiersTab(S)
   local st = T.stats
   txt(string.format('Horizon %.1f s (%s)   promotions %d  demotions %d  forced %d  overlaps %d  yields %d  deferred %d',
     T.horizon or 0, T.busy and 'busy' or 'free', st.promotions, st.demotions, st.forced, st.overlaps, st.yields, st.deferred))
+  local m, pmo = S.motion, S.playerMotion
+  if m and pmo then
+    txt(string.format('Motion: %.1f km/h along the road (%s), %.1f m/s sideways   turn %.2f -> %.2f rad/s   slip %.0f deg   steer %.2f (%s)',
+      pmo.vs * 3.6, pmo.vs < -1 and 'AGAINST traffic' or 'with traffic', pmo.vl, pmo.omega, pmo.omegaT, math.deg(m.slip or 0),
+      m.steer or 0, (m.steerSign or 0) ~= 0 and 'sign learned' or 'sign not learned yet'))
+  end
   ctxt(st.misses > 0 and RED or GREEN, string.format('Misses (a car within contact distance and not real): %d', st.misses))
   ctxt((st.bubbleWait or 0) > 0 and YELLOW or GREEN, string.format(
     'Safety bubble: %d cars in it now   bubble swaps %d   frames a bubble car waited for a slot %d   swaps blocked (no clear space) %d',
