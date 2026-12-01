@@ -101,6 +101,18 @@ What changed is in docs/CHANGES.md. On I-405 (or the stock-map smoke test), 10 m
 5. **Weaving**: watch puppets and real cars for lane changes back and forth. *Route nodes rejected* shows how often
    a bad route point was skipped.
 
+## Top-down GIFs (Capture tab)
+
+1. Load the I-405 pack on BeamNG.Earth (you can be anywhere on the corridor). Capture tab: spot *Totem Lake exit*,
+   tick the times of day, check the line "Camera over ... at ... km".
+2. Press **Record times of day** and leave the game alone for a few minutes (about 1.5 min per time of day).
+3. When the debug window comes back, the Capture tab shows where the frames went
+   (`settings/hwTraffic/captures/<date_time>/`).
+4. On the PC: `pip install pillow`, then `python tools/make_gifs.py`. The GIFs are written next to the frames.
+
+If the camera is in the wrong place, change `along_m` (metres along the road) or `height_m`. Screenshot and free
+camera calls are new: if the run ends with no frames, the Overview's *Engine API checks* show which call failed.
+
 ## What is not verified yet
 
 These are written from the game's Lua sources and earlier research but have never run in the game:

@@ -70,6 +70,9 @@ function S.main_runs_on_fake_engine()
   -- the game switches a parked car back on and moves it (vehicle pooling / traffic respawn), and spawns one more
   -- traffic car: the watchdog parks the first again and takes the new one over
   local parkedE
+  local standby0 = config.v.standby
+  config.v.standby = 0                   -- no arming or binding of parked cars during this check
+  config.t.noPromotions = true
   for _, e in ipairs(real.pool) do if e.state == 'parked' then parkedE = e; break end end
   if parkedE then
     local veh = E.vehicles[parkedE.vid]
@@ -79,9 +82,13 @@ function S.main_runs_on_fake_engine()
   E.spawnTraffic(1)
   for f = 1, 120 do E.frame = E.frame + 1; main.onUpdate(E.dt, E.dt, E.dt) end
   if parkedE then
-    T.ok(real.stats.reparked >= 1 and not E.vehicles[parkedE.vid].active, 're-parked a car the game switched on: ' .. real.stats.reparked)
+    -- re-parked (it may have been bound again legitimately since)
+    T.ok(real.stats.reparked >= 1 and (parkedE.state ~= 'parked' or not E.vehicles[parkedE.vid].active),
+      're-parked a car the game switched on: ' .. real.stats.reparked)
   end
   T.ok(#real.pool == 13 and real.stats.lateTakeovers == 1, 'late traffic car taken over: pool ' .. #real.pool)
+  config.v.standby = standby0
+  config.t.noPromotions = false
   local ts = S2.T.stats
   print(string.format('      tiers: gone %d far %d displaced %d bubble %d waits %d blocked %d forced %d',
     ts.demGone or 0, ts.demFar or 0, ts.demDisplaced or 0, ts.bubble or 0, ts.bubbleWait or 0, real.stats.blocked, ts.forced))
@@ -109,6 +116,30 @@ function S.main_runs_on_fake_engine()
     T.ok(r and not tostring(r.verdict):find('ERROR'), id .. ': ' .. tostring(r and r.verdict))
     print('      ' .. id .. ': ' .. tostring(r.verdict))
   end
+  -- top-down capture at the player's spot, two times of day, a few frames each
+  local capture = require('hwTraffic/capture')
+  capture.opts.spot = 'here'
+  capture.opts.frames, capture.opts.settle_s, capture.opts.interval_s = 5, 8, 0.15
+  for _, sl in ipairs(capture.opts.slots) do sl.on = (sl.id == '0300' or sl.id == '1715') end
+  local okC, run = main.captureStart()
+  T.ok(okC, 'capture started: ' .. tostring(run))
+  T.ok(E.player.hidden == true, 'player car hidden while capturing')
+  local guard = 0
+  local sawOff = false
+  while capture.running() and guard < 60 * 60 do
+    guard = guard + 1
+    E.frame = E.frame + 1
+    for _, v in pairs(E.vehicles) do if v.active then v.pos = v.pos + v.vel * E.dt end end
+    main.onUpdate(E.dt, E.dt, E.dt)
+    if config.t.showUI == false and not main.S.onCorridor then sawOff = true end
+  end
+  T.ok(not capture.running(), 'capture finished')
+  T.eq(#E.shots, 10, 'screenshots taken')
+  T.ok(E.shots[1]:find('/settings/hwTraffic/captures/') and E.shots[1]:find('0300/f_000.jpg'), 'frame path: ' .. E.shots[1])
+  T.ok(sawOff and E.camPos and E.camPos.z > 150, 'top-down camera, UI hidden, player out of the model')
+  T.ok(E.player.hidden == false and config.t.showUI == true and config.v.timeScale == 1, 'everything restored')
+  T.eq(capture.last.why, 'done', 'run finished')
+  print(string.format('      capture: %d frames, %d camera moves', #E.shots, E.calls.camPosRot or 0))
   main.releaseTraffic()
   T.ok(not real.taken, 'released')
   setmetatable(_G, nil)

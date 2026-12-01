@@ -9,6 +9,7 @@
 --   Scenarios  one-click test situations
 --   Probes     the M0 probe pack (P1 to P9) and their verdicts
 --   Recorder   last 10 min of the model: save, load, replay as ghosts
+--   Capture    top-down GIF frames of one spot at several times of day (capture.lua, tools/make_gifs.py)
 --   Log        recent log lines and events
 local config = require('hwTraffic/config')
 local diag = require('hwTraffic/diag')
@@ -23,6 +24,7 @@ local recorder = require('hwTraffic/recorder')
 local scenarios = require('hwTraffic/scenarios')
 local corridorLoad = require('hwTraffic/corridorLoad')
 local corridor = require('hwTraffic/corridor')
+local capture = require('hwTraffic/capture')
 
 local M = {}
 
@@ -342,6 +344,46 @@ local function configTab(main)
   end
 end
 
+local function captureTab(S, main)
+  local o = capture.opts
+  txt('Top-down frames of the traffic at one spot for several times of day. Turn them into GIFs on your PC with')
+  txt('  python tools/make_gifs.py   (one GIF per time and a side-by-side comparison)')
+  txt('While it runs your car is hidden, every car is a puppet, and this window is hidden.')
+  txt('Stop early from the console: hwTraffic_main.captureCancel()')
+  im.Separator()
+  txt('Spot:')
+  for _, sp in ipairs(capture.SPOTS) do
+    im.SameLine()
+    if im.Button(sp.name .. (o.spot == sp.id and ' *' or '') .. '##spot') then o.spot = sp.id end
+  end
+  txt('Times of day:')
+  for _, sl in ipairs(o.slots) do im.SameLine(); check(sl.label .. '##sl', sl, 'on') end
+  for _, k in ipairs({ 'height_m', 'along_m', 'settle_s', 'frames', 'interval_s' }) do
+    local p = fptr('cap' .. k, o[k])
+    if im.InputFloat(k, p, 0, 0, '%.2f') then o[k] = (k == 'frames') and math.max(1, math.floor(p[0])) or p[0] end
+  end
+  local n = 0
+  for _, sl in ipairs(o.slots) do if sl.on then n = n + 1 end end
+  local each = o.settle_s / o.settleScale + o.frames * o.interval_s
+  txt(string.format('%d times x (settle %.0f s + %d frames) = about %.1f min. GIF: %.0f fps, %.1f s each.', n,
+    o.settle_s / o.settleScale, o.frames, n * each / 60 + 0.1, 1 / o.interval_s, o.frames * o.interval_s))
+  local cw, s = capture.findSpot(S)
+  if cw then txt(string.format('Camera over %s at %.2f km, %.0f m up', cw.name or cw.id, s / 1000, o.height_m))
+  else ctxt(YELLOW, 'Spot: ' .. tostring(s)) end
+  if capture.running() then
+    ctxt(YELLOW, 'Running: ' .. tostring(capture.progress()))
+    if im.Button('Cancel capture') then capture.cancel() end
+  elseif im.Button('Record times of day') then
+    main.captureStart()
+  end
+  local l = capture.last
+  if l then
+    ctxt(l.missing > 0 and YELLOW or GREEN, string.format('Last run %s (%s): %d frames, %d times of day, in %s', l.run, l.why,
+      l.shots, l.slots, l.dir))
+    if l.missing > 0 then ctxt(YELLOW, 'Frames were not found where expected: look in screenshots/ as well and send the log.') end
+  end
+end
+
 local function overlaysTab()
   for _, k in ipairs({ 'tiers', 'reach', 'swaps', 'macro', 'micro', 'routes', 'overlap' }) do check(k, config.o, k) end
   check('show overlays', config.t, 'showOverlays')
@@ -447,7 +489,7 @@ function M.draw(S, main)
         { 'Swaps', swapsTab }, { 'Macro', function() macroTab(S) end }, { 'Micro', function() microTab(S) end },
         { 'Config', function() configTab(main) end }, { 'Overlays', overlaysTab },
         { 'Scenarios', function() scenariosTab(main) end }, { 'Probes', probesTab },
-        { 'Recorder', function() recorderTab(S) end }, { 'Log', logTab },
+        { 'Recorder', function() recorderTab(S) end }, { 'Capture', function() captureTab(S, main) end }, { 'Log', logTab },
       }
       for _, t in ipairs(tabs) do
         if im.BeginTabItem(t[1]) then

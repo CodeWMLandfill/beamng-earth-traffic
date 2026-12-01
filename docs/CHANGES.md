@@ -1,5 +1,18 @@
 # Changes
 
+## 0.3.0 (top-down GIF capture, 2026-12-01)
+
+- New **Capture** tab in the debug window: "Record times of day" films the traffic from straight above one spot for
+  several times of day (default 03:00, 07:45, 12:30, 17:15; 21:00 optional). Spot: the I-405 Totem Lake exit
+  (NE 124th St; the camera centres just before the nearest northbound off-ramp) or "Where I am now".
+- For each time: model clock and sky set, model warm-started and the micro window refilled, 90 s of traffic settles
+  (run 4x faster), then 48 frames every 0.15 s of model time (a 7 s GIF at real speed, 6.7 fps).
+- While it runs your car is hidden and left out of the model, real cars are parked so every car is a puppet,
+  impostors and overlays are off, and the debug window is hidden. All of it is put back at the end.
+  Stop early: console `hwTraffic_main.captureCancel()`.
+- `python tools/make_gifs.py` (needs `pip install pillow`) turns the newest run into one labelled GIF per time of
+  day (cars in view, mean speed, flow) and `compare.gif` with all times side by side.
+
 ## 0.2.0 (fixes from the first in-game test, 2026-12-01)
 
 Reported: puppets in the sky; unused game AI cars coming back with their own logic; cars weaving instead of keeping

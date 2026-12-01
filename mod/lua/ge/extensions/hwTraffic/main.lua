@@ -17,6 +17,7 @@ local recorder = require('hwTraffic/recorder')
 local scenarios = require('hwTraffic/scenarios')
 local geo = require('hwTraffic/geo')
 local ground = require('hwTraffic/ground')
+local capture = require('hwTraffic/capture')
 
 local M = {}
 M.dependencies = { 'ui_imgui' }
@@ -120,6 +121,14 @@ local function locatePlayer()
   local c = world.vehCentre(veh)
   local _, vel, dir = world.vehPose(veh)
   local best, bestD, bestS, bestLat
+  if S.capture then
+    -- top-down capture: the (hidden) player car is not traffic; leave it out of the model
+    S.playerVeh = veh
+    S.onCorridor = false
+    if S.playerCw and S.W then micro.removeCar(S.W.mic[S.playerCw], S.player) end
+    S.playerCw = nil
+    return veh
+  end
   for _, id in ipairs(S.cor.order) do
     local cw = S.cor.cways[id]
     local hint = (id == S.playerCw and S.player and S.player.s - S.player.len / 2) or nil
@@ -299,6 +308,7 @@ local function update(dtReal, dtSim)
     diag.run('model', model.update, S.W, dtSim, env)
     scenarios.update(S.W)
   end
+  if capture.running() then diag.run('capture', capture.update, S) end
   -- real cars: pin + steer (steering 5 Hz)
   S.steerAcc = S.steerAcc + dtSim
   local steerNow = S.steerAcc >= 0.2
@@ -378,6 +388,7 @@ function M.onSlip(vid, tag, slip) if probes then probes.onSlip(vid, tag, slip) e
 function M.onAiReport(vid, tag, mode) if probes then probes.onAiReport(vid, tag, mode) end end
 
 local function teardown()
+  pcall(capture.cancel)
   pcall(M.releaseTraffic)
   pcall(puppets.clear)
   world.flush()
@@ -408,6 +419,22 @@ end
 -- console helpers
 function M.toggleUI() config.t.showUI = not config.t.showUI end
 function M.status() return S.status end
+local function setTimeOfDay(h)
+  pcall(function()
+    local tod = core_environment.getTimeOfDay()
+    tod.time = ((h - 12) / 24) % 1
+    core_environment.setTimeOfDay(tod)
+  end)
+end
+
+-- top-down GIF capture (capture.lua); console: hwTraffic_main.captureStart() / captureCancel()
+function M.captureStart()
+  local ok, res = capture.start({ S = S, env = env, setTimeOfDay = setTimeOfDay })
+  msg(ok and ('capture ' .. res .. ' started (hwTraffic_main.captureCancel() stops it)') or ('capture: ' .. tostring(res)))
+  return ok, res
+end
+function M.captureCancel() capture.cancel() end
+
 function M.scenario(id)
   if not S.W or not S.onCorridor then return false, 'drive on the corridor first' end
   return scenarios.run(id, { W = S.W, cwId = S.playerCw, s = S.player.s, lane = S.player.lane, onRemove = onRemove,

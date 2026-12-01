@@ -53,7 +53,7 @@ RESET_PHYSICS = 1
 log = function(lvl, tag, msg) if lvl == 'E' then print('LOG E', tag, msg) end end
 jsonWriteFile = function(path, t) E.calls.jsonWrite = (E.calls.jsonWrite or 0) + 1; return true end
 jsonReadFile = function(path) return nil end
-FS = { findFiles = function() return {} end, directoryCreate = function() end, getUserPath = function() return '/tmp/hwtraffic_test_user/' end }
+FS = { fileExists = function(_, p) for _, x in ipairs(E.shots or {}) do if x == p then return true end end return false end, findFiles = function() return {} end, directoryCreate = function() end, getUserPath = function() return '/tmp/hwtraffic_test_user/' end }
 loadJsonMaterialsFile = function() end
 
 -- ------------------------------------------------------------------ vehicles
@@ -77,6 +77,8 @@ function Veh:getSpawnWorldOOBB()
   return { getCenter = function() return vec3(c) end, getHalfExtents = function() return vec3(0.95, 2.3, 0.75) end }
 end
 function Veh:getJBeamFilename() return 'fake' end
+function Veh:setHidden(h) self.hidden = h end
+function Veh:setPositionRotation(x, y, z) self.pos = vec3(x, y, z); self.vel = vec3(0, 0, 0) end
 function Veh:setActive(a) self.active = (a == 1 or a == true) end
 function Veh:getActive() return self.active end
 function Veh:queueLuaCommand(s)
@@ -143,7 +145,14 @@ core_camera = {
   getForward = function() return vec3(E.player.dir) end,
   getFovDeg = function() return 65 end,
 }
-core_environment = { getTimeOfDay = function() return { time = 0.85 } end, setTimeOfDay = function() end }   -- 08:24
+core_environment = { getTimeOfDay = function() return { time = E.tod or 0.85 } end, setTimeOfDay = function(t) E.tod = t.time end }
+-- top-down capture: camera pose, screenshots, hiding the player car
+E.shots = {}
+core_camera.setPosRot = function(_, x, y, z) E.camPos = { x = x, y = y, z = z }; E.calls.camPosRot = (E.calls.camPosRot or 0) + 1 end
+core_camera.setFOV = function() end
+core_camera.setByName = function() end
+commands = { setFreeCamera = function() E.freeCam = true end, setGameCamera = function() E.freeCam = false end }
+createScreenshot = function(path, fmt) E.shots[#E.shots + 1] = path .. '.' .. fmt end   -- 08:24
 
 -- ------------------------------------------------------------------ road graph: divided highway along +y
 -- northbound one-way at x = 0, southbound one-way at x = -25; nodes every 100 m from y = -5000 to 15000;
