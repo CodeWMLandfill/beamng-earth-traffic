@@ -59,6 +59,9 @@ key to **hwTraffic: show / hide the debug window** in Options > Controls.
 
 ## Testing on a stock map (no BeamNG.Earth)
 
+(On BeamNG.Earth itself use the pack: its road graph only reaches about 1 km round the player, so a corridor built
+there would be short.)
+
 Load West Coast USA (or any map with a highway), spawn traffic, drive onto the highway and press
 **Build corridor here (road graph)** in the Overview tab. The mod traces the road 8 km ahead and 3 km back (and
 the other direction), with default demand. Everything except the I-405 data and the rebase probe works the same.
