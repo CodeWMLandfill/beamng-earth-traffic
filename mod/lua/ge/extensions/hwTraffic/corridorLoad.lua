@@ -53,30 +53,31 @@ function M.replace(cor)
   return true
 end
 
--- Elevation offset: median of (ground - line z) over line points within 300 m of (x, y). Applied to every line.
-function M.calibrateZ(cor, x, y)
-  local diffs = {}
+-- Elevation offset: the road height under the player's own wheels minus the line height there, on the nearest
+-- carriageway, smoothed over calls and applied to every line. (v1 cast rays from 50 m above every line point near
+-- the player; those landed on overpasses, gantries and trees.) Puppets near the player use ground.lua instead; this
+-- offset only matters for far impostors and as a fallback.
+function M.calibrateZ(cor, x, y, z)
+  if not z then return nil end
+  local g = world.groundZ(x, y, z - 3)
+  if not g or g > z + 0.5 or g < z - 3 then return nil end
+  local best, bestLat
   for _, id in ipairs(cor.order) do
     local l = cor.cways[id].line
-    for i = 1, l.n do
-      local dx, dy = l.xs[i] - x, l.ys[i] - y
-      if dx * dx + dy * dy < 300 * 300 then
-        local g = world.groundZ(l.xs[i], l.ys[i], l.zs[i] + 50)
-        if g then diffs[#diffs + 1] = g - l.zs[i] end
-      end
-    end
+    local s, lat = geo.project(l, x, y)
+    if s and (not bestLat or math.abs(lat) < bestLat) then best, bestLat = { l, s }, math.abs(lat) end
   end
-  if #diffs < 3 then return nil end
-  table.sort(diffs)
-  local off = diffs[math.floor(#diffs / 2) + 1]
-  if math.abs(off) > 0.05 then
+  if not best or bestLat > 25 then return nil end
+  local _, _, zl = geo.sample(best[1], best[2], 0)
+  local off = (g - zl) * 0.5                       -- half the error per call (every 10 s): no jumps
+  if math.abs(off) > 0.1 then
     for _, id in ipairs(cor.order) do
       local l = cor.cways[id].line
       for i = 1, l.n do l.zs[i] = l.zs[i] + off end
     end
     cor.zOffset = (cor.zOffset or 0) + off
   end
-  return off, #diffs
+  return off, 1
 end
 
 -- ------------------------------------------------------------------ build from the game's road graph

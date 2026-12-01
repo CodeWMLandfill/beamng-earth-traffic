@@ -85,6 +85,22 @@ On the weaker laptop start with **Low**, then try Medium. Note the frame time an
 
 A saved recording can be replayed in the game as ghost boxes over the live traffic (Recorder > List recordings).
 
+## Retest after 0.2
+
+What changed is in docs/CHANGES.md. On I-405 (or the stock-map smoke test), 10 minutes each:
+
+1. **Hitting puppets**: drive close behind cars, change lanes next to them, brake and accelerate. Tiers tab:
+   *Safety bubble* "cars in it now" should match what you see next to you, and *waits* should stay near 0. Any
+   car you can touch should show green with the `tiers` overlay.
+2. **Real cars crashing**: watch the real cars round you for a few minutes. *Swaps blocked* counts swaps that waited
+   for clear space; a crash anyway: Recorder > Save recording and note the time.
+3. **Puppets in the sky**: drive under overpasses and sign gantries and over hills. Tiers tab: *Road height profile*
+   with few "estimated" samples. Any puppet off the road: note where.
+4. **Game AI cars coming back**: spawn more traffic cars than slots (e.g. 16), drive for a few minutes. *Parked
+   cars re-parked* shows how often the game tried; nobody should drive around with their own logic.
+5. **Weaving**: watch puppets and real cars for lane changes back and forth. *Route nodes rejected* shows how often
+   a bad route point was skipped.
+
 ## What is not verified yet
 
 These are written from the game's Lua sources and earlier research but have never run in the game:

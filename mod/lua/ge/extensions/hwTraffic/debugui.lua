@@ -156,6 +156,13 @@ local function tiersTab(S)
   txt(string.format('Horizon %.1f s (%s)   promotions %d  demotions %d  forced %d  overlaps %d  yields %d  deferred %d',
     T.horizon or 0, T.busy and 'busy' or 'free', st.promotions, st.demotions, st.forced, st.overlaps, st.yields, st.deferred))
   ctxt(st.misses > 0 and RED or GREEN, string.format('Misses (a car within contact distance and not real): %d', st.misses))
+  ctxt((st.bubbleWait or 0) > 0 and YELLOW or GREEN, string.format(
+    'Safety bubble: %d cars in it now   bubble swaps %d   frames a bubble car waited for a slot %d   swaps blocked (no clear space) %d',
+    T.nBubble or 0, st.bubble or 0, st.bubbleWait or 0, real.stats.blocked or 0))
+  txt(string.format('Parked cars re-parked after the game moved them %d   late takeovers %d   removed from vehicle pool %d   route nodes rejected %d',
+    real.stats.reparked or 0, real.stats.lateTakeovers or 0, real.stats.poolRemoved or 0, real.stats.badNodes or 0))
+  local gn, ge = require('hwTraffic/ground').summary()
+  txt(string.format('Road height profile: %d samples, %d estimated', gn, ge))
   local sb, pk = real.free()
   local counts = {}
   for _, e in ipairs(real.pool) do counts[e.state] = (counts[e.state] or 0) + 1 end

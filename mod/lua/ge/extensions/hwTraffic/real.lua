@@ -12,6 +12,7 @@ local diag = require('hwTraffic/diag')
 local world = require('hwTraffic/world')
 local micro = require('hwTraffic/micro')
 local geo = require('hwTraffic/geo')
+local ground = require('hwTraffic/ground')
 
 local M = {}
 
@@ -21,7 +22,8 @@ M.taken = false
 M.swaps = {}         -- recent swap records for the debug window (ring of 50)
 M.onBound = nil      -- function(car, entry): set by main (tiers.onPromoted, puppet release)
 M.onBindFailed = nil -- function(car, err)
-M.stats = { binds = 0, slowBinds = 0, releases = 0, failed = 0, routeCalls = 0, speedCalls = 0, lost = 0 }
+M.stats = { binds = 0, slowBinds = 0, releases = 0, failed = 0, routeCalls = 0, speedCalls = 0, lost = 0, blocked = 0,
+  reparked = 0, lateTakeovers = 0, poolRemoved = 0, badNodes = 0 }
 
 local function now() return world.now() end
 
@@ -53,6 +55,16 @@ local function take(id)
     end
   end)
   if not ok then diag.log('W', 'real', 'takeover of %d (%s) failed: %s', id, mode, tostring(err)) end
+  -- the game's vehicle pooling switches inactive traffic cars back on and respawns them with traffic AI (v1 test:
+  -- "unused AI cars spawn with logic and ruin things"): take the car out of any vehicle pool as well
+  local okP = pcall(function()
+    local pool
+    if gt and gt.getTrafficPool then pool = gt.getTrafficPool() end
+    local vpm = rawget(_G, 'core_vehiclePoolingManager')
+    if not pool and vpm and vpm.getPoolOfVeh then pool = vpm.getPoolOfVeh(id) end
+    if pool and pool.removeVeh then pool:removeVeh(id); M.stats.poolRemoved = M.stats.poolRemoved + 1 end
+  end)
+  if not okP then diag.log('T', 'real', 'no vehicle pool for %d', id) end
   local p = veh:getPosition()
   local g = world.groundZ(p.x, p.y, p.z)
   local e = { vid = id, state = 'new', since = now(), clear = (g and math.max(0.2, math.min(1.2, p.z - g))) or 0.5,
@@ -106,12 +118,13 @@ end
 
 -- ------------------------------------------------------------------ moving vehicles
 local function graveyard(e)
-  -- out of sight: high above the player, spread so standby cars never touch each other
+  -- out of sight: 2 km to the side of the player and 600 m up (v1 used 400 m straight above the player, where
+  -- standby cars could be seen in the sky), spread so standby cars never touch each other
   local pv = world.playerVehicle()
   local p = pv and pv:getPosition() or vec3(0, 0, 0)
   local i = 0
   for k, x in ipairs(M.pool) do if x == e then i = k end end
-  return vec3(p.x + (i % 5) * 12, p.y + math.floor(i / 5) * 12, p.z + 400)
+  return vec3(p.x + 2000 + (i % 5) * 15, p.y + 2000 + math.floor(i / 5) * 15, p.z + 600)
 end
 
 -- teleport keeping the physics state + set the velocity (the swap fast path)
@@ -130,8 +143,10 @@ function M.park(e)
   local veh = world.getObj(e.vid)
   if not veh then e.state = 'lost'; return end
   pcall(function()
-    veh:queueLuaCommand('ai.setMode("stop")')
-    M.teleVel(veh, graveyard(e), veh:getDirectionVector(), 0, 0)
+    veh:queueLuaCommand('ai.setMode("disabled")')
+    local g = graveyard(e)
+    M.teleVel(veh, g, veh:getDirectionVector(), 0, 0)
+    e.parkPos = g
     veh:setActive(0)
   end)
   e.state, e.since, e.car = 'parked', now(), nil
@@ -149,7 +164,10 @@ end
 
 local function hold(e)
   local veh = world.getObj(e.vid)
-  if veh then M.teleVel(veh, graveyard(e), veh:getDirectionVector(), 0, 0) end
+  if veh then
+    M.teleVel(veh, graveyard(e), veh:getDirectionVector(), 0, 0)
+    if not e.aiOff then veh:queueLuaCommand('ai.setMode("disabled")'); e.aiOff = true end
+  end
   e.heldAt = now()
 end
 
@@ -171,6 +189,30 @@ function M.free()
     if e.state == 'standby' then standby = standby + 1 elseif e.state == 'parked' then parked = parked + 1 end
   end
   return standby, parked
+end
+
+-- Is the spot (centre x, y, heading dx, dy) too close to the player or a bound real car? Returns who, or nil.
+-- Clearance in the target's frame: realSpacing_m along the road, realSideGap_m across (cars in the next lane at
+-- 3.65 m are fine).
+function M.blockedAt(x, y, dx, dy, len, width, self)
+  local v = config.v
+  local function test(veh, l, w)
+    local c = world.vehCentre(veh)
+    local rx, ry = c.x - x, c.y - y
+    if rx * rx + ry * ry > 900 then return false end
+    local along = rx * dx + ry * dy
+    local across = -rx * dy + ry * dx
+    return math.abs(along) < (len + l) / 2 + v.realSpacing_m and math.abs(across) < (width + w) / 2 + v.realSideGap_m
+  end
+  local pv = world.playerVehicle()
+  if pv and test(pv, world.vehLength(pv), 2.0) then return 'player' end
+  for _, o in ipairs(M.pool) do
+    if o ~= self and o.state == 'bound' then
+      local veh = world.getObj(o.vid)
+      if veh and test(veh, o.len or 4.6, 2.0) then return 'real ' .. o.vid end
+    end
+  end
+  return nil
 end
 
 -- ------------------------------------------------------------------ binding (puppet -> real)
@@ -209,7 +251,27 @@ function M.finishBind(e)
   end
   local t = hptimer and hptimer()
   local x, y, z, dx, dy = e.poseOf(car)
-  local g = world.groundZ(x, y, z + 2) or z
+  -- land on the lane centre, heading along the road (a car caught mid lane change landed diagonally between lanes)
+  if cw and cw.line then
+    local sC = car.s - car.len / 2
+    local lat = micro.laneLat(cw, math.max(0, car.lane), sC)
+    if car.lane == -1 then lat = car.lat end
+    x, y, z, dx, dy = geo.sample(cw.line, sC, lat)
+    car.lat, car.latPrev, car.lcT = lat, lat, nil
+  end
+  -- road height from the profile, refined by a short ray (never a long ray that can land on an overpass)
+  local zp = cw and ground.at(cw, car.s - car.len / 2)
+  local g = zp and (ground.probe(x, y, zp, 1.5, 1.5) or zp) or world.groundZ(x, y, z + 2) or z
+  -- clear space: never teleport into another real car or the player
+  local blocker = M.blockedAt(x, y, dx, dy, car.len, car.width or 1.9, e)
+  if blocker then
+    M.stats.blocked = M.stats.blocked + 1
+    e.state, e.since, e.heldAt = 'standby', now(), nil
+    hold(e)
+    if M.onBindFailed then M.onBindFailed(car, 'blocked by ' .. blocker) end
+    return false, 'blocked'
+  end
+  e.aiOff = nil
   local dir = vec3(dx, dy, 0):normalized()
   local speed = car.v
   local ok, err = pcall(M.teleVel, veh, vec3(x, y, g), dir, speed, e.clear)
@@ -272,25 +334,37 @@ function M.route(e, cw, force)
   local veh = world.getObj(e.vid)
   if not veh or not car then return end
   local t = now()
-  if not force and t - e.routeT < 3 and (not e.wpS or car.s < e.wpS - 120) then return end
+  -- re-plan only when the path is running out (350 m left of 750 m): every new plan restarts the AI's path logic
+  if not force and (t - e.routeT < 3 or (e.wpEnd and car.s < e.wpEnd - 400)) then return end
   local m = mapNodes()
   if not m then e.routeErr = 'no road graph'; return end
   local wps, last = {}, nil
-  local firstS
-  for _, d in ipairs({ 220, 600 }) do
+  local firstS, lastS
+  -- waypoints every 150 m on the carriageway centreline. A node is used only if it lies on our carriageway (within
+  -- the road width of the line, near the sampled distance): v1 sometimes picked a ramp or the other carriageway,
+  -- and the AI then crossed lanes to reach it (seen as weaving).
+  local halfW = (micro.lanesSmooth(cw, car.s) * config.v.laneWidth_m) / 2 + 2.5
+  for _, d in ipairs({ 150, 300, 450, 600, 750 }) do
     local s = math.min(cw.line.length - 5, car.s + d)
-    local x, y, z = geo.sample(cw.line, s, micro.laneLat(cw, math.max(0, car.lane), s))
+    local x, y, z = geo.sample(cw.line, s, 0)
     local ok, n1, n2 = pcall(map.findClosestRoad, vec3(x, y, z))
     if ok and n1 and n2 then
       local n = aheadNode(m, cw.line, n1, n2, s)
-      if n ~= last then wps[#wps + 1] = n; last = n; firstS = firstS or s end
+      local node = m.nodes[n]
+      local good = false
+      if node and node.pos then
+        local ns, nlat = geo.project(cw.line, node.pos.x, node.pos.y, s, 200)
+        good = ns and math.abs(nlat) <= halfW and math.abs(ns - s) < 120 and ns > car.s + 30
+      end
+      if not good then M.stats.badNodes = M.stats.badNodes + 1
+      elseif n ~= last then wps[#wps + 1] = n; last = n; firstS = firstS or s; lastS = s end
     end
   end
   if #wps == 0 then e.routeErr = 'no road under the corridor ahead'; return end
   local key = table.concat(wps, '|')
   e.routeT = t
   if key == e.routeKey and not force then return end
-  e.routeKey, e.wpS, e.routeErr = key, firstS, nil
+  e.routeKey, e.wpS, e.wpEnd, e.routeErr = key, firstS, lastS, nil
   local names = {}
   for i, n in ipairs(wps) do names[i] = string.format('%q', n) end
   local v0 = (car.v0f or 1) * cw.cells.vf[math.max(1, math.min(cw.cells.n, math.floor(car.s / cw.cells.len) + 1))] / 1.1
@@ -346,16 +420,46 @@ function M.updateBound(e, ms, by, steerNow)
   return true
 end
 
+-- Parked cars must stay parked: if anything (the game's traffic or vehicle pooling) switched one back on or moved
+-- it, park it again. Traffic cars the game spawned after the takeover are taken over too. Every 1 s.
+local function watchdog(t)
+  if t - (M.watchT or -1e9) < 1.0 then return end
+  M.watchT = t
+  for _, e in ipairs(M.pool) do
+    if e.state == 'parked' then
+      local veh = world.getObj(e.vid)
+      if veh then
+        local okA, active = pcall(function() return veh:getActive() end)
+        local p = veh:getPosition()
+        local moved = e.parkPos and ((p.x - e.parkPos.x) ^ 2 + (p.y - e.parkPos.y) ^ 2) > 50 * 50
+        if (okA and active) or moved then
+          M.stats.reparked = M.stats.reparked + 1
+          diag.log('W', 'real', 'parked car %d was %s by the game; parked it again', e.vid, moved and 'moved' or 'switched on')
+          M.park(e)
+        end
+      end
+    end
+  end
+  local gt = rawget(_G, 'gameplay_traffic')
+  if M.taken and gt and gt.getTrafficList then
+    local me = be:getPlayerVehicleID(0)
+    for _, id in ipairs(gt.getTrafficList() or {}) do
+      if id ~= me and not M.byVid[id] then take(id); M.stats.lateTakeovers = M.stats.lateTakeovers + 1 end
+    end
+  end
+end
+
 -- per frame housekeeping: arming timeouts, standby holds, keep `standby` cars ready
 function M.update(wantStandby)
   local t = now()
+  watchdog(t)
   local standby = 0
   for _, e in ipairs(M.pool) do
     if e.state == 'arming' and t - e.since > 1.5 then e.state, e.since = 'standby', t; hold(e) end
     if e.state == 'binding' and t - e.since > 1.0 and e.pendingCar then M.finishBind(e) end
     if e.state == 'standby' then
       standby = standby + 1
-      if t - (e.heldAt or 0) > 1.0 then hold(e) end
+      if t - (e.heldAt or 0) > 0.5 then hold(e) end
     end
   end
   if standby < wantStandby then

@@ -2,20 +2,26 @@
 -- change all of them. Values follow the v1 plan (Traffic mod v1: programming plan, 2026-12-01).
 local M = {}
 
-M.VERSION = '0.1.0-v1test'
+M.VERSION = '0.2.0-v1test'
 
 -- Tunables. Units in the names: _s seconds, _m metres, _ms m/s (speeds) unless noted, _kmh, _vkl (veh/km/lane).
 M.v = {
   -- real cars (tier 1)
   realSlots = 10,
-  promoteHorizonFree_s = 5.0,     -- promote this early while slots are free
-  promoteHorizonBusy_s = 3.0,     -- ... and this early when more than busyCount cars are close
+  promoteHorizonFree_s = 7.0,     -- promote this early while slots are free (v1: 5)
+  promoteHorizonBusy_s = 4.0,     -- ... and this early when more than busyCount cars are close (v1: 3)
   busyCount = 7,
-  forceAt_s = 1.0,                -- swap anyway (even in view) at this reach time
+  forceAt_s = 2.0,                -- swap anyway (even in view) at this reach time (v1: 1)
+  -- safety bubble round the player: a model car in the player's lane or the next one, closer than
+  -- bubbleBase_m + closing speed x bubbleTime_s, MUST be real. It goes first, ignores the hidden-moment rule, may
+  -- take the slot of any real car outside the bubble at once, and up to bubblePromotionsPerFrame swap per frame.
+  bubbleAhead_m = 35, bubbleBehind_m = 20, bubbleTime_s = 2.5, bubblePromotionsPerFrame = 3,
+  realSpacing_m = 2.0,            -- a swap-in needs this much clear road ahead and behind (other vehicles, player)
+  realSideGap_m = 0.6,            -- ... and this much beside it
   hiddenDist_m = 30,              -- a swap farther than this counts as hidden
   incumbentBonus_s = 0.3,
   minResidency_s = 0.5,
-  demoteAt_s = 6.0,               -- a real car may be demoted once its reach time passes this
+  demoteAt_s = 9.0,               -- a real car may be demoted once its reach time passes this (v1: 6)
   behindWeight = 0.5,             -- reach-time weight for cars behind (plan: x2 on reach time)
   vMargin_ms = 4.0,
   contactGap_m = 12.0,
@@ -36,6 +42,8 @@ M.v = {
   puppetPixelSkip = 1.0,          -- skip a pose push while screen motion stays under this many pixels
   screenPxPerRad = 1663,          -- 1080p, 60 degree FOV (1 m at d metres ~ 1663/d px)
   laneChangeDur_s = 4.0,          -- 3 to 5 s lateral profile
+  lcCooldown_s = 10,              -- pause after a lane change before the next discretionary one (x0.7..1.3)
+  lcNoReturn_s = 30,              -- no discretionary change back to the lane just left within this time
 
   -- impostors (tier 3)
   impostorCap = 3000,
@@ -50,7 +58,7 @@ M.v = {
   opposingWindow_m = 450,
   v0_ms = 30, T_s = 1.2, s0_m = 2.9, a_ms2 = 1.3, b_ms2 = 1.6, delta = 4,
   heterogeneity = 0.15,
-  politeness = 0.3, lcThreshold = 0.2, passThreshold = 0.6, bSafe_ms2 = 4.0, keepRight = 0.1,
+  politeness = 0.3, lcThreshold = 0.25, passThreshold = 0.6, bSafe_ms2 = 4.0, keepRight = 0.1,
   courtesy = 0.6,                 -- share of drivers who open a gap for a merging car
   zipperRange_m = 250,            -- forced merges start this far before a blockage
   noise_ms2 = 0.15,

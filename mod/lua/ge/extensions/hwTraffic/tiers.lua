@@ -4,6 +4,8 @@
 --     promoted 5 s ahead while slots are free and 3 s when busy, at a hidden moment (out of view or > 30 m from the
 --     camera) unless forced at 1 s, at most one per frame, 0.3 s incumbent bonus, 0.5 s minimum residency; a car
 --     that needs a slot and has none yields; a puppet overlapping the player promotes at once.
+--   v2 test fixes: a safety bubble round the player (M.inBubble) whose cars must be real and go first; longer
+--     horizons; demotions only out of the bubble and at a hidden moment.
 --   puppets: ranked by screen size (length / distance), off-screen x0.35, opposing carriageway x0.7, 15% hysteresis,
 --     range 400 m in view (scaled by the same weights), count from the preset and auto mode.
 -- Pure Lua: the engine passes positions in and executes the promote / demote lists it gets back.
@@ -15,7 +17,8 @@ local min, max, abs, sqrt, huge = math.min, math.max, math.abs, math.sqrt, math.
 
 function M.new()
   return { real = {}, nReal = 0, puppets = {}, nPuppets = 0, promote = {}, demote = {}, lastPuppetT = -1,
-    stats = { promotions = 0, demotions = 0, forced = 0, overlaps = 0, yields = 0, misses = 0, deferred = 0 },
+    stats = { promotions = 0, demotions = 0, forced = 0, overlaps = 0, yields = 0, misses = 0, deferred = 0, bubble = 0,
+      bubbleWait = 0, blocked = 0 },
     horizon = config.v.promoteHorizonFree_s, busy = false, candidates = {} }
 end
 
@@ -73,6 +76,20 @@ end
 --   posOf = function(car, cwId) -> x, y, z, dx, dy  -- render pose
 --   freeSlots = number of real vehicles the engine can bind now (incl. standby)
 -- }
+-- The safety bubble: a model car in the player's lane or the next one, within bubbleAhead_m / bubbleBehind_m plus
+-- the closing speed x bubbleTime_s (bumper to bumper). Such a car must be real, or the player can hit a puppet.
+function M.inBubble(c, p)
+  local v = config.v
+  if abs((c.lane or 0) - (p.lane or 0)) > 1 then return false end
+  if c.s >= p.s then
+    local gap = c.s - c.len - p.s
+    return gap < v.bubbleAhead_m + max(0, p.v - c.v) * v.bubbleTime_s
+  else
+    local gap = p.s - p.len - c.s
+    return gap < v.bubbleBehind_m + max(0, c.v - p.v) * v.bubbleTime_s
+  end
+end
+
 function M.update(T, ctx)
   local v, tg = config.v, config.t
   local now = ctx.now
@@ -81,30 +98,39 @@ function M.update(T, ctx)
   local pc = p and p.car
   local cands = {}
   T.candidates = cands
-  -- 1) reach times on the player's carriageway
+  local st = T.stats
+  st.bubble = st.bubble or 0
+  st.bubbleWait = st.bubbleWait or 0
+  -- 1) reach times and the bubble on the player's carriageway
   local own = p and p.onCorridor and ctx.lists[p.cw]
-  local nClose = 0
+  local nClose, nBubble = 0, 0
   if own then
     for _, c in ipairs(own.cars) do
       if c ~= pc and (not c.pinned or c.tier == 'real') then
         local r, gap = M.reach(c, pc)
         c.reachT, c.gap = r, gap
+        c.bubble = M.inBubble(c, pc)
+        if c.bubble then nBubble = nBubble + 1 end
         if r < v.promoteHorizonFree_s then nClose = nClose + 1 end
-        if r < v.candidateRange_m / 10 and abs(c.s - pc.s) < v.candidateRange_m then cands[#cands + 1] = c end
+        if c.bubble or (r < v.candidateRange_m / 10 and abs(c.s - pc.s) < v.candidateRange_m) then cands[#cands + 1] = c end
+      else
+        c.bubble = nil
       end
     end
   end
+  T.nBubble = nBubble
   T.busy = nClose > v.busyCount
   T.horizon = T.busy and v.promoteHorizonBusy_s or v.promoteHorizonFree_s
-  -- rank: incumbents get the bonus
-  local function key(c) return c.reachT - (c.tier == 'real' and v.incumbentBonus_s or 0) end
+  -- rank: bubble cars first, then reach time; incumbents get the bonus
+  local function key(c) return c.reachT - (c.tier == 'real' and v.incumbentBonus_s or 0) - (c.bubble and 1000 or 0) end
   table.sort(cands, function(a, b) return key(a) < key(b) end)
   local want = {}
   local nWant = 0
   for _, c in ipairs(cands) do
-    if key(c) < T.horizon and nWant < v.realSlots then nWant = nWant + 1; want[c] = nWant end
+    if (c.bubble or key(c) < T.horizon) and nWant < v.realSlots then nWant = nWant + 1; want[c] = nWant end
   end
-  -- 2) demotions: real cars no longer wanted (min residency; hidden or far), or cars that left the carriageway
+  -- 2) demotions: real cars no longer wanted (min residency, out of the bubble, and at a hidden moment unless far
+  -- in reach time), or cars that left the carriageway
   local nReal = 0
   for c in pairs(T.real) do
     nReal = nReal + 1
@@ -112,18 +138,24 @@ function M.update(T, ctx)
     if not tg.noDemotions and not tg.freezeTiers then
       local resident = now - (c.realSince or now) >= v.minResidency_s
       local gone = not own or c.cwId ~= p.cw or c.removed
-      if gone or (resident and not want[c] and (c.reachT or huge) > v.demoteAt_s) then
+      if gone then
         T.demote[#T.demote + 1] = c
+        st.demGone = (st.demGone or 0) + 1
+      elseif resident and not want[c] and not c.bubble and (c.reachT or huge) > v.demoteAt_s then
+        local hidden = true
+        if ctx.cam and ctx.posOf then
+          local x, y, z = ctx.posOf(c, p.cw)
+          if x then local inView, d = view(ctx.cam, x, y, z + 0.8); hidden = (not inView) or d > v.hiddenDist_m end
+        end
+        if hidden then T.demote[#T.demote + 1] = c; st.demFar = (st.demFar or 0) + 1 end
       end
     end
   end
-  -- displacement: a wanted car without a slot pushes out the worst unwanted incumbent (counted above) or, failing
-  -- that, the worst incumbent whose reach is clearly larger
   local freeSlots = ctx.freeSlots or 0
   local demoting = {}
   for _, c in ipairs(T.demote) do demoting[c] = true end
-  -- 3) promotions (at most one per frame unless an overlap forces it)
-  local promoted = 0
+  -- 3) promotions: bubble cars first and forced (several per frame); others one per frame at a hidden moment
+  local promoted, promotedBubble = 0, 0
   local overlapForced = {}
   if pc and own and not tg.freezeTiers then
     local pb = { x = p.x, y = p.y, dx = p.dx, dy = p.dy, len = pc.len, width = pc.width or 1.9 }
@@ -137,52 +169,67 @@ function M.update(T, ctx)
     end
   end
   for _, c in ipairs(cands) do
-    local wanted = want[c] or overlapForced[c]
+    local must = c.bubble or overlapForced[c]
+    local wanted = want[c] or must
     if wanted and c.tier ~= 'real' and not c.promoting then
       local x, y, z = 0, 0, 0
       if ctx.posOf then x, y, z = ctx.posOf(c, p.cw) end
       local inView, dist = true, 0
       if ctx.cam and x then inView, dist = view(ctx.cam, x, y, z + 0.8) end
       local hidden = (not inView) or dist > v.hiddenDist_m
-      local forced = (c.reachT or huge) <= v.forceAt_s or overlapForced[c]
+      local forced = must or (c.reachT or huge) <= v.forceAt_s
       local slot = freeSlots > 0
-      if not slot then
-        -- free one: the worst incumbent not wanted, else the worst incumbent with reach > this car's + 1 s
+      if not slot and not tg.noDemotions then
+        -- free one. A bubble car takes the slot of the worst real car outside the bubble at once (no residency
+        -- wait); any other car only that of an unwanted incumbent, or one whose reach is clearly larger.
         local worst, wk = nil, -huge
         for r in pairs(T.real) do
-          if not demoting[r] and now - (r.realSince or now) >= v.minResidency_s then
-            local k = want[r] and (key(r) > key(c) + 1 and key(r) or -huge) or (key(r) + 100)
-            if k > wk then worst, wk = r, k end
+          if not demoting[r] and not r.bubble then
+            local k
+            if must then k = key(r) + (want[r] and 0 or 100)
+            elseif now - (r.realSince or now) >= v.minResidency_s then
+              k = want[r] and (key(r) > key(c) + 1 and key(r) or -huge) or (key(r) + 100)
+            end
+            if k and k > wk then worst, wk = r, k end
           end
         end
-        if worst and wk > -huge and not tg.noDemotions then
+        if worst and wk > -huge then
           T.demote[#T.demote + 1] = worst
           demoting[worst] = true
+          st.demDisplaced = (st.demDisplaced or 0) + 1
         end
       end
+      if must and not slot then st.bubbleWait = st.bubbleWait + 1 end
       if tg.noPromotions then
         -- keep reach info only
-      elseif slot and (forced or hidden) and (promoted < v.maxPromotionsPerFrame or overlapForced[c]) then
+      elseif slot and must and promotedBubble < v.bubblePromotionsPerFrame then
+        T.promote[#T.promote + 1] = c
+        c.promoting = true
+        promotedBubble = promotedBubble + 1
+        freeSlots = freeSlots - 1
+        st.bubble = st.bubble + 1
+        if not hidden then st.forced = st.forced + 1 end
+        if overlapForced[c] then st.overlaps = st.overlaps + 1 end
+      elseif slot and not must and (forced or hidden) and promoted < v.maxPromotionsPerFrame then
         T.promote[#T.promote + 1] = c
         c.promoting = true
         promoted = promoted + 1
         freeSlots = freeSlots - 1
-        if forced and not hidden then T.stats.forced = T.stats.forced + 1 end
-        if overlapForced[c] then T.stats.overlaps = T.stats.overlaps + 1 end
+        if forced and not hidden then st.forced = st.forced + 1 end
       elseif slot then
-        T.stats.deferred = T.stats.deferred + 1
+        st.deferred = st.deferred + 1
       end
-      -- no slot and close: yield (keep clear of the player) until a slot frees
-      if not slot and (c.reachT or huge) < v.yieldAt_s + v.forceAt_s then
-        if not c.yieldTo then T.stats.yields = T.stats.yields + 1 end
+      -- not real yet and close: keep clear of the player (cars behind hold back) until it is
+      if (must or (c.reachT or huge) < v.yieldAt_s + v.forceAt_s) and not c.promoting then
+        if not c.yieldTo then st.yields = st.yields + 1 end
         c.yieldTo = pc
-      elseif slot then
+      else
         c.yieldTo = nil
       end
       -- a miss: the car is within contact distance and still not real
       if (c.gap or 1) <= 0 and c.tier ~= 'real' and not c.missCounted then
         c.missCounted = true
-        T.stats.misses = T.stats.misses + 1
+        st.misses = st.misses + 1
       end
     elseif c.yieldTo and not wanted then
       c.yieldTo = nil

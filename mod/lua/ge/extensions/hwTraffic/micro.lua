@@ -41,9 +41,22 @@ local function rampZone(cw, s)
 end
 M.rampZone = rampZone
 
+-- Lane count blended over 120 m around a cell boundary where it changes, for lateral positions only: with the
+-- integer count every car jumped half a lane sideways at each change of the OSM lanes tag (seen as weaving).
+local function lanesSmooth(cw, s)
+  local c = cw.cells
+  local k = floor(s / c.len + 0.5)
+  local a, b = c.lanes[max(1, min(c.n, k))], c.lanes[max(1, min(c.n, k + 1))]
+  if a == b then return a end
+  local t = max(0, min(1, (s - (k * c.len - 60)) / 120))
+  t = t * t * (3 - 2 * t)
+  return a + (b - a) * t
+end
+M.lanesSmooth = lanesSmooth
+
 -- Lateral offset of a lane at s (lane -1 is one lane right of lane 0).
 function M.laneLat(cw, lane, s)
-  return corridor.laneOffset(lane, lanesAt(cw, s))
+  return corridor.laneOffset(lane, lanesSmooth(cw, s))
 end
 
 -- ------------------------------------------------------------------ IDM
@@ -196,14 +209,20 @@ end
 
 local function mobil(ms, d, by)
   local v = config.v
-  if d.lcCool > 0 or d.slowV or d.pinned then return end
+  if d.slowV or d.pinned or d.lcT then return end
+  local ex0 = d.exitJ and ms.cw.ramps[d.exitJ]
+  local urgent0 = (d.wantsMerge or 0) > 0 or d.lane == -1 or (ex0 and ex0.s - d.s < 1500 and ex0.s > d.s)
+  if d.lcCool > 0 and not urgent0 then return end
   local cur = d.lane
   local aCur = accIn(ms, d, cur, d.s, d.v, by)
   local ex = exitRamp(ms, d)
   local best, bestGain = nil, 0
   local opts = cur == -1 and { 0 } or { cur - 1, cur + 1 }
+  local urgent = (d.wantsMerge or 0) > 0 or cur == -1 or (ex and ex.s - d.s < 1500 and ex.s > d.s)
   for _, nl in ipairs(opts) do
     local ok = laneOK(ms, nl, d.s)
+    -- no going back to the lane just left (discretionary changes only): stops the left-right-left weave
+    if ok and not urgent and d.lcPrevLane == nl and ms.t - (d.lcAt or -1e9) < v.lcNoReturn_s then ok = false end
     local rz = nl == -1 and rampZone(ms.cw, d.s)
     if nl == -1 and (not rz or rz.kind ~= 'off' or not ex or rz ~= ex) then ok = false end
     if cur == -1 and nl == 0 then
@@ -272,8 +291,10 @@ local function mobil(ms, d, by)
     d.lcFrom = d.lat
     d.lcT = 0
     d.lcDir = best < cur and 1 or -1        -- +1 = moving right
+    d.lcPrevLane, d.lcAt = cur, ms.t
     d.lane = best
-    d.lcCool = 4
+    -- the next discretionary change only after this one is done plus a pause (randomised per driver)
+    d.lcCool = v.laneChangeDur_s + v.lcCooldown_s * (0.7 + 0.6 * (d.lcPhase or 0.5))
     if cur ~= -1 then ms.stats.lc = ms.stats.lc + 1 end
     return true
   end
@@ -565,7 +586,41 @@ function M.step(ms, st, dt, env)
     end
   end
   ms.cars = keep
+  M.separate(ms)
   if st and ms.wa then macroSetWindow(ms, st) end
+end
+
+-- A model car must never sit inside a pinned car (the player or a real car): real cars choose their own lane, and
+-- one that moved over could end up on top of a model car. That car then could not be promoted without a crash, and
+-- the player could drive into it. Push the model car out along the lane to the nearer free side.
+function M.separate(ms)
+  local by = M.sortLanes(ms)
+  local n = 0
+  for lane, arr in pairs(by) do
+    for i, d in ipairs(arr) do
+      if d.pinned then
+        local front, back = d.s, d.s - d.len
+        for j = i - 1, 1, -1 do                         -- neighbours behind in the lane
+          local o = arr[j]
+          if o.pinned then break end
+          if o.s - o.len < front + 1 and o.s > back - 1 then
+            if o.s - o.len / 2 >= d.s - d.len / 2 then o.s = front + o.len + 1.5 else o.s = back - 1.5 end
+            o.sPrev = o.s; n = n + 1
+          else break end
+        end
+        for j = i + 1, #arr do                          -- neighbours ahead
+          local o = arr[j]
+          if o.pinned then break end
+          if o.s - o.len < front + 1 and o.s > back - 1 then
+            if o.s - o.len / 2 >= d.s - d.len / 2 then o.s = front + o.len + 1.5 else o.s = back - 1.5 end
+            o.sPrev = o.s; n = n + 1
+          else break end
+        end
+      end
+    end
+  end
+  ms.stats.separated = (ms.stats.separated or 0) + n
+  return n
 end
 
 -- Pinned car update from the engine (player / real car): world position projected onto the carriageway.
@@ -574,8 +629,13 @@ function M.pin(ms, d, s, lat, vAlong, acc)
   d.s, d.lat, d.v, d.acc = s, lat, max(0, vAlong), acc or 0
   -- nearest lane from the lateral offset
   local n = lanesAt(ms.cw, s)
+  local ns = lanesSmooth(ms.cw, s)
   local w = config.v.laneWidth_m
-  local lane = floor((n - 1) / 2 - lat / w + 0.5)
+  local u = (ns - 1) / 2 - lat / w                 -- lane position in lane widths
+  local lane = floor(u + 0.5)
+  -- hysteresis: keep the current lane until the car is 0.35 lane widths past the boundary (a car on a lane line
+  -- flipped lanes every frame, and the cars around it re-planned each time)
+  if d.lane and d.lane >= 0 and d.lane < n and lane ~= d.lane and math.abs(u - d.lane) < 0.85 then lane = d.lane end
   if lane < 0 then lane = rampZone(ms.cw, s) and -1 or 0 end
   if lane >= n then lane = n - 1 end
   d.lane = lane

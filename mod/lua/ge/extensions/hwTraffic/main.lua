@@ -16,6 +16,7 @@ local impostors = require('hwTraffic/impostors')
 local recorder = require('hwTraffic/recorder')
 local scenarios = require('hwTraffic/scenarios')
 local geo = require('hwTraffic/geo')
+local ground = require('hwTraffic/ground')
 
 local M = {}
 M.dependencies = { 'ui_imgui' }
@@ -45,6 +46,8 @@ end
 
 local function startModel(cor)
   S.cor = cor
+  ground.reset()
+  S.groundSeed = {}
   local hour = world.todHour()
   S.W = model.new(cor, { hour = hour, dayType = world.dayType(), seed = os.time() % 100000 })
   model.warmStart(S.W, config.v.warmStart_h)
@@ -99,6 +102,9 @@ end
 
 -- ------------------------------------------------------------------ helpers
 local function msOf(car) return S.W and car.cwId and S.W.mic[car.cwId] end
+
+local function cwOf(car) local ms = msOf(car); return ms and ms.cw end
+M.cwOf = cwOf
 
 local function poseOf(car)
   local ms = msOf(car)
@@ -174,6 +180,34 @@ local function windowCentres(cam)
   end
 end
 
+-- ------------------------------------------------------------------ road height profile (ground.lua)
+-- Seeded from the road under the player's wheels every 2 s, on every carriageway near the player, then extended
+-- along the micro windows with at most 40 rays per frame.
+local function stepGround(now)
+  local veh = S.playerVeh or world.playerVehicle()
+  if not veh then return end
+  S.groundSeed = S.groundSeed or {}
+  local p = veh:getPosition()
+  local zRoad = world.groundZ(p.x, p.y, p.z - 3)         -- ray from 1 m above the vehicle's reference point
+  if not zRoad or zRoad > p.z + 0.5 or zRoad < p.z - 3 then zRoad = p.z - 0.5 end
+  local budget = 40
+  for _, id in ipairs(S.cor.order) do
+    local s = env.centre[id]
+    local cw = S.cor.cways[id]
+    if s then
+      local sd = S.groundSeed[id]
+      if not sd or now - sd.t > 2 or math.abs(sd.s - s) > 60 then
+        sd = { i = ground.seed(cw, s, zRoad, now), s = s, t = now }
+        S.groundSeed[id] = sd
+      end
+      local before = ground.stats.rays
+      ground.update(cw, sd.i, config.v.window_m + 200, config.v.windowBehind_m + 150, now, budget)
+      budget = budget - (ground.stats.rays - before)
+      if budget <= 0 then break end
+    end
+  end
+end
+
 -- ------------------------------------------------------------------ the frame
 local function stepTiers(cam, now)
   local T = S.T
@@ -219,7 +253,7 @@ local function stepPuppets(cam, dt)
       for _, c in ipairs(ms.cars) do
         if not c.pinned then
           local x, y, z = micro.pose(ms, c, S.W.alpha)
-          list[#list + 1] = { car = c, cwId = id, x = x, y = y, z = z + (c.zc or 0) }
+          list[#list + 1] = { car = c, cwId = id, x = x, y = y, z = c.zDraw or z }
         end
       end
     end
@@ -237,9 +271,9 @@ local function stepPuppets(cam, dt)
     S.puppetSet = set
   end
   if config.t.isolate == 'none' or config.t.isolate == 'puppets' then
-    puppets.update(S.puppetSet, poseOf, cam, S.night, S.frame)
+    puppets.update(S.puppetSet, poseOf, cam, S.night, S.frame, cwOf)
   else
-    puppets.update({}, poseOf, cam, S.night, S.frame)
+    puppets.update({}, poseOf, cam, S.night, S.frame, cwOf)
   end
 end
 
@@ -260,6 +294,7 @@ local function update(dtReal, dtSim)
   S.night = world.isNight(model.hour(S.W))
   diag.run('player', locatePlayer)
   windowCentres(cam)
+  diag.run('ground', stepGround, now)
   if dtSim > 0 and tg.enabled then
     diag.run('model', model.update, S.W, dtSim, env)
     scenarios.update(S.W)
@@ -291,7 +326,7 @@ local function update(dtReal, dtSim)
   if S.cor.source == 'pack' and S.playerVeh and now - S.calibT > 10 then
     S.calibT = now
     local p = S.playerVeh:getPosition()
-    local off = corridorLoad.calibrateZ(S.cor, p.x, p.y)
+    local off = corridorLoad.calibrateZ(S.cor, p.x, p.y, p.z)
     if off and math.abs(off) > 0.05 then diag.log('I', 'corridor', 'elevation offset %.2f m', off) end
   end
   return cam
@@ -332,6 +367,8 @@ function M.onVehicleResetted(vid) real.onVehicleResetted(vid); if probes then pr
 function M.onVehicleDestroyed(vid) real.vehicleDestroyed(vid) end
 function M.onBeamNGEarthRebased(info)
   if S.cor then corridorLoad.replace(S.cor) end
+  ground.reset()
+  S.groundSeed = {}
   S.calibT = 0
   diag.event('rebase', { lat = info and info.lat, lon = info and info.lon, purpose = info and info.purpose })
   if probes then probes.onRebase(info, S) end

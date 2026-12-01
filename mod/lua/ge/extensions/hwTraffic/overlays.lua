@@ -44,7 +44,7 @@ function M.draw(S, cam)
       for _, c in ipairs(ms.cars) do
         if c.tier ~= 'player' then
           local x, y, z = micro.pose(ms, c, W.alpha)
-          z = z + (c.zc or 0)
+          z = c.zDraw or z
           if near(cam, x, y, 250) then
             if o.tiers then
               local col = c.tier == 'real' and GREEN or c.tier == 'puppet' and BLUE or GREY

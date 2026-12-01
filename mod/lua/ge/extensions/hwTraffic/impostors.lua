@@ -7,6 +7,7 @@ local config = require('hwTraffic/config')
 local world = require('hwTraffic/world')
 local geo = require('hwTraffic/geo')
 local micro = require('hwTraffic/micro')
+local ground = require('hwTraffic/ground')
 
 local M = {}
 
@@ -56,7 +57,7 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
         if not budgetLeft() then break end
         local x, y, z, dx, dy = micro.pose(ms, c, W.alpha)
         local d = math.sqrt((x - cam.x) ^ 2 + (y - cam.y) ^ 2)
-        if d > 30 and d < range then draw(x, y, z + (c.zc or 0), dx, dy, d, c.len, c.width or 1.9) end
+        if d > 30 and d < range then draw(x, y, ground.zAt(ms.cw, c.s - c.len / 2, z) + (c.zr or 0), dx, dy, d, c.len, c.width or 1.9) end
       end
     end
   end
@@ -88,7 +89,7 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
                 local s = (i - 1) * c.len + frac * c.len
                 local x, y, z, dx, dy = geo.sample(line, s, micro.laneLat(cw, lane, s))
                 local d = math.sqrt((x - cam.x) ^ 2 + (y - cam.y) ^ 2)
-                if d < range and d > 30 then draw(x, y, z, dx, dy, d, 4.6, 1.9) end
+                if d < range and d > 30 then draw(x, y, ground.zAt(cw, s, z), dx, dy, d, 4.6, 1.9) end
               end
             end
           end

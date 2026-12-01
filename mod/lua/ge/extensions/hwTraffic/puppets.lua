@@ -6,6 +6,7 @@ local config = require('hwTraffic/config')
 local cars = require('hwTraffic/cars')
 local world = require('hwTraffic/world')
 local diag = require('hwTraffic/diag')
+local ground = require('hwTraffic/ground')
 
 local M = {}
 
@@ -75,7 +76,7 @@ end
 
 -- set = { [car] = true } from tiers.updatePuppets (plus forced ones); poseOf(car) -> x, y, z, dx, dy (centre)
 -- cam for the pixel-skip rule
-function M.update(set, poseOf, cam, night, frameT)
+function M.update(set, poseOf, cam, night, frameT, cwOf)
   local v = config.v
   local shown = 0
   -- release cars no longer in the set (or now real)
@@ -89,12 +90,11 @@ function M.update(set, poseOf, cam, night, frameT)
       if not it then it = acquire(car.body or 1); it.car = car; M.byCar[car] = it end
       local x, y, z, dx, dy = poseOf(car)
       if x then
-        -- ground: the line z plus a per-car correction sampled now and then (round robin by id)
-        if not car.zc or (frameT and (car.id + frameT) % 20 == 0) then
-          local g = world.groundZ(x, y, z + 3)
-          if g then car.zc = g - z end
-        end
-        z = z + (car.zc or 0)
+        -- ground: the road profile under the car (ground.lua) plus a small per-car correction refreshed now and
+        -- then (round robin by id). Never a free ray from high up: that found overpasses and gantries.
+        local refresh = frameT and (car.id + frameT) % 20 == 0
+        z = ground.carZ(cwOf and cwOf(car), car, x, y, z, refresh)
+        car.zDraw = z
         local o = scenetree.findObjectById(it.id)
         if o then
           if it.hidden then o:setHidden(false); it.hidden = false end

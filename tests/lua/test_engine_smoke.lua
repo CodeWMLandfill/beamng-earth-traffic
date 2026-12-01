@@ -67,6 +67,24 @@ function S.main_runs_on_fake_engine()
   print(string.format('      smoke: binds %d (slow %d) releases %d  promotions %d demotions %d misses %d  puppets %d objects  routes %d  draws %d  balance A %.2f',
     real.stats.binds, real.stats.slowBinds, real.stats.releases, S2.T.stats.promotions, S2.T.stats.demotions, S2.T.stats.misses,
     puppets.stats.objects, E.calls.route or 0, E.calls.draw or 0, require('hwTraffic/model').balance(S2.W, 'A')))
+  -- the game switches a parked car back on and moves it (vehicle pooling / traffic respawn), and spawns one more
+  -- traffic car: the watchdog parks the first again and takes the new one over
+  local parkedE
+  for _, e in ipairs(real.pool) do if e.state == 'parked' then parkedE = e; break end end
+  if parkedE then
+    local veh = E.vehicles[parkedE.vid]
+    veh.active = true
+    veh.pos = E.player.pos + vec3(0, 60, 0)
+  end
+  E.spawnTraffic(1)
+  for f = 1, 120 do E.frame = E.frame + 1; main.onUpdate(E.dt, E.dt, E.dt) end
+  if parkedE then
+    T.ok(real.stats.reparked >= 1 and not E.vehicles[parkedE.vid].active, 're-parked a car the game switched on: ' .. real.stats.reparked)
+  end
+  T.ok(#real.pool == 13 and real.stats.lateTakeovers == 1, 'late traffic car taken over: pool ' .. #real.pool)
+  local ts = S2.T.stats
+  print(string.format('      tiers: gone %d far %d displaced %d bubble %d waits %d blocked %d forced %d',
+    ts.demGone or 0, ts.demFar or 0, ts.demDisplaced or 0, ts.bubble or 0, ts.bubbleWait or 0, real.stats.blocked, ts.forced))
   -- scenarios run without errors
   for _, sc in ipairs(require('hwTraffic/scenarios').list) do
     local ok, res = main.scenario(sc.id)

@@ -125,7 +125,7 @@ function S.density_cap_near_player()
   T.ok(math.abs(model.balance(W, 'test')) < 1e-6, 'ghosts conserve: ' .. model.balance(W, 'test'))
 end
 
-function S.tiers_promote_one_per_frame_and_rarely_miss()
+function S.tiers_bubble_first_and_rarely_miss()
   local W, cw = setup({ ramps = {}, aadt = 180000 })
   model.warmStart(W, 0.5)
   local ms = W.mic.test
@@ -135,7 +135,7 @@ function S.tiers_promote_one_per_frame_and_rarely_miss()
   local Tt = tiers.new()
   local slots = 10
   local env = { centre = { test = player.s }, playerS = { test = player.s }, playerCw = 'test' }
-  local maxPerFrame = 0
+  local maxPerFrame, maxOut, bubbleGaps, frames = 0, 0, 0, 0
   local now = 0
   for k = 1, 3 * 60 * 30 do
     local dt = 1 / 30
@@ -148,18 +148,82 @@ function S.tiers_promote_one_per_frame_and_rarely_miss()
       player = { car = player, cw = 'test', x = x, y = y, dx = dx, dy = dy, onCorridor = true },
       lists = W.mic, freeSlots = slots - Tt.nReal,
       posOf = function(c) return micro.pose(ms, c, W.alpha) end })
-    local p = 0
+    local p, pOut = 0, 0
     for _, c in ipairs(Tt.demote) do tiers.onDemoted(Tt, c, now) end
-    for _, c in ipairs(Tt.promote) do tiers.onPromoted(Tt, c, now); p = p + 1 end
+    for _, c in ipairs(Tt.promote) do
+      if not c.bubble then pOut = pOut + 1 end
+      tiers.onPromoted(Tt, c, now); p = p + 1
+    end
     if p > maxPerFrame then maxPerFrame = p end
+    if pOut > maxOut then maxOut = pOut end
+    -- every car in the safety bubble is real after this frame, unless all slots are taken by bubble cars
+    local nr, nb = 0, 0
+    for c in pairs(Tt.real) do nr = nr + 1; if c.bubble then nb = nb + 1 end end
+    for _, c in ipairs(ms.cars) do
+      if c.bubble and c.tier ~= 'real' and nb < slots then bubbleGaps = bubbleGaps + 1 end
+    end
+    frames = frames + 1
     local nr = 0
     for _ in pairs(Tt.real) do nr = nr + 1 end
     T.ok(nr <= slots, 'never more real cars than slots: ' .. nr)
   end
   T.ok(Tt.stats.promotions > 5, 'promotions happen: ' .. Tt.stats.promotions)
-  T.ok(maxPerFrame <= 1 or Tt.stats.overlaps > 0, 'one promotion per frame unless an overlap: ' .. maxPerFrame)
+  T.ok(maxOut <= 1, 'outside the bubble one promotion per frame: ' .. maxOut)
+  T.ok(maxPerFrame <= 1 + config.v.bubblePromotionsPerFrame, 'bubble promotions capped per frame: ' .. maxPerFrame)
+  T.ok(bubbleGaps <= frames * 0.01, string.format('bubble cars not real (slots free): %d in %d frames', bubbleGaps, frames))
+  T.ok(Tt.stats.misses <= 2, 'misses: ' .. Tt.stats.misses)
   print(string.format('      tiers: promotions %d demotions %d forced %d overlaps %d yields %d misses %d deferred %d',
     Tt.stats.promotions, Tt.stats.demotions, Tt.stats.forced, Tt.stats.overlaps, Tt.stats.yields, Tt.stats.misses, Tt.stats.deferred))
+  print(string.format('      bubble: swaps %d, waits %d, gaps %d / %d frames', Tt.stats.bubble, Tt.stats.bubbleWait, bubbleGaps, frames))
+end
+
+-- v1 test feedback: cars "weave around instead of sticking to their lanes". No discretionary change back to the
+-- lane just left within lcNoReturn_s, and a pause between changes.
+function S.lane_changes_do_not_weave()
+  local W, cw = setup({ ramps = {}, aadt = 150000 })
+  model.warmStart(W, 0.5)
+  local ms = W.mic.test
+  local env = { centre = { test = 3000 }, playerS = {} }
+  local hist = {}
+  local backs, changes, quick = 0, 0, 0
+  for k = 1, 5 * 120 do
+    model.update(W, 0.2, env)
+    for _, d in ipairs(ms.cars) do
+      local h = hist[d]
+      if not h then h = { lane = d.lane }; hist[d] = h end
+      if d.lane ~= h.lane and d.lane >= 0 and h.lane >= 0 then
+        changes = changes + 1
+        if h.prev == d.lane and ms.t - h.t < (config.v.lcNoReturn_s or 30) then backs = backs + 1 end
+        if h.t and ms.t - h.t < config.v.laneChangeDur_s + 0.5 * (config.v.lcCooldown_s or 10) then quick = quick + 1 end
+        h.prev, h.lane, h.t = h.lane, d.lane, ms.t
+      end
+    end
+  end
+  print(string.format('      lane changes %d in 120 s, back %d, rushed %d', changes, backs, quick))
+  T.ok(changes >= 2, 'lane changes still happen: ' .. changes)
+  T.eq(backs, 0, 'changes straight back to the lane just left')
+  T.eq(quick, 0, 'changes closer together than the pause')
+end
+
+-- a real car driving on a lane line must not flip lanes every frame (the cars round it re-planned each time)
+function S.pinned_lane_has_hysteresis()
+  local W, cw = setup({ ramps = {} })
+  local ms = W.mic.test
+  local d = cars.newPinned('real')
+  micro.addPinned(ms, d)
+  local w = config.v.laneWidth_m
+  local boundary = micro.laneLat(cw, 1, 1000) + w / 2           -- line between lane 1 and lane 0 (right)
+  micro.pin(ms, d, 1000, micro.laneLat(cw, 1, 1000), 30, 0)
+  T.eq(d.lane, 1, 'starts in lane 1')
+  local flips, last = 0, d.lane
+  for k = 1, 200 do
+    local jitter = (k % 2 == 0) and 0.25 or -0.25
+    micro.pin(ms, d, 1000 + k, boundary + jitter, 30, 0)
+    if d.lane ~= last then flips = flips + 1; last = d.lane end
+  end
+  T.ok(flips <= 1, 'lane flips on the line: ' .. flips)
+  micro.pin(ms, d, 1300, micro.laneLat(cw, 0, 1300), 30, 0)
+  T.eq(d.lane, 0, 'a real lane change is still seen')
 end
 
 function S.puppet_budget_and_range()
