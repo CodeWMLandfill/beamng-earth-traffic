@@ -27,10 +27,11 @@ M.SPOTS = {
   { id = 'bellevue', name = 'Downtown Bellevue (half way I-90 to SR-520)', lat = 47.6075, lon = -122.1880 },
   { id = 'totem', name = 'Totem Lake exit (NE 124th St)', lat = 47.7105, lon = -122.1862 },
   { id = 'here', name = 'Where I am now' },
+  { id = 'camera', name = 'Current camera view (position and angle as you press Record)' },
 }
 
 M.opts = {
-  spot = 'bellevue',
+  spot = 'camera',
   slots = {
     { id = '0300', label = '03:00 overnight', hour = 3.0, on = true },
     { id = '0745', label = '07:45 AM peak', hour = 7.75, on = true },
@@ -47,6 +48,10 @@ M.opts = {
   format = 'jpg',
   dayType = 'weekday',
   puppetCap = 250,        -- puppets allowed during the capture (every car in view is a puppet)
+  -- exposure bias (EV, PostEffectLocalExposureObject.exposureBiasEV) for times of day with the sun down: the first
+  -- 03:00 frames were black except the lamps (median pixel 0)
+  nightEV = 4,
+  nightFrom = 20.5, nightTo = 6.0,
 }
 
 M.state = nil             -- nil | table while running
@@ -55,6 +60,36 @@ M.last = nil              -- summary of the last run
 local function now() return world.now() end
 
 -- ------------------------------------------------------------------ camera, screenshots, player car
+-- the current camera pose (spot 'camera'), or nil
+local function cameraPose()
+  local ok, p, q = pcall(function() return core_camera.getPosition(), core_camera.getQuat() end)
+  if not ok or not p or not q then return nil end
+  return { x = p.x, y = p.y, z = p.z, qx = q.x, qy = q.y, qz = q.z, qw = q.w }
+end
+
+local function holdCamera(c)
+  local ok = pcall(function() core_camera.setPosRot(0, c.x, c.y, c.z, c.qx, c.qy, c.qz, c.qw) end)
+  world.api.cameraPosRot = ok and 'ok' or 'missing'
+end
+
+-- exposure: bias for night slots, put back at the end
+local function exposureObj()
+  local ok, o = pcall(function() return scenetree.findObject('PostEffectLocalExposureObject') end)
+  return ok and o or nil
+end
+
+local function setExposureBias(ev)
+  local o = exposureObj()
+  if not o then world.api.exposure = 'missing'; return end
+  local ok = pcall(function() o.exposureBiasEV = ev end)
+  world.api.exposure = ok and 'ok' or 'failed'
+end
+
+function M.isNight(hour)
+  local o = M.opts
+  return hour >= o.nightFrom or hour < o.nightTo
+end
+
 local function setCamera(x, y, z, dx, dy)
   -- straight down, top of the image = direction of travel
   local q = quatFromDir(vec3(0, 0, -1), vec3(dx, dy, 0))
@@ -169,6 +204,10 @@ function M.findSpot(S)
   if spot and spot.lat then
     px, py = world.toGame(spot.lat, spot.lon, 0)
     if not px then return nil, 'BeamNG.Earth is not ready (cannot place the capture spot); use "Where I am now"' end
+  elseif spot and spot.id == 'camera' then
+    local c = cameraPose()
+    if not c then return nil, 'cannot read the camera position' end
+    px, py = c.x, c.y
   else
     local veh = world.playerVehicle()
     if not veh then return nil, 'no player vehicle' end
@@ -212,6 +251,7 @@ function M.start(ctx)
   if M.state then return false, 'already running' end
   local S = ctx.S
   if not S.W then return false, 'no corridor loaded' end
+  local camPose = M.opts.spot == 'camera' and cameraPose() or nil
   local cw, s = M.findSpot(S)
   if not cw then return false, s end
   local slots = slotsOn()
@@ -222,7 +262,9 @@ function M.start(ctx)
     dir = world.userPath('captures/' .. run .. '/'), shots = 0, missing = 0, results = {},
     saved = { showUI = config.t.showUI, showOverlays = config.t.showOverlays, isolate = config.t.isolate,
       timeScale = config.v.timeScale, puppetCap = config.v.puppetCap, autoEnabled = config.v.autoEnabled,
-      hour0 = S.W.hour0, t = S.W.t, dayType = S.W.dayType, tod = world.todHour() },
+      hour0 = S.W.hour0, t = S.W.t, dayType = S.W.dayType, tod = world.todHour(),
+      exposureBiasEV = (function() local o = exposureObj(); return o and tonumber(o.exposureBiasEV) or nil end)() },
+    camPose = camPose,
   }
   M.state = st
   S.capture = true                                -- main: player left out of the model, no real cars
@@ -264,6 +306,7 @@ local function restore(why)
     model.warmStart(S.W, config.v.warmStart_h, true)
   end
   if ctx.setTimeOfDay then ctx.setTimeOfDay(sv.tod) end
+  if sv.exposureBiasEV then setExposureBias(sv.exposureBiasEV) end
   hidePlayer(false)
   freezePlayer(false)
   gameCamera()
@@ -314,7 +357,7 @@ function M.update(S)
   -- hold the camera straight above the spot
   local x, y, z, dx, dy = geo.sample(cw.line, st.s, 0)
   local g = ground.at(cw, st.s) or z
-  setCamera(x, y, g + o.height_m, dx, dy)
+  if st.camPose then holdCamera(st.camPose) else setCamera(x, y, g + o.height_m, dx, dy) end
   M.holdPlayer(st)
   local ctx = st.ctx
   if st.phase == 'move' then
@@ -332,6 +375,7 @@ function M.update(S)
     for _, id in ipairs(W.cor.order) do model.clearWindow(W, id, ctx.env) end
     model.warmStart(W, config.v.warmStart_h, true)
     if ctx.setTimeOfDay then ctx.setTimeOfDay(slot.hour) end
+    setExposureBias(M.isNight(slot.hour) and o.nightEV or (st.saved.exposureBiasEV or 0))
     config.v.timeScale = o.settleScale
     st.phase, st.tSettle = 'settle', W.t
     diag.log('I', 'capture', '%s: settling', slot.label)

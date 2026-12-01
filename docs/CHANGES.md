@@ -1,5 +1,13 @@
 # Changes
 
+## 0.3.5 (capture: your camera view, brighter nights, 2026-12-01)
+
+- New default spot **Current camera view**: the camera's position and angle when you press Record are held for
+  the whole run (fly the free camera to the view you want first). The car is parked on the road nearest the view.
+- Night times of day (20:30 to 06:00) are filmed with +4 EV exposure bias (`capture.opts.nightEV`); the first
+  03:00 frames were black except the lamps. The game's own bias is put back at the end.
+- Retest: free camera to a view, Capture > Record times of day with 03:00 ticked; the 03:00 frames show the road.
+
 ## 0.3.4 (capture: fresh traffic for each time of day, 2026-12-01)
 
 - Wrong: a jam from one time carried into the next (southbound backed up at 03:00). The warm start continued from

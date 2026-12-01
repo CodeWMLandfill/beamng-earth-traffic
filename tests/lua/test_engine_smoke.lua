@@ -160,6 +160,28 @@ function S.main_runs_on_fake_engine()
   T.ok(E.player.hidden == false and config.t.showUI == true and config.v.timeScale == 1, 'everything restored')
   T.eq(capture.last.why, 'done', 'run finished')
   print(string.format('      capture: %d frames, %d camera moves', #E.shots, E.calls.camPosRot or 0))
+  -- spot 'camera': the camera's own pose is held for the whole run; night slots get the exposure bias, put back after
+  do
+    local camObj = { exposureBiasEV = 0.5 }
+    local savedFind = scenetree.findObject
+    scenetree.findObject = function(name) if name == 'PostEffectLocalExposureObject' then return camObj end return savedFind(name) end
+    core_camera.getPosition = function() return vec3(E.player.pos.x + 20, E.player.pos.y, 180) end
+    core_camera.getQuat = function() return quat(0.1, 0.2, 0.3, 0.9) end
+    capture.opts.spot, capture.opts.frames = 'camera', 2
+    for _, sl in ipairs(capture.opts.slots) do sl.on = (sl.id == '0300') end
+    local camWant = core_camera.getPosition()
+    T.ok(main.captureStart(), 'camera-view capture started')
+    local sawNight, g2 = false, 0
+    while capture.running() and g2 < 60 * 60 do
+      g2 = g2 + 1
+      E.frame = E.frame + 1
+      main.onUpdate(E.dt, E.dt, E.dt)
+      if camObj.exposureBiasEV == capture.opts.nightEV then sawNight = true end
+    end
+    T.ok(math.abs(E.camPos.x - camWant.x) < 0.01 and math.abs(E.camPos.z - 180) < 0.01, 'camera held at its own pose')
+    T.ok(sawNight and camObj.exposureBiasEV == 0.5, 'night exposure bias used, then put back')
+    scenetree.findObject = savedFind
+  end
   main.releaseTraffic()
   T.ok(not real.taken, 'released')
   setmetatable(_G, nil)
