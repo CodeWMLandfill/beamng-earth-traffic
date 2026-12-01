@@ -91,7 +91,6 @@ function S.window_edges_carry_micro_flux()
   for k = 1, 300 do macro.step(st, 2, { entry = 1.2 }) end
   -- micro window over cells 10..15: the macro offers cars at cell 10 and receives the micro outflow at 16
   st.windowA, st.windowB = 10, 15
-  local before = macro.vehicles(st)
   local offered = 0
   for k = 1, 50 do
     st.inflowToWindow = math.floor(st.pendingIn)      -- micro accepts whole cars

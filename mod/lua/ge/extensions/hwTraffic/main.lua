@@ -251,7 +251,6 @@ real.onBindFailed = function(car, err)
   diag.log('W', 'real', 'bind failed for car %d: %s', car.id, tostring(err))
 end
 
-local allCars = {}
 local function stepPuppets(cam, dt)
   S.puppetT = S.puppetT + dt
   if S.puppetT >= 0.2 then

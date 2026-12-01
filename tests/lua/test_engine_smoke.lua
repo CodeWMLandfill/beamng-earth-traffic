@@ -64,7 +64,8 @@ function S.main_runs_on_fake_engine()
   T.ok(puppets.stats.objects > 10, 'puppet objects: ' .. puppets.stats.objects)
   T.ok((E.calls.setPosRot or 0) > 1000, 'puppets moved: ' .. tostring(E.calls.setPosRot))
   T.ok(S2.T.stats.promotions > 3, 'promotions: ' .. S2.T.stats.promotions)
-  print(string.format('      smoke: binds %d (slow %d) releases %d  promotions %d demotions %d misses %d  puppets %d objects  routes %d  draws %d  balance A %.2f',
+  print(string.format('      smoke: binds %d (slow %d) releases %d  promotions %d demotions %d misses %d'
+    .. '  puppets %d objects  routes %d  draws %d  balance A %.2f',
     real.stats.binds, real.stats.slowBinds, real.stats.releases, S2.T.stats.promotions, S2.T.stats.demotions, S2.T.stats.misses,
     puppets.stats.objects, E.calls.route or 0, E.calls.draw or 0, require('hwTraffic/model').balance(S2.W, 'A')))
   -- the game switches a parked car back on and moves it (vehicle pooling / traffic respawn), and spawns one more
@@ -97,7 +98,11 @@ function S.main_runs_on_fake_engine()
     local ok, res = main.scenario(sc.id)
     T.ok(ok, 'scenario ' .. sc.id .. ': ' .. tostring(res))
   end
-  for f = 1, 300 do E.frame = E.frame + 1; for _, v in pairs(E.vehicles) do if v.active then v.pos = v.pos + v.vel * E.dt end end; main.onUpdate(E.dt, E.dt, E.dt) end
+  for _ = 1, 300 do
+    E.frame = E.frame + 1
+    for _, v in pairs(E.vehicles) do if v.active then v.pos = v.pos + v.vel * E.dt end end
+    main.onUpdate(E.dt, E.dt, E.dt)
+  end
   -- probes P3 and P7 (no vehicles needed) run to the end
   local probes = require('hwTraffic/probes')
   for _, id in ipairs({ 'P3', 'P7', 'P2', 'P1' }) do

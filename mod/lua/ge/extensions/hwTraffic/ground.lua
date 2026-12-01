@@ -6,7 +6,6 @@
 -- overpass decks and gantries are 5 m or more above the road), and the hit is accepted only inside a narrow band.
 -- A sample with no acceptable hit is extrapolated and retried later (terrain tiles may still be streaming in).
 -- The pack's own elevations and the global offset are only a fallback.
-local config = require('hwTraffic/config')
 local world = require('hwTraffic/world')
 local geo = require('hwTraffic/geo')
 
@@ -19,7 +18,7 @@ M.MAX_GRADE = 0.08
 M.prof = {}           -- cwId -> { line, z = {}, est = {}, t = {} }
 M.stats = { rays = 0, hits = 0, estimated = 0, seeds = 0, seedFail = 0, budgetHit = 0 }
 
-local floor, max, min, abs = math.floor, math.max, math.min, math.abs
+local floor, max, min = math.floor, math.max, math.min
 
 function M.reset() M.prof = {} end
 

@@ -53,7 +53,11 @@ RESET_PHYSICS = 1
 log = function(lvl, tag, msg) if lvl == 'E' then print('LOG E', tag, msg) end end
 jsonWriteFile = function(path, t) E.calls.jsonWrite = (E.calls.jsonWrite or 0) + 1; return true end
 jsonReadFile = function(path) return nil end
-FS = { fileExists = function(_, p) for _, x in ipairs(E.shots or {}) do if x == p then return true end end return false end, findFiles = function() return {} end, directoryCreate = function() end, getUserPath = function() return '/tmp/hwtraffic_test_user/' end }
+FS = {
+  fileExists = function(_, p) for _, x in ipairs(E.shots or {}) do if x == p then return true end end return false end,
+  findFiles = function() return {} end, directoryCreate = function() end,
+  getUserPath = function() return '/tmp/hwtraffic_test_user/' end,
+}
 loadJsonMaterialsFile = function() end
 
 -- ------------------------------------------------------------------ vehicles
@@ -159,7 +163,10 @@ createScreenshot = function(path, fmt) E.shots[#E.shots + 1] = path .. '.' .. fm
 -- an on-ramp joining NB at y = 2000 and an off-ramp leaving NB at y = 4000.
 local nodes = {}
 local function addNode(name, x, y, r) nodes[name] = { pos = vec3(x, y, 0), radius = r or 5.5, links = {} } end
-local function link(a, b, oneWay) local l = { drivability = 1, oneWay = oneWay, inNode = a, speedLimit = 29 }; nodes[a].links[b] = l; nodes[b].links[a] = l end
+local function link(a, b, oneWay)
+  local l = { drivability = 1, oneWay = oneWay, inNode = a, speedLimit = 29 }
+  nodes[a].links[b] = l; nodes[b].links[a] = l
+end
 for i = -50, 150 do addNode('nb' .. i, 0, i * 100); addNode('sb' .. i, -25, i * 100) end
 for i = -50, 149 do link('nb' .. i, 'nb' .. (i + 1), true); link('sb' .. (i + 1), 'sb' .. i, true) end
 addNode('onr1', 30, 1700, 3); addNode('onr2', 12, 1850, 3); link('onr1', 'onr2', true); link('onr2', 'nb20', true)

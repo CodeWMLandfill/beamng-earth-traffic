@@ -27,10 +27,10 @@ M.rebases = {}
 
 local S                -- main's state, set in update
 local slips, primes, ais = {}, {}, {}
+M.aiReports = ais      -- for the debug window / logs
 
 local function now() return world.now() end
 local function wait(n) for _ = 1, n or 1 do coroutine.yield() end end
-local function waitS(sec) local t0 = now(); while now() - t0 < sec do coroutine.yield() end end
 local function note(fmt, ...) local m = string.format(fmt, ...); M.running.log[#M.running.log + 1] = m; diag.log('I', 'probe', '%s', m) end
 
 local function playerFrame()

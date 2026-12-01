@@ -452,7 +452,7 @@ function M.settleFlux(ms, st)
 end
 
 -- Move the window so it covers [sCenter - behind, sCenter + ahead], snapped to whole macro cells.
-function M.setWindow(ms, st, sCenter, ahead, behind, by, env)
+function M.setWindow(ms, st, sCenter, ahead, behind, _by, env)
   local cw = ms.cw
   local c = cw.cells
   local L = cw.line.length
@@ -482,7 +482,7 @@ function M.setWindow(ms, st, sCenter, ahead, behind, by, env)
   end
   ms.wa, ms.wb = wa, wb
   ms.sA, ms.sB = (wa - 1) * c.len, wb * c.len
-  by = M.sortLanes(ms)
+  local by = M.sortLanes(ms)
   if st then
     for i = wa, wb do
       if not oa or i < oa or i > ob then spawnCell(ms, st, i, by, env) end
@@ -563,12 +563,9 @@ function M.step(ms, st, dt, env)
         end
       elseif d.wantsIn then d.wantsIn = nil end
       if not remove and ms.sB and d.s >= ms.sB then remove = 'window' end
-    else
-      -- pinned cars: the engine wrote s, v, lat this frame; keep the lane from the lateral position
-      if ms.sB and d.tier == 'real' and d.s >= ms.sB then
-        -- a real car that ran ahead of the window stays tracked (it is demoted by the tier logic)
-      end
     end
+    -- pinned cars: the engine wrote s, v, lat this frame (micro.pin). A real car that ran ahead of the window
+    -- stays tracked; the tier logic demotes it.
     if remove then
       if remove == 'exit' then
         ms.stats.exited = ms.stats.exited + 1

@@ -99,7 +99,8 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
           local sA, sB = (i0 + step - 1) * c.len, (i0 - step) * c.len
           local ax, ay = geo.sample(line, math.min(sA, line.length), 0)
           local bx, by = geo.sample(line, math.max(sB, 0), 0)
-          if math.sqrt((ax - cam.x) ^ 2 + (ay - cam.y) ^ 2) > range + c.len and math.sqrt((bx - cam.x) ^ 2 + (by - cam.y) ^ 2) > range + c.len then break end
+          local far = range + c.len
+          if math.sqrt((ax - cam.x) ^ 2 + (ay - cam.y) ^ 2) > far and math.sqrt((bx - cam.x) ^ 2 + (by - cam.y) ^ 2) > far then break end
         end
       end
     end

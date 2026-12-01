@@ -14,6 +14,8 @@ local model = require('hwTraffic/model')
 local micro = require('hwTraffic/micro')
 local ground = require('hwTraffic/ground')
 local diag = require('hwTraffic/diag')
+-- engine globals used only here (BeamNG GE Lua); read through _G so a missing one is just a failed pcall
+local G = _G
 
 local M = {}
 
@@ -54,25 +56,25 @@ local function setCamera(x, y, z, dx, dy)
   -- straight down, top of the image = direction of travel
   local q = quatFromDir(vec3(0, 0, -1), vec3(dx, dy, 0))
   local ok = pcall(function() core_camera.setPosRot(0, x, y, z, q.x, q.y, q.z, q.w) end)
-  if not ok then ok = pcall(function() setCameraPosRot(x, y, z, q.x, q.y, q.z, q.w) end) end
+  if not ok then ok = pcall(function() G.setCameraPosRot(x, y, z, q.x, q.y, q.z, q.w) end) end
   world.api.cameraPosRot = ok and 'ok' or 'missing'
   return ok
 end
 
 local function freeCamera()
-  local ok = pcall(function() commands.setFreeCamera() end)
+  local ok = pcall(function() G.commands.setFreeCamera() end)
   if not ok then ok = pcall(function() core_camera.setByName(0, 'free') end) end
   pcall(function() core_camera.setFOV(0, 60) end)
   world.api.freeCamera = ok and 'ok' or 'missing'
 end
 
 local function gameCamera()
-  local ok = pcall(function() commands.setGameCamera() end)
+  local ok = pcall(function() G.commands.setGameCamera() end)
   if not ok then pcall(function() core_camera.setByName(0, 'orbit') end) end
 end
 
 local function screenshot(path)
-  local ok, err = pcall(function() createScreenshot(path, M.opts.format) end)
+  local ok, err = pcall(function() G.createScreenshot(path, M.opts.format) end)
   world.api.createScreenshot = ok and 'ok' or tostring(err)
   return ok
 end
@@ -121,7 +123,8 @@ function M.findSpot(S)
   if spot and spot.lat then
     local rs, rd
     for _, r in ipairs(best.ramps) do
-      if r.kind == 'off' and math.abs(r.s - bestS) < 1500 and (not rd or math.abs(r.s - bestS) < rd) then rs, rd = r.s, math.abs(r.s - bestS) end
+      local d = math.abs(r.s - bestS)
+      if r.kind == 'off' and d < 1500 and (not rd or d < rd) then rs, rd = r.s, d end
     end
     if rs then bestS = rs - 80 end              -- the gore a little before the ramp start, so the exit lane shows
   end

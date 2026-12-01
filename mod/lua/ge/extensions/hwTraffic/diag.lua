@@ -72,7 +72,7 @@ function M.counts() return ringN, eventsN end
 -- M.timers[name] = { budget, last, sum1, n1, max1, avg1, maxW1, sum10, n10, avg10, max10 }
 M.timers = {}
 M.frame = { ms = 0, n = 0, history = {}, spikes = {} }
-local started, frameT0 = {}, nil
+local started = {}
 
 function M.budget(name, ms) local t = M.timers[name] or {}; t.budget = ms; M.timers[name] = t end
 

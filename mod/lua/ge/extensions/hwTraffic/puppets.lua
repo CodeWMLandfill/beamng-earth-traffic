@@ -5,7 +5,6 @@
 local config = require('hwTraffic/config')
 local cars = require('hwTraffic/cars')
 local world = require('hwTraffic/world')
-local diag = require('hwTraffic/diag')
 local ground = require('hwTraffic/ground')
 
 local M = {}

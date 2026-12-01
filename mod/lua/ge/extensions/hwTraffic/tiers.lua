@@ -201,7 +201,7 @@ function M.update(T, ctx)
       end
       if must and not slot then st.bubbleWait = st.bubbleWait + 1 end
       if tg.noPromotions then
-        -- keep reach info only
+        st.deferred = st.deferred + 0         -- promotions switched off: keep the reach information only
       elseif slot and must and promotedBubble < v.bubblePromotionsPerFrame then
         T.promote[#T.promote + 1] = c
         c.promoting = true

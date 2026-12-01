@@ -18,12 +18,10 @@ local model = require('hwTraffic/model')
 local macro = require('hwTraffic/macro')
 local micro = require('hwTraffic/micro')
 local real = require('hwTraffic/real')
-local puppets = require('hwTraffic/puppets')
 local impostors = require('hwTraffic/impostors')
 local recorder = require('hwTraffic/recorder')
 local scenarios = require('hwTraffic/scenarios')
 local corridorLoad = require('hwTraffic/corridorLoad')
-local corridor = require('hwTraffic/corridor')
 local capture = require('hwTraffic/capture')
 
 local M = {}
@@ -46,10 +44,6 @@ end
 local function header(label)
   if im.CollapsingHeader1 then return im.CollapsingHeader1(label) end
   return im.CollapsingHeader(label)
-end
-local function selectable(label, sel)
-  if im.Selectable1 then return im.Selectable1(label, sel) end
-  return im.Selectable(label, sel)
 end
 local function bptr(key, val)
   local p = ptrs[key]
@@ -107,7 +101,9 @@ local function overview(S, main)
     local h = model.hour(S.W)
     local n = tierCounts(S)
     txt(string.format('Model clock %02d:%02d %s%s   player %s   %s', math.floor(h), math.floor(h % 1 * 60), S.W.dayType,
-      S.night and ' (night)' or '', S.onCorridor and ('on ' .. tostring(S.playerCw) .. string.format(' s=%.0f m lane %d', S.player.s, S.player.lane)) or 'OFF the corridor',
+      S.night and ' (night)' or '',
+      S.onCorridor and ('on ' .. tostring(S.playerCw) .. string.format(' s=%.0f m lane %d', S.player.s, S.player.lane))
+        or 'OFF the corridor',
       real.taken and ('pool ' .. #real.pool) or 'traffic not taken over'))
     txt(string.format('Cars: real %d   puppets %d (budget %d, farthest %.0f m)   micro-only %d   impostors drawn %d%s',
       n.real, n.puppet, config.puppetBudget(), S.T.puppetFarthest or 0, n.micro, impostors.stats.drawn, impostors.stats.capped and ' (capped)' or ''))
@@ -148,7 +144,8 @@ local function overview(S, main)
     for k, v in pairs(world.api) do ctxt(v == 'ok' and GREEN or RED, k .. ': ' .. v) end
     txt('BeamNG.Earth API: ' .. (world.earth() and (world.earthReady() and 'ready' or 'present, not ready') or 'not found'))
     local gt = rawget(_G, 'gameplay_traffic')
-    txt('gameplay_traffic: ' .. (gt and ('state ' .. tostring(gt.getState and gt.getState()) .. ', ' .. #(gt.getTrafficList and gt.getTrafficList() or {}) .. ' cars') or 'not loaded'))
+    local nList = gt and #(gt.getTrafficList and gt.getTrafficList() or {}) or 0
+    txt('gameplay_traffic: ' .. (gt and ('state ' .. tostring(gt.getState and gt.getState()) .. ', ' .. nList .. ' cars') or 'not loaded'))
   end
 end
 
@@ -275,7 +272,8 @@ local function microTab(S)
   for _, id in ipairs(S.W.cor.order) do
     local ms = S.W.mic[id]
     local s = ms.stats
-    txt(string.format('%s: window %s, %d cars   in %d  ramp in %d  exits %d  out %d  spawned %d  returned %d  lane changes %d  capped %d  forced merges %d',
+    txt(string.format('%s: window %s, %d cars   in %d  ramp in %d  exits %d  out %d  spawned %d  returned %d'
+      .. '  lane changes %d  capped %d  forced merges %d',
       id, ms.sA and string.format('%.0f-%.0f m', ms.sA, ms.sB) or 'none', #ms.cars, s.inserted, s.rampIn, s.exited,
       s.leftWindow, s.spawned, s.returned, s.lc, s.capped, s.forcedMerge))
     for _, b in ipairs(ms.blocks) do txt(string.format('   block lane %d %.0f-%.0f m', b.lane, b.s0, b.s1)) end
@@ -389,7 +387,8 @@ local function overlaysTab()
   check('show overlays', config.t, 'showOverlays')
   im.Separator()
   txt('Freeze:')
-  for _, k in ipairs({ 'freezeMacro', 'freezeMicro', 'freezeTiers', 'noPromotions', 'noDemotions', 'freezeRoutes', 'freezeImpostors', 'densityCap' }) do
+  for _, k in ipairs({ 'freezeMacro', 'freezeMicro', 'freezeTiers', 'noPromotions', 'noDemotions', 'freezeRoutes',
+    'freezeImpostors', 'densityCap' }) do
     check(k, config.t, k)
   end
   if im.Button('Step the micro model once') then config.t.stepOnce = true end

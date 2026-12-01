@@ -48,7 +48,7 @@ local function checkLanes(ms)
 end
 
 function S.window_conservation_and_flow()
-  local W, cw = setup()
+  local W = setup()
   model.warmStart(W, 0.5)
   local player = cars.newPinned('player')
   local ms = W.mic.test
@@ -74,13 +74,14 @@ function S.window_conservation_and_flow()
   T.ok(ms.stats.inserted > 100, 'cars entered the window: ' .. ms.stats.inserted)
   T.ok(ms.stats.spawned > 50, 'cars spawned from density: ' .. ms.stats.spawned)
   T.ok(#ms.cars > 40, 'window holds cars: ' .. #ms.cars)
-  print(string.format('      stats: %d cars, inserted %d rampIn %d exited %d left %d spawned %d returned %d lc %d fail %d forced %d, worst gap %.2f, balance %.2f',
+  print(string.format('      stats: %d cars, inserted %d rampIn %d exited %d left %d spawned %d returned %d lc %d fail %d'
+    .. ' forced %d, worst gap %.2f, balance %.2f',
     #ms.cars, ms.stats.inserted, ms.stats.rampIn, ms.stats.exited, ms.stats.leftWindow, ms.stats.spawned,
     ms.stats.returned, ms.stats.lc, ms.stats.insertFail, ms.stats.forcedMerge, worstGap, model.balance(W, 'test')))
 end
 
 function S.ramps_merge_and_exit()
-  local W, cw = setup({ aadt = 120000, ramps = {
+  local W = setup({ aadt = 120000, ramps = {
     { s_m = 3000, kind = 'on', lanes = 1, length_m = 300 },
     { s_m = 3700, kind = 'off', lanes = 1, length_m = 250, split = 0.15 } } })
   model.warmStart(W, 0.5)
@@ -94,7 +95,7 @@ function S.ramps_merge_and_exit()
 end
 
 function S.blocked_lane_queues_and_zips()
-  local W, cw = setup({ ramps = {}, aadt = 140000 })
+  local W = setup({ ramps = {}, aadt = 140000 })
   model.warmStart(W, 0.5)
   local ms = W.mic.test
   micro.addBlock(ms, 0, 3500, 3510)
@@ -126,7 +127,7 @@ function S.density_cap_near_player()
 end
 
 function S.tiers_bubble_first_and_rarely_miss()
-  local W, cw = setup({ ramps = {}, aadt = 180000 })
+  local W = setup({ ramps = {}, aadt = 180000 })
   model.warmStart(W, 0.5)
   local ms = W.mic.test
   local player = cars.newPinned('player')
@@ -143,7 +144,7 @@ function S.tiers_bubble_first_and_rarely_miss()
     drivePlayer(ms, player, dt)
     env.centre.test, env.playerS.test = player.s, player.s
     model.update(W, dt, env)
-    local x, y, z, dx, dy = micro.pose(ms, player, 1)
+    local x, y, _, dx, dy = micro.pose(ms, player, 1)
     tiers.update(Tt, { now = now, cam = { x = x - dx * 6, y = y - dy * 6, z = 2, fx = dx, fy = dy, fz = 0, cosHalfFov = 0.5 },
       player = { car = player, cw = 'test', x = x, y = y, dx = dx, dy = dy, onCorridor = true },
       lists = W.mic, freeSlots = slots - Tt.nReal,
@@ -163,8 +164,6 @@ function S.tiers_bubble_first_and_rarely_miss()
       if c.bubble and c.tier ~= 'real' and nb < slots then bubbleGaps = bubbleGaps + 1 end
     end
     frames = frames + 1
-    local nr = 0
-    for _ in pairs(Tt.real) do nr = nr + 1 end
     T.ok(nr <= slots, 'never more real cars than slots: ' .. nr)
   end
   T.ok(Tt.stats.promotions > 5, 'promotions happen: ' .. Tt.stats.promotions)
@@ -180,7 +179,7 @@ end
 -- v1 test feedback: cars "weave around instead of sticking to their lanes". No discretionary change back to the
 -- lane just left within lcNoReturn_s, and a pause between changes.
 function S.lane_changes_do_not_weave()
-  local W, cw = setup({ ramps = {}, aadt = 150000 })
+  local W = setup({ ramps = {}, aadt = 150000 })
   model.warmStart(W, 0.5)
   local ms = W.mic.test
   local env = { centre = { test = 3000 }, playerS = {} }
@@ -227,7 +226,7 @@ function S.pinned_lane_has_hysteresis()
 end
 
 function S.puppet_budget_and_range()
-  local W, cw = setup({ ramps = {} })
+  local W = setup({ ramps = {} })
   model.warmStart(W, 1)
   local env = { centre = { test = 4000 }, playerS = {} }
   for k = 1, 60 * 5 do model.update(W, 0.2, env) end
@@ -239,7 +238,7 @@ function S.puppet_budget_and_range()
     local x, y, z = micro.pose(ms, c, 1)
     all[#all + 1] = { car = c, cwId = 'test', x = x, y = y, z = z }
   end
-  local set = tiers.updatePuppets(Tt, { all = all, cam = { x = 4000, y = -5, z = 3, fx = 1, fy = 0, fz = 0, cosHalfFov = 0.5 } })
+  tiers.updatePuppets(Tt, { all = all, cam = { x = 4000, y = -5, z = 3, fx = 1, fy = 0, fz = 0, cosHalfFov = 0.5 } })
   T.ok(Tt.nPuppets <= 50, 'Low preset caps puppets at 50: ' .. Tt.nPuppets)
   T.ok(Tt.puppetFarthest <= config.v.puppetRange_m + 1, 'puppet range: ' .. Tt.puppetFarthest)
   config.applyPreset('High')
