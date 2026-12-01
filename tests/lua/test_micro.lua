@@ -1,0 +1,184 @@
+-- Micro model + coupling: conservation across the window, no overlaps, ramps, lane blocks, density cap, tiers.
+local config = require('hwTraffic/config')
+local corridor = require('hwTraffic/corridor')
+local model = require('hwTraffic/model')
+local micro = require('hwTraffic/micro')
+local cars = require('hwTraffic/cars')
+local tiers = require('hwTraffic/tiers')
+
+local S = {}
+
+local function setup(opts)
+  opts = opts or {}
+  config.v.cell_m = 200
+  local cw = T.straightCorridor(opts.length or 8000, opts.lanes or 3, opts.ramps or {
+    { s_m = 3000, kind = 'on', lanes = 1, length_m = 300 },
+    { s_m = 4600, kind = 'off', lanes = 1, length_m = 250, split = 0.15 } },
+    { demand = { aadt = opts.aadt or 150000 } })
+  local cor = corridor.new('test', 'test')
+  corridor.add(cor, cw)
+  local W = model.new(cor, { hour = opts.hour or 8, seed = opts.seed or 11 })
+  return W, cw
+end
+
+-- the test player drives like a model car (IDM in its lane) but is pinned, as the real player would be
+local function drivePlayer(ms, player, dt)
+  local by = micro.sortLanes(ms)
+  local a = micro.accIn(ms, player, player.lane, player.s, player.v, by)
+  player.sPrev = player.s
+  local vn = math.max(0, player.v + a * dt)
+  player.s = player.s + (player.v + vn) / 2 * dt
+  player.v = vn
+end
+
+local function checkLanes(ms)
+  local by = micro.sortLanes(ms)
+  local worst, info = math.huge, ''
+  for lane, arr in pairs(by) do
+    for i = 2, #arr do
+      local g = arr[i].s - arr[i].len - arr[i - 1].s
+      if g < worst and not arr[i].pinned and not arr[i - 1].pinned then
+        worst = g
+        info = string.format('lane %d s %.1f (%s, lc %s) behind s %.1f (%s, lc %s)', lane, arr[i - 1].s, arr[i - 1].tier,
+          tostring(arr[i - 1].lcT), arr[i].s, arr[i].tier, tostring(arr[i].lcT))
+      end
+    end
+  end
+  return worst, info
+end
+
+function S.window_conservation_and_flow()
+  local W, cw = setup()
+  model.warmStart(W, 0.5)
+  local player = cars.newPinned('player')
+  local ms = W.mic.test
+  micro.addPinned(ms, player)
+  player.s, player.v, player.lane = 1000, 27, 1
+  local removed = 0
+  local env = { centre = { test = player.s }, playerS = { test = player.s }, playerCw = 'test',
+    onRemove = function() removed = removed + 1 end }
+  local worstGap, worstInfo = math.huge, nil
+  for k = 1, 4 * 60 * 30 do              -- 4 min at 30 fps (player drives 6.5 km)
+    local dt = 1 / 30
+    drivePlayer(ms, player, dt)
+    env.centre.test, env.playerS.test = player.s, player.s
+    model.update(W, dt, env)
+    if k % 30 == 0 then
+      local g, info = checkLanes(ms)
+      if g < worstGap then worstGap = g; worstInfo = info .. string.format(' t=%.1f', W.t) end
+      local b = model.balance(W, 'test')
+      if math.abs(b) > 3 then error(string.format('conservation broke at t=%.1f: %.2f', W.t, b)) end
+    end
+  end
+  T.ok(worstGap > -1.5, 'cars overlap in a lane: worst gap ' .. worstGap .. ' ' .. tostring(worstInfo))
+  T.ok(ms.stats.inserted > 100, 'cars entered the window: ' .. ms.stats.inserted)
+  T.ok(ms.stats.spawned > 50, 'cars spawned from density: ' .. ms.stats.spawned)
+  T.ok(#ms.cars > 40, 'window holds cars: ' .. #ms.cars)
+  print(string.format('      stats: %d cars, inserted %d rampIn %d exited %d left %d spawned %d returned %d lc %d fail %d forced %d, worst gap %.2f, balance %.2f',
+    #ms.cars, ms.stats.inserted, ms.stats.rampIn, ms.stats.exited, ms.stats.leftWindow, ms.stats.spawned,
+    ms.stats.returned, ms.stats.lc, ms.stats.insertFail, ms.stats.forcedMerge, worstGap, model.balance(W, 'test')))
+end
+
+function S.ramps_merge_and_exit()
+  local W, cw = setup({ aadt = 120000, ramps = {
+    { s_m = 3000, kind = 'on', lanes = 1, length_m = 300 },
+    { s_m = 3700, kind = 'off', lanes = 1, length_m = 250, split = 0.15 } } })
+  model.warmStart(W, 0.5)
+  local env = { centre = { test = 3200 }, playerS = {} }
+  for k = 1, 10 * 60 * 5 do model.update(W, 0.2, env) end
+  local ms = W.mic.test
+  T.ok(ms.stats.rampIn > 20, 'on-ramp cars entered: ' .. ms.stats.rampIn)
+  T.ok(ms.stats.exited > 20, 'off-ramp cars left: ' .. ms.stats.exited)
+  T.ok(ms.stats.forcedMerge <= ms.stats.rampIn * 0.2, 'most ramp cars merge on their own: forced ' .. ms.stats.forcedMerge)
+  T.ok(math.abs(model.balance(W, 'test')) < 3, 'balance ' .. model.balance(W, 'test'))
+end
+
+function S.blocked_lane_queues_and_zips()
+  local W, cw = setup({ ramps = {}, aadt = 140000 })
+  model.warmStart(W, 0.5)
+  local ms = W.mic.test
+  micro.addBlock(ms, 0, 3500, 3510)
+  local env = { centre = { test = 3300 }, playerS = {} }
+  for k = 1, 10 * 60 * 5 do model.update(W, 0.2, env) end
+  -- nobody drives through the block
+  for _, c in ipairs(ms.cars) do
+    if c.lane == 0 then T.ok(not (c.s > 3500 and c.s - c.len < 3510), 'car inside the block') end
+  end
+  T.ok(ms.stats.lc > 50, 'lane changes around the block: ' .. ms.stats.lc)
+  T.ok(ms.stats.leftWindow > 50, 'traffic still flows past: ' .. ms.stats.leftWindow)
+end
+
+function S.density_cap_near_player()
+  local W, cw = setup({ ramps = {} })
+  local st = W.mac.test
+  for i = 1, st.n do st.k[i] = 110 / 1000 * cw.cells.lanes[i] end   -- 110 veh/km/lane jam everywhere
+  st.totalIn = require('hwTraffic/macro').vehicles(st)
+  local env = { centre = { test = 4000 }, playerS = { test = 4000 } }
+  config.t.densityCap = true
+  model.update(W, 0.2, env)
+  local ms = W.mic.test
+  local n = 0
+  for _, c in ipairs(ms.cars) do if math.abs(c.s - 4000) < 100 then n = n + 1 end end
+  local cap = config.v.densityCap_vkl * 0.2 * 3
+  T.ok(n <= cap + 3, string.format('cars next to the player %d <= cap %.0f', n, cap))
+  T.ok(ms.stats.capped > 0, 'ghosts kept')
+  T.ok(math.abs(model.balance(W, 'test')) < 1e-6, 'ghosts conserve: ' .. model.balance(W, 'test'))
+end
+
+function S.tiers_promote_one_per_frame_and_rarely_miss()
+  local W, cw = setup({ ramps = {}, aadt = 180000 })
+  model.warmStart(W, 0.5)
+  local ms = W.mic.test
+  local player = cars.newPinned('player')
+  micro.addPinned(ms, player)
+  player.s, player.v, player.lane, player.lat = 2000, 30, 1, 0
+  local Tt = tiers.new()
+  local slots = 10
+  local env = { centre = { test = player.s }, playerS = { test = player.s }, playerCw = 'test' }
+  local maxPerFrame = 0
+  local now = 0
+  for k = 1, 3 * 60 * 30 do
+    local dt = 1 / 30
+    now = now + dt
+    drivePlayer(ms, player, dt)
+    env.centre.test, env.playerS.test = player.s, player.s
+    model.update(W, dt, env)
+    local x, y, z, dx, dy = micro.pose(ms, player, 1)
+    tiers.update(Tt, { now = now, cam = { x = x - dx * 6, y = y - dy * 6, z = 2, fx = dx, fy = dy, fz = 0, cosHalfFov = 0.5 },
+      player = { car = player, cw = 'test', x = x, y = y, dx = dx, dy = dy, onCorridor = true },
+      lists = W.mic, freeSlots = slots - Tt.nReal,
+      posOf = function(c) return micro.pose(ms, c, W.alpha) end })
+    local p = 0
+    for _, c in ipairs(Tt.demote) do tiers.onDemoted(Tt, c, now) end
+    for _, c in ipairs(Tt.promote) do tiers.onPromoted(Tt, c, now); p = p + 1 end
+    if p > maxPerFrame then maxPerFrame = p end
+    local nr = 0
+    for _ in pairs(Tt.real) do nr = nr + 1 end
+    T.ok(nr <= slots, 'never more real cars than slots: ' .. nr)
+  end
+  T.ok(Tt.stats.promotions > 5, 'promotions happen: ' .. Tt.stats.promotions)
+  T.ok(maxPerFrame <= 1 or Tt.stats.overlaps > 0, 'one promotion per frame unless an overlap: ' .. maxPerFrame)
+  print(string.format('      tiers: promotions %d demotions %d forced %d overlaps %d yields %d misses %d deferred %d',
+    Tt.stats.promotions, Tt.stats.demotions, Tt.stats.forced, Tt.stats.overlaps, Tt.stats.yields, Tt.stats.misses, Tt.stats.deferred))
+end
+
+function S.puppet_budget_and_range()
+  local W, cw = setup({ ramps = {} })
+  model.warmStart(W, 1)
+  local env = { centre = { test = 4000 }, playerS = {} }
+  for k = 1, 60 * 5 do model.update(W, 0.2, env) end
+  local ms = W.mic.test
+  config.applyPreset('Low')
+  local Tt = tiers.new()
+  local all = {}
+  for _, c in ipairs(ms.cars) do
+    local x, y, z = micro.pose(ms, c, 1)
+    all[#all + 1] = { car = c, cwId = 'test', x = x, y = y, z = z }
+  end
+  local set = tiers.updatePuppets(Tt, { all = all, cam = { x = 4000, y = -5, z = 3, fx = 1, fy = 0, fz = 0, cosHalfFov = 0.5 } })
+  T.ok(Tt.nPuppets <= 50, 'Low preset caps puppets at 50: ' .. Tt.nPuppets)
+  T.ok(Tt.puppetFarthest <= config.v.puppetRange_m + 1, 'puppet range: ' .. Tt.puppetFarthest)
+  config.applyPreset('High')
+end
+
+return S

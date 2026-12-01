@@ -1,0 +1,91 @@
+-- Runs hwTraffic_main for a few simulated minutes on the fake engine (engine_stub.lua): corridor built from the road
+-- graph, traffic taken over, the player driving north. Catches Lua errors in every engine-side module and in every
+-- debug window tab; checks that promotions, swaps, puppets, impostors and routes happen at all.
+local S = {}
+
+function S.main_runs_on_fake_engine()
+  local E = require('engine_stub')
+  local config = require('hwTraffic/config')
+  local diag = require('hwTraffic/diag')
+  config.t.autoLoad = false
+  local main = require('hwTraffic/main')
+  local real = require('hwTraffic/real')
+  local puppets = require('hwTraffic/puppets')
+  main.onExtensionLoaded()
+  E.player = E.newVehicle(vec3(1.8, 0, 0.5), vec3(0, 1, 0), 27)
+  E.spawnTraffic(12)
+  -- frame loop: player drives at 27 m/s in lane ~1; real vehicles move with their velocity (and the AI speed cap)
+  local built = false
+  for f = 1, 60 * 150 do
+    E.frame = f
+    local dt = E.dt
+    for _, v in pairs(E.vehicles) do
+      if v.active then
+        if v ~= E.player and v.ai == 'path' and v.aiSpeed then
+          local sp = v.vel:length()
+          local want = math.min(v.aiSpeed, 40)
+          local ns = sp + math.max(-4 * dt, math.min(2 * dt, want - sp))
+          v.vel = v.dir * ns
+        end
+        v.pos = v.pos + v.vel * dt
+      end
+      if v.resetAt and f >= v.resetAt then v.resetAt = nil; main.onVehicleResetted(v.id) end
+    end
+    if f == 30 and not built then built = main.buildHere(8000, 3000); T.ok(built, 'corridor built: ' .. tostring(main.S.status)) end
+    main.onUpdate(dt, dt, dt)
+    -- ImGui must be balanced every frame
+    T.eq(E.imguiDepth.table, 0, 'tables balanced'); T.eq(E.imguiDepth.win, 0, 'windows balanced')
+  end
+  local S2 = main.S
+  -- no module errors
+  for name, t in pairs(diag.timers) do
+    if (t.errors or 0) > 0 then
+      local lines = {}
+      for _, l in ipairs(diag.recentLog(200)) do if l and l.lvl == 'E' then lines[#lines + 1] = l.mod .. ': ' .. l.msg end end
+      error(string.format('module %s had %d errors; last: %s', name, t.errors, lines[#lines] or '?'))
+    end
+  end
+  T.ok(#S2.cor.order == 2, 'both directions found: ' .. #S2.cor.order)
+  local cwA = S2.cor.cways.A
+  local nOn, nOff = 0, 0
+  for _, r in ipairs(cwA.ramps) do if r.kind == 'on' then nOn = nOn + 1 else nOff = nOff + 1 end end
+  T.ok(nOn >= 1 and nOff >= 1, string.format('ramps found from the graph: on %d off %d', nOn, nOff))
+  T.ok(S2.onCorridor, 'player located on the corridor')
+  T.ok(real.taken and #real.pool == 12, 'traffic taken over: ' .. #real.pool)
+  T.ok(real.stats.binds > 3, 'real cars bound: ' .. real.stats.binds)
+  T.ok((E.calls.route or 0) > 3, 'routes issued: ' .. tostring(E.calls.route))
+  T.ok(puppets.stats.objects > 10, 'puppet objects: ' .. puppets.stats.objects)
+  T.ok((E.calls.setPosRot or 0) > 1000, 'puppets moved: ' .. tostring(E.calls.setPosRot))
+  T.ok(S2.T.stats.promotions > 3, 'promotions: ' .. S2.T.stats.promotions)
+  print(string.format('      smoke: binds %d (slow %d) releases %d  promotions %d demotions %d misses %d  puppets %d objects  routes %d  draws %d  balance A %.2f',
+    real.stats.binds, real.stats.slowBinds, real.stats.releases, S2.T.stats.promotions, S2.T.stats.demotions, S2.T.stats.misses,
+    puppets.stats.objects, E.calls.route or 0, E.calls.draw or 0, require('hwTraffic/model').balance(S2.W, 'A')))
+  -- scenarios run without errors
+  for _, sc in ipairs(require('hwTraffic/scenarios').list) do
+    local ok, res = main.scenario(sc.id)
+    T.ok(ok, 'scenario ' .. sc.id .. ': ' .. tostring(res))
+  end
+  for f = 1, 300 do E.frame = E.frame + 1; for _, v in pairs(E.vehicles) do if v.active then v.pos = v.pos + v.vel * E.dt end end; main.onUpdate(E.dt, E.dt, E.dt) end
+  -- probes P3 and P7 (no vehicles needed) run to the end
+  local probes = require('hwTraffic/probes')
+  for _, id in ipairs({ 'P3', 'P7', 'P2', 'P1' }) do
+    probes.start(id)
+    local guard = 0
+    while probes.running and guard < 60 * 120 do
+      guard = guard + 1
+      E.frame = E.frame + 1
+      for _, v in pairs(E.vehicles) do
+        if v.active then v.pos = v.pos + v.vel * E.dt end
+        if v.resetAt and E.frame >= v.resetAt then v.resetAt = nil; main.onVehicleResetted(v.id) end
+      end
+      main.onUpdate(E.dt, E.dt, E.dt)
+    end
+    local r = probes.results[id]
+    T.ok(r and not tostring(r.verdict):find('ERROR'), id .. ': ' .. tostring(r and r.verdict))
+    print('      ' .. id .. ': ' .. tostring(r.verdict))
+  end
+  main.releaseTraffic()
+  T.ok(not real.taken, 'released')
+end
+
+return S

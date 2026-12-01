@@ -1,0 +1,148 @@
+-- hwTraffic config: every tunable number and every debug toggle in one table, so the debug window can show and
+-- change all of them. Values follow the v1 plan (Traffic mod v1: programming plan, 2026-12-01).
+local M = {}
+
+M.VERSION = '0.1.0-v1test'
+
+-- Tunables. Units in the names: _s seconds, _m metres, _ms m/s (speeds) unless noted, _kmh, _vkl (veh/km/lane).
+M.v = {
+  -- real cars (tier 1)
+  realSlots = 10,
+  promoteHorizonFree_s = 5.0,     -- promote this early while slots are free
+  promoteHorizonBusy_s = 3.0,     -- ... and this early when more than busyCount cars are close
+  busyCount = 7,
+  forceAt_s = 1.0,                -- swap anyway (even in view) at this reach time
+  hiddenDist_m = 30,              -- a swap farther than this counts as hidden
+  incumbentBonus_s = 0.3,
+  minResidency_s = 0.5,
+  demoteAt_s = 6.0,               -- a real car may be demoted once its reach time passes this
+  behindWeight = 0.5,             -- reach-time weight for cars behind (plan: x2 on reach time)
+  vMargin_ms = 4.0,
+  contactGap_m = 12.0,
+  laneChange_s = 3.0,
+  candidateRange_m = 600,
+  maxPromotionsPerFrame = 1,
+  standby = 2,                    -- real vehicles kept active + reset out of sight, ready for an instant swap
+  yieldAt_s = 0.6,                -- a puppet with no slot under this reach time yields
+  urgentDist_m = 15,
+  overlapPad_m = 0.4,             -- ghost-overlap box padding
+
+  -- puppets (tier 2)
+  puppetCap = 150,                -- set by the preset
+  puppetRange_m = 400,            -- in view; scaled by the weights below
+  offscreenWeight = 0.35,
+  opposingWeight = 0.7,
+  puppetHysteresis = 0.15,
+  puppetPixelSkip = 1.0,          -- skip a pose push while screen motion stays under this many pixels
+  screenPxPerRad = 1663,          -- 1080p, 60 degree FOV (1 m at d metres ~ 1663/d px)
+  laneChangeDur_s = 4.0,          -- 3 to 5 s lateral profile
+
+  -- impostors (tier 3)
+  impostorCap = 3000,
+  impostorRangeDay_m = 10000,
+  impostorRangeNight_m = 10000,
+  impostorNear_m = 350,           -- impostors start where puppets end, at least this far
+
+  -- micro model (IDM + MOBIL), defaults from the Freeway Traffic Lab calibration
+  microHz = 5,
+  window_m = 700,                 -- micro window half-length along the player's carriageway
+  windowBehind_m = 450,
+  opposingWindow_m = 450,
+  v0_ms = 30, T_s = 1.2, s0_m = 2.9, a_ms2 = 1.3, b_ms2 = 1.6, delta = 4,
+  heterogeneity = 0.15,
+  politeness = 0.3, lcThreshold = 0.2, passThreshold = 0.6, bSafe_ms2 = 4.0, keepRight = 0.1,
+  courtesy = 0.6,                 -- share of drivers who open a gap for a merging car
+  zipperRange_m = 250,            -- forced merges start this far before a blockage
+  noise_ms2 = 0.15,
+  truckShare = 0.08,
+  laneWidth_m = 3.65,
+  densityCap_vkl = 60,            -- jam density cap next to the player
+  densityCapZone_m = 150,
+  m3BunchK = 2.0, m3MinHeadway_s = 1.5,
+
+  -- macro model (CTM)
+  cell_m = 200,
+  link_m = 10000,
+  loadRadius_m = 100000,
+  macroStep_s = 2.0,              -- model seconds per macro step (CFL: 200 m / 30 m/s = 6.7 s max)
+  vf_kmh = 108, capacity_vhl = 2160, waveSpeed_kmh = 15, jamDensity_vkl = 133, capacityDrop = 0.09,
+  macroSliceCells = 400,          -- cells updated per frame at most (time slicing)
+  warmStart_h = 1.5,              -- fast-forward this much model time on load
+  timeScale = 1.0,                -- model time per game time (debug)
+
+  -- budgets (ms per frame of our GE Lua)
+  budgetTotal_ms = 1.0,
+  autoTargetFrame_ms = 16.7,
+  autoEnabled = true,
+}
+
+-- Presets: the counts that scale per PC.
+M.PRESETS = {
+  Low = { puppetCap = 50, impostorCap = 1000, impostorRangeDay_m = 3000, impostorRangeNight_m = 6000 },
+  Medium = { puppetCap = 100, impostorCap = 2000, impostorRangeDay_m = 6000, impostorRangeNight_m = 10000 },
+  High = { puppetCap = 150, impostorCap = 3000, impostorRangeDay_m = 10000, impostorRangeNight_m = 10000 },
+}
+M.preset = 'High'
+
+-- Debug toggles: freeze, isolate, force.
+M.t = {
+  enabled = true,
+  showUI = true,                 -- the debug window (console: hwTraffic_main.toggleUI())
+  autoLoad = true,               -- load the first corridor pack when BeamNG.Earth is ready
+  autoTakeover = true,           -- take over the game's traffic cars once the player is on the corridor
+  takeoverMode = 'remove',       -- 'remove' (out of gameplay_traffic) | 'protect' (claim flags, stays listed)
+  quatOrder = 1,                 -- swap rotation: 1 = inv(cur) * target, 2 = target * inv(cur) (probe P2 decides)
+  puppetFlip = false,            -- puppet meshes face the other way (probe P9 / visual check)
+  puppetLights = true,
+  freezeMacro = false, freezeMicro = false, freezeTiers = false,
+  noPromotions = false, noDemotions = false, freezeRoutes = false, freezeImpostors = false,
+  isolate = 'none',              -- 'none' | 'real' | 'puppets' | 'impostors' | 'macro'
+  forceDataTier = 0,             -- 0 = as built, 1..4 = force every link to that fallback tier
+  densityCap = true,
+  swapSpinUp = true, swapBrakeRelease = true, swapGearMatch = true, swapFlipSpin = false,
+  stepOnce = false,
+  showOverlays = true,
+}
+
+-- Overlays shown in the world.
+M.o = {
+  tiers = true, reach = false, swaps = true, macro = false, flow = false, routes = false,
+  micro = false, overlap = true, minimap = true,
+}
+
+function M.applyPreset(name)
+  local p = M.PRESETS[name]
+  if not p then return false end
+  for k, v in pairs(p) do M.v[k] = v end
+  M.preset = name
+  return true
+end
+
+-- Auto mode: trims or restores the puppet and impostor caps from the frame time. Holds a 10 s minimum between
+-- direction changes so it cannot oscillate faster than that (acceptance: at most one reversal per 10 s).
+M.auto = { scale = 1.0, lastChange = -1e9, lastDir = 0, over = 0, under = 0, reason = 'start' }
+
+function M.autoUpdate(now, frameMs, dt)
+  local a, v = M.auto, M.v
+  if not v.autoEnabled then a.scale = 1.0; return a.scale end
+  local target = v.autoTargetFrame_ms
+  if frameMs > target * 1.1 then a.over, a.under = a.over + dt, 0
+  elseif frameMs < target * 0.85 then a.under, a.over = a.under + dt, 0
+  else a.over, a.under = 0, 0 end
+  local function change(dir, why)
+    if a.lastDir ~= 0 and dir ~= a.lastDir and now - a.lastChange < 10 then return end
+    if now - a.lastChange < 1.0 then return end
+    a.scale = math.max(0.2, math.min(1.0, a.scale + dir * 0.1))
+    a.lastChange, a.lastDir, a.reason = now, dir, why
+  end
+  if a.over >= 1.0 and a.scale > 0.2 then change(-1, string.format('frame %.1f ms > %.1f', frameMs, target)); a.over = 0 end
+  if a.under >= 5.0 and a.scale < 1.0 then change(1, string.format('frame %.1f ms < %.1f', frameMs, target)); a.under = 0 end
+  return a.scale
+end
+
+function M.puppetBudget() return math.floor(M.v.puppetCap * M.auto.scale + 0.5) end
+function M.impostorBudget() return math.floor(M.v.impostorCap * M.auto.scale + 0.5) end
+
+M.applyPreset('High')
+
+return M

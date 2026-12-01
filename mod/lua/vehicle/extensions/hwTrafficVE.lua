@@ -1,0 +1,135 @@
+-- hwTrafficVE: the vehicle-Lua half of hwTraffic. Loaded on every vehicle the mod takes over:
+--   veh:queueLuaCommand('extensions.load("hwTrafficVE")')
+-- prime(speed, gear, flip, spin, brake): make a just-teleported car drivable at speed in the same step, to stop
+-- spin-outs: release the parking brake, pick a gear, spin each wheel up to rolling speed with a one-step tangential
+-- force on its tread nodes (balanced so the body gets no second push). Idea from BeamNG.Earth spawnMotion.lua (MIT).
+-- Several calls are UNVERIFIED and pcall'd; the result goes back to GE (hwTraffic_main.onPrime) for the swap log:
+--   input.event('parkingbrake', 0, FILTER_DIRECT), controller.mainController.shiftToGearIndex(n)
+-- The wheel-spin sign is the open question from the swap study: probe P1 compares flip = false / true via slip().
+local M = {}
+
+local primeLog = {}
+
+local function nodeIds(wid, w)
+  local out, seen = {}, {}
+  local function add(t)
+    if type(t) ~= 'table' then return end
+    for _, x in pairs(t) do
+      local id = tonumber(type(x) == 'table' and (x.cid or x.id) or x)
+      if id and not seen[id] then seen[id] = true; out[#out + 1] = id end
+    end
+  end
+  add(w.treadNodes); add(w.nodes)
+  local dw = v and v.data and v.data.wheels and v.data.wheels[wid]
+  if dw then add(dw.treadNodes); add(dw.nodes) end
+  return out
+end
+
+local function spinWheels(speed, flip)
+  local dt = 1 / ((tonumber(physicsFPS) or 2000))
+  local dir, upv = obj:getDirectionVector(), obj:getDirectionVectorUp()
+  local bv = obj:getVelocity()
+  local done = 0
+  for wid, w in pairs(wheels.wheels or {}) do
+    local r, n1, n2 = tonumber(w.radius), tonumber(w.node1), tonumber(w.node2)
+    if r and r > 0.08 and n1 and n2 then
+      local p1, p2 = vec3(obj:getNodePosition(n1)), vec3(obj:getNodePosition(n2))
+      local axis = (p2 - p1):normalized()
+      local c = (p1 + p2) * 0.5
+      local rows, bottom, bottomScore = {}, nil, math.huge
+      for _, id in ipairs(nodeIds(wid, w)) do
+        if id ~= n1 and id ~= n2 then
+          local rel = vec3(obj:getNodePosition(id)) - c
+          rel = rel - axis * rel:dot(axis)
+          local rl = rel:length()
+          if rl > r * 0.35 and rl < r * 1.6 then
+            rows[#rows + 1] = { id = id, rel = rel, rl = rl }
+            local sc = rel:dot(upv)
+            if sc < bottomScore then bottom, bottomScore = rel, sc end
+          end
+        end
+      end
+      if #rows >= 6 and bottom then
+        -- rolling without slip: the contact patch moves backwards relative to the body
+        local sign = axis:cross(bottom):dot(dir) >= 0 and -1 or 1
+        if flip then sign = -sign end
+        local forces, mean = {}, vec3(0, 0, 0)
+        for _, nd in ipairs(rows) do
+          local t = axis:cross(nd.rel):normalized() * sign
+          local nv = vec3(obj:getNodeVelocityVectorXYZ(nd.id))
+          local cur = (nv - bv):dot(t)
+          local want = speed * nd.rl / r
+          local f = t * (obj:getNodeMass(nd.id) * (want - cur) / dt)
+          forces[#forces + 1] = { id = nd.id, f = f }
+          mean = mean + f
+        end
+        mean = mean / #forces
+        for _, x in ipairs(forces) do
+          local f = x.f - mean
+          obj:applyForceVector(x.id, float3(f.x, f.y, f.z))
+        end
+        done = done + 1
+      end
+    end
+  end
+  return done
+end
+
+function M.prime(speed, gear, flip, spin, brake)
+  primeLog = {}
+  local function try(name, fn)
+    local ok, res = pcall(fn)
+    primeLog[#primeLog + 1] = name .. '=' .. (ok and tostring(res) or ('ERR ' .. tostring(res)))
+  end
+  if brake ~= false then
+    try('parkingbrake', function() input.event('parkingbrake', 0, FILTER_DIRECT); return true end)
+    try('brake', function() input.event('brake', 0, FILTER_DIRECT); return true end)
+  end
+  if gear then
+    try('gear', function() controller.mainController.shiftToGearIndex(gear); return gear end)
+  end
+  if spin ~= false and speed > 0.5 then
+    try('wheels', function() return spinWheels(speed, flip) end)
+  end
+  obj:queueGameEngineLua(string.format('if hwTraffic_main then hwTraffic_main.onPrime(%d, %q) end',
+    obj:getId(), table.concat(primeLog, ' ')))
+end
+
+-- slip check that does not depend on any sign convention: the lowest node of each wheel should be nearly still in
+-- the world when the wheel rolls. Reports the worst wheel's contact-node speed (m/s) to GE.
+local function contactSlip()
+  local worst = 0
+  local upv = obj:getDirectionVectorUp()
+  for wid, w in pairs(wheels.wheels or {}) do
+    local best, bestScore = nil, math.huge
+    for _, id in ipairs(nodeIds(wid, w)) do
+      local sc = vec3(obj:getNodePosition(id)):dot(upv)
+      if sc < bestScore then best, bestScore = id, sc end
+    end
+    if best then
+      local s = vec3(obj:getNodeVelocityVectorXYZ(best)):length()
+      if s > worst then worst = s end
+    end
+  end
+  return worst
+end
+
+function M.slip(tag)
+  local ok, s = pcall(contactSlip)
+  obj:queueGameEngineLua(string.format('if hwTraffic_main then hwTraffic_main.onSlip(%d, %s, %.3f) end', obj:getId(),
+    string.format('%q', tostring(tag or '')), ok and s or -1))
+end
+
+function M.lights(on)
+  pcall(function() electrics.setLightsState(on and 1 or 0) end)
+end
+
+-- probe P5 / P6: the AI's state for the debug window
+function M.aiReport(tag)
+  local ok, st = pcall(function() return ai.getState and ai.getState() or {} end)
+  local mode = ok and st and (st.mode or st.aiMode) or '?'
+  obj:queueGameEngineLua(string.format('if hwTraffic_main then hwTraffic_main.onAiReport(%d, %q, %q) end', obj:getId(),
+    tostring(tag or ''), tostring(mode)))
+end
+
+return M

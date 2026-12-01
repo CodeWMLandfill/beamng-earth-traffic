@@ -1,0 +1,210 @@
+-- hwTraffic world: every engine call the mod makes that is not tier-specific, in one place, each guarded, so a
+-- missing or renamed API shows up in the debug window ("api" list) instead of breaking the frame.
+local M = {}
+
+M.api = {}            -- name -> 'ok' | 'missing' | error text (shown in the debug window)
+local function mark(name, ok, err) M.api[name] = ok and 'ok' or (err and tostring(err) or 'missing') end
+
+function M.now() return os.clockhp and os.clockhp() or os.clock() end
+
+-- ------------------------------------------------------------------ vehicles
+function M.getObj(id)
+  if not id then return nil end
+  if getObjectByID then return getObjectByID(id) end
+  return be:getObjectByID(id)
+end
+
+function M.playerVehicle()
+  local v = getPlayerVehicle and getPlayerVehicle(0) or (be and be:getPlayerVehicle(0))
+  return v
+end
+
+-- pose of a vehicle: pos (vec3), vel (vec3), dir (vec3 forward), up
+function M.vehPose(veh)
+  local p = veh:getPosition()
+  local v = veh:getVelocity()
+  local d = veh:getDirectionVector()
+  local u = veh:getDirectionVectorUp()
+  return p, v, d, u
+end
+
+-- centre of the vehicle's bounding box when the engine offers it (the ref node is near the front axle)
+function M.vehCentre(veh)
+  local ok, c = pcall(function()
+    local bb = veh:getSpawnWorldOOBB()
+    return bb:getCenter()
+  end)
+  if ok and c then return c end
+  return veh:getPosition()
+end
+
+function M.vehLength(veh)
+  local ok, l = pcall(function()
+    local bb = veh:getSpawnWorldOOBB()
+    local h = bb:getHalfExtents()
+    return 2 * math.max(h.x, h.y)
+  end)
+  if ok and l and l > 1 then return l end
+  return 4.6
+end
+
+-- ------------------------------------------------------------------ camera
+-- returns {x,y,z,fx,fy,fz,cosHalfFov}
+local camT = { x = 0, y = 0, z = 0, fx = 0, fy = 1, fz = 0, cosHalfFov = 0.5 }
+function M.camera()
+  local ok = pcall(function()
+    local p = core_camera.getPosition()
+    local f = core_camera.getForward()
+    camT.x, camT.y, camT.z = p.x, p.y, p.z
+    camT.fx, camT.fy, camT.fz = f.x, f.y, f.z
+    local fov = core_camera.getFovDeg and core_camera.getFovDeg() or 60
+    -- horizontal half angle at 16:9 is wider than the vertical fov: use the diagonal-ish half angle
+    local tanV = math.tan(math.rad(fov) * 0.5)
+    local half = math.atan(tanV * 1.9)
+    camT.cosHalfFov = math.cos(half)
+    camT.fovDeg = fov
+  end)
+  mark('core_camera', ok)
+  return camT
+end
+
+-- ------------------------------------------------------------------ ground
+function M.groundZ(x, y, z)
+  local ok, h = pcall(function() return be:getSurfaceHeightBelow(vec3(x, y, (z or 0) + 4)) end)
+  if ok and h and h > -1e5 then return h end
+  return nil
+end
+
+-- ------------------------------------------------------------------ BeamNG.Earth
+function M.earth()
+  local api = rawget(_G, 'beamngEarth_api')
+  if not api or type(api.version) ~= 'function' then return nil end
+  local ok, major = pcall(api.version)
+  if not ok or major ~= 1 then return nil end
+  return api
+end
+
+function M.earthReady()
+  local api = M.earth()
+  if not api then return false end
+  local ok, r = pcall(api.ready)
+  return ok and r and true or false
+end
+
+function M.toGame(lat, lon, h)
+  local api = M.earth()
+  if not api or not api.toGame then return nil end
+  local ok, x, y, z = pcall(api.toGame, lat, lon, h or 0)
+  if ok and x then
+    if type(x) == 'table' or type(x) == 'cdata' then return x.x, x.y, x.z end
+    return x, y, z
+  end
+  return nil
+end
+
+function M.rebasing()
+  local api = M.earth()
+  if not api or not api.rebasing then return false end
+  local ok, r = pcall(api.rebasing)
+  return ok and r
+end
+
+-- ------------------------------------------------------------------ time of day -> model hour, night
+-- BeamNG time of day: 0 = noon, 0.5 = midnight.
+function M.todHour()
+  local ok, h = pcall(function()
+    local t = core_environment.getTimeOfDay()
+    return ((t.time or 0) * 24 + 12) % 24
+  end)
+  mark('core_environment', ok)
+  if ok and h then return h end
+  local d = os.date('*t')
+  return d.hour + d.min / 60
+end
+
+function M.isNight(hour)
+  hour = hour or M.todHour()
+  return hour < 6.3 or hour > 19.7
+end
+
+function M.dayType()
+  local corridor = require('hwTraffic/corridor')
+  return corridor.dayType(os.date('*t').wday, false)
+end
+
+-- ------------------------------------------------------------------ files
+function M.userPath(rel) return '/settings/hwTraffic/' .. rel end
+
+function M.readJson(path)
+  if not jsonReadFile then return nil, 'jsonReadFile missing' end
+  local ok, t = pcall(jsonReadFile, path)
+  if ok and t then return t end
+  return nil, ok and 'empty or missing' or tostring(t)
+end
+
+function M.writeJson(path, t)
+  if not jsonWriteFile then return false end
+  return pcall(jsonWriteFile, path, t, true)
+end
+
+function M.findFiles(dir, pattern)
+  local ok, list = pcall(function() return FS:findFiles(dir, pattern, 0, false, false) end)
+  if ok and list then return list end
+  return {}
+end
+
+-- line-appending file writer for the logs (kept open, flushed every second by main)
+local files = {}
+function M.appendLine(stream, line)
+  local f = files[stream]
+  if f == nil then
+    local path = M.userPath('logs/' .. stream .. '.jsonl')
+    if FS and FS.directoryCreate then pcall(FS.directoryCreate, FS, M.userPath('logs'), true) end
+    -- the virtual path maps to the user folder; io.open needs a real path
+    local real = path
+    if FS and FS.getUserPath then
+      local ok, up = pcall(function() return FS:getUserPath() end)
+      if ok and up then real = up .. path:sub(2) end
+    end
+    f = io.open(real, 'a') or false
+    files[stream] = f
+  end
+  if f then f:write(line, '\n') end
+end
+function M.flush() for _, f in pairs(files) do if f then f:flush() end end end
+function M.closeFiles() for k, f in pairs(files) do if f then f:close() end; files[k] = nil end end
+
+-- ------------------------------------------------------------------ debug drawing
+local dd
+local function drawer()
+  dd = dd or rawget(_G, 'debugDrawer')
+  return dd
+end
+
+local function colF(c) return ColorF(c[1], c[2], c[3], c[4] or 1) end
+local function colI(c) return ColorI(math.floor(c[1] * 255), math.floor(c[2] * 255), math.floor(c[3] * 255), math.floor((c[4] or 1) * 255)) end
+
+function M.drawLine(x1, y1, z1, x2, y2, z2, c)
+  local d = drawer(); if not d then return end
+  d:drawLine(vec3(x1, y1, z1), vec3(x2, y2, z2), colF(c))
+end
+function M.drawSphere(x, y, z, r, c)
+  local d = drawer(); if not d then return end
+  d:drawSphere(vec3(x, y, z), r, colF(c))
+end
+function M.drawText(x, y, z, txt, c, bg)
+  local d = drawer(); if not d then return end
+  d:drawTextAdvanced(vec3(x, y, z), String(txt), colF(c), true, false, colI(bg or { 0, 0, 0, 0.6 }))
+end
+-- a box from a (x,y,z) base centre, direction (dx,dy), length, width, height
+function M.drawBox(x, y, z, dx, dy, len, width, h, c)
+  local d = drawer(); if not d then return end
+  local hx, hy = dx * len / 2, dy * len / 2
+  d:drawSquarePrism(vec3(x - hx, y - hy, z + h / 2), vec3(x + hx, y + hy, z + h / 2), Point2F(h, width), Point2F(h, width), colF(c))
+end
+function M.drawDot(x, y, z, size, c)
+  local d = drawer(); if not d then return end
+  if d.drawDot then d:drawDot(vec3(x, y, z), size, colF(c)) else d:drawSphere(vec3(x, y, z), size * 0.05, colF(c)) end
+end
+
+return M

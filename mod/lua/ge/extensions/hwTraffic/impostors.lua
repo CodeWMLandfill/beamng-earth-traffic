@@ -1,0 +1,110 @@
+-- hwTraffic impostors: everything beyond the puppets, out to 10 km: micro cars without a mesh and the macro cells
+-- outside the micro windows, drawn as cheap shapes (day: small boxes near, dots far; night: head and tail lights).
+-- v1 draws with the debug drawer under a count cap and a time cap (probe P7 measures what it costs); instanced
+-- meshes come later. Macro cells are turned into evenly spread pseudo-cars that move at the cell's speed, so a jam
+-- 5 km away reads as a dense, slow string of lights.
+local config = require('hwTraffic/config')
+local world = require('hwTraffic/world')
+local geo = require('hwTraffic/geo')
+local micro = require('hwTraffic/micro')
+
+local M = {}
+
+M.stats = { drawn = 0, cells = 0, ms = 0, capped = false }
+M.TIME_CAP_MS = 0.6
+
+local GOLD = 0.6180339887
+
+local function colorFor(night, towards)
+  if night then
+    if towards then return { 1, 0.96, 0.85, 1 } end
+    return { 1, 0.08, 0.04, 1 }
+  end
+  return { 0.32, 0.33, 0.36, 1 }
+end
+
+-- W = model, cam, playerCw, night, puppetSet
+function M.update(W, cam, playerCw, night, puppetSet, t)
+  local v = config.v
+  -- freeze: the pseudo-cars of the macro cells stop moving (drawing still happens every frame)
+  if config.t.freezeImpostors then t = M.frozenT or t else M.frozenT = t end
+  local cap = config.impostorBudget()
+  local range = night and v.impostorRangeNight_m or v.impostorRangeDay_m
+  local t0 = world.now()
+  local drawn, cells = 0, 0
+  local function budgetLeft() return drawn < cap and (world.now() - t0) * 1000 < M.TIME_CAP_MS end
+  local function draw(x, y, z, dx, dy, d, len, width)
+    local towards = (dx * (cam.x - x) + dy * (cam.y - y)) > 0
+    if night then
+      local c = colorFor(true, towards)
+      local size = math.max(0.12, d * 0.0012)
+      local rx, ry = dy * 0.75, -dx * 0.75
+      world.drawSphere(x + rx, y + ry, z + 0.7, size, c)
+      world.drawSphere(x - rx, y - ry, z + 0.7, size, c)
+    elseif d < 1500 then
+      world.drawBox(x, y, z, dx, dy, len, width, 1.5, colorFor(false))
+    else
+      world.drawSphere(x, y, z + 0.8, math.max(0.4, d * 0.0015), colorFor(false))
+    end
+    drawn = drawn + 1
+  end
+  -- 1) micro cars without a puppet (beyond the puppet range or over the puppet budget)
+  for _, id in ipairs(W.cor.order) do
+    local ms = W.mic[id]
+    for _, c in ipairs(ms.cars) do
+      if c.tier == 'micro' and not (puppetSet and puppetSet[c]) and not c.pinned then
+        if not budgetLeft() then break end
+        local x, y, z, dx, dy = micro.pose(ms, c, W.alpha)
+        local d = math.sqrt((x - cam.x) ^ 2 + (y - cam.y) ^ 2)
+        if d > 30 and d < range then draw(x, y, z + (c.zc or 0), dx, dy, d, c.len, c.width or 1.9) end
+      end
+    end
+  end
+  -- 2) macro cells outside the windows, nearest first would be best; v1 walks outward from the camera's cell
+  for _, id in ipairs(W.cor.order) do
+    local cw, st, ms = W.cor.cways[id], W.mac[id], W.mic[id]
+    local line, c = cw.line, cw.cells
+    local sCam = geo.project(line, cam.x, cam.y)
+    if sCam then
+      local i0 = math.max(1, math.min(c.n, math.floor(sCam / c.len) + 1))
+      for step = 0, c.n do
+        if not budgetLeft() then M.stats.capped = true; break end
+        local any = false
+        for _, i in ipairs({ i0 + step, i0 - step }) do
+          if i >= 1 and i <= c.n and (step > 0 or i == i0) and not (ms.wa and i >= ms.wa and i <= ms.wb) then
+            local sMid = (i - 0.5) * c.len
+            local cx, cy = geo.sample(line, sMid, 0)
+            local dc = math.sqrt((cx - cam.x) ^ 2 + (cy - cam.y) ^ 2)
+            if dc < range + c.len then
+              any = true
+              cells = cells + 1
+              local lanes = c.lanes[i]
+              local n = math.floor(st.k[i] * c.len + 0.5)
+              local vC = st.v[i] or 0
+              for k = 1, n do
+                if not budgetLeft() then break end
+                local lane = (k - 1) % lanes
+                local frac = ((k * GOLD) + (t * vC / c.len)) % 1
+                local s = (i - 1) * c.len + frac * c.len
+                local x, y, z, dx, dy = geo.sample(line, s, micro.laneLat(cw, lane, s))
+                local d = math.sqrt((x - cam.x) ^ 2 + (y - cam.y) ^ 2)
+                if d < range and d > 30 then draw(x, y, z, dx, dy, d, 4.6, 1.9) end
+              end
+            end
+          end
+        end
+        if not any and step > 2 then
+          -- both directions out of range: done with this carriageway
+          local sA, sB = (i0 + step - 1) * c.len, (i0 - step) * c.len
+          local ax, ay = geo.sample(line, math.min(sA, line.length), 0)
+          local bx, by = geo.sample(line, math.max(sB, 0), 0)
+          if math.sqrt((ax - cam.x) ^ 2 + (ay - cam.y) ^ 2) > range + c.len and math.sqrt((bx - cam.x) ^ 2 + (by - cam.y) ^ 2) > range + c.len then break end
+        end
+      end
+    end
+  end
+  M.stats.drawn, M.stats.cells, M.stats.ms = drawn, cells, (world.now() - t0) * 1000
+  M.stats.capped = drawn >= cap or M.stats.ms >= M.TIME_CAP_MS
+end
+
+return M
