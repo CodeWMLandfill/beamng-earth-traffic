@@ -28,6 +28,7 @@ The score is the RMS difference of the hourly slow share, in percentage points (
 | 3 | **Hidden entry queue.** A jam that reaches the corridor start piles thousands of cars into an invisible queue that then feeds the jam for hours after demand falls | - | 2,000+ cars queued at 19:00 in a 34k/lane test |
 | 4 | **Smooth demand.** Real 5-minute counts scatter like Poisson arrivals and the same hour varies ~5% between weekdays; the model fed a perfectly smooth curve, so breakdown was all-or-nothing | 5-min CV 6.1% (Poisson 6.4%); day-to-day 4-6% | 0 |
 | 5 | **Inconsistent fundamental diagram.** Wave speed 15 km/h with capacity 2160 puts jam density at 164 veh/km/lane, but the same PeMS fit says 133. NGSIM measured 21 km/h | kj 133, w 15 (IQR 8-22), NGSIM 21 | kj 164 |
+| 5b | **Queues too dense and too slow, so jams took twice as long to clear** (see below) | inside jams: 30 veh/km/lane, 1,630 veh/h/lane, 56 km/h | 44 veh/km/lane, 1,720, 39 km/h (first 0.6.0 pass; the original was denser still) |
 | 6 | **Merges too strong.** On-ramp merges kept 95% of capacity. The breakdown flows actually seen before PeMS jams are lower | pre-breakdown 15-min flow median 1,785/lane | merge 2,052/lane |
 | 7 | **Default day shape too peaky, nights too empty.** The built-in tier 4 profile was not the PeMS shape it claimed | peak hour 6.0% (one direction ~6.4%), night 1.1% | 7.3%, 0.6% |
 | 8 | **Default volume too low.** Tier 4 (OSM only) gave 11,000 veh/day per lane each way | PeMS median 25,000, p10 17,000 | 11,000 |
@@ -40,8 +41,11 @@ The score is the RMS difference of the hourly slow share, in percentage points (
   source per 5 minutes of model time. (Per-step noise was tried first: it makes every 200 m cell flicker over
   critical density and jams everything, so the scatter is held over 5-minute blocks, which is what PeMS shows: the
   15-minute CV is 1/sqrt(3) of the 5-minute one.)
-- Merge capacity 0.95 to **0.87** (fit; `mergeCapFactor`), lane drop factor now `laneDropCapFactor` (0.90, unchanged).
-- Wave speed 15 to **20 km/h** (jam density 128, matches PeMS 133).
+- **Two-regime fundamental diagram** (`congestedBranch = 'measured'`): a congested cell receives `w (kj - k)` with the
+  PeMS congested-branch fit (w 15 km/h, kj 133), a free-flowing one its capacity. See "Why jams lasted too long".
+- Merge capacity 0.95 to **0.83** (fit; `mergeCapFactor`), lane drop factor now `laneDropCapFactor` (0.90, unchanged).
+- Wave speed of the closed triangle 15 to **20 km/h** (jam density 128, matches PeMS 133); only used with
+  `congestedBranch = 'triangle'` (the dashboard golden test).
 - Entry queue capped at **2 km** of jammed road (`entryQueueMax_m`); the rest divert and are booked as diverted so
   the conservation check still balances.
 - **Capacity from data** (`model.fitCapacity`): if a road's own data peak hour is more than its merges could pass
@@ -58,21 +62,47 @@ Hourly slow share, weekday, percent of station/cell time:
 hour      0   2   4   6   7   8  10  12  14  15  16  17  18  19  20  22
 PeMS     .5  .3  .2 3.4 6.8 5.4 2.1 2.6 5.8 8.6 11  12 7.2 2.0  .8  .9
 old*     .0  .0  .0  .4 2.6 2.9  .6  .4  .5 1.4 2.5 2.7 2.3 1.0  .5  .2
-new*     .0  .0  .0 1.2 3.8 4.7 1.3  .3 1.1 3.2 6.5 9.3 8.3 4.8 1.4  .0
+0.6.0a*  .0  .0  .0 1.2 3.8 4.7 1.3  .3 1.1 3.2 6.5 9.3 8.3 4.8 1.4  .0
+new*     .0  .0  .0 2.2 6.1 5.3 2.0 1.0 2.3 5.9 10.5 12.2 10.0 5.0 1.0 .0
 ```
 (* corridors up to 30,000 veh/day/lane)
 
 | | RMS error, up to 30k/lane | RMS error, all PeMS volumes | slow share overall (real 3.4%) | episode median (real 55-80 min) |
 |---|---|---|---|---|
 | old | 3.7 pp | 4.0 pp | 0.9% / 6.5% | 165 / 335 min |
-| new | **2.3 pp** (1.9 with capacity fit off) | **2.9 pp** (7.2 with it off) | 2.1% / 4.8% | 145 / 180 min |
+| 0.6.0a (closed triangle, merges 0.87) | 2.3 pp | 2.9 pp | 2.1% / 4.8% | 145 / 180 min |
+| **new** (two-regime, merges 0.83) | **1.4 pp** | **2.9 pp** | 2.9% / 5.4% | **55** / 30 min |
+
+Episode durations p25 / p50 / p75 / p90, roads up to 30k/lane: new 25 / 55 / 140 / 240 min; PeMS 30 / 55-80 / 130-165 /
+240-270 (the range is with and without merging slow spells split by under 15 min of faster speeds).
+
+## Why jams lasted too long (and the fix)
+
+The closed triangular diagram forced every queue onto one line from capacity (2160 at 20 veh/km/lane) to jam
+density. At the bottleneck's discharge flow (~1,700 veh/h/lane) that line sits at 44 veh/km/lane and 39 km/h.
+PeMS detectors inside jams (speed < 45 mph) read a median 30 veh/km/lane, 1,630 veh/h/lane and 56 km/h: real queues
+hold about a third fewer cars per km and move faster. The real diagram is not a closed triangle: its congested branch
+(w 15 km/h, kj 133, fitted in the Freeway Traffic Lab) passes ~1,700 at critical density, well under the 2,160
+free-flow capacity (the "inverse lambda"; the gap is the capacity drop).
+
+Too many cars stored per km meant longer queues that drained slowly from the tail, and speeds far under the 72 km/h
+"slow" line, so no cell came out of a jam early. With the measured branch:
+
+| inside jams | real (PeMS) | closed triangle | two-regime |
+|---|---|---|---|
+| density, veh/km/lane (p25-p75) | 30 (24-42) | 44 (41-47) | 26 (24-30) |
+| flow, veh/h/lane | 1,632 | 1,722 | 1,594 |
+| speed, km/h | 56 (45-64) | 39 (36-43) | 61 (52-67) |
+| episode median, min | 55-80 | 145 | 55 |
+
+With faster-clearing jams the merges had to be weaker to keep the amount of congestion (0.87 to 0.83).
 
 ### Still wrong (open)
 
-- **Jams still last about twice as long as real ones** (median ~2.5-3 h vs ~1-1.3 h) and the evening peak runs about
-  an hour late (most jams at 17:00-18:00, PeMS at 16:00-17:00). At ordinary volumes the model is now a little too
-  calm (2.1% slow vs 3.4%); over all volumes a little too busy (4.8%). A CTM only clears when demand falls under the queue discharge rate; real
-  drivers also leave early, divert and spread the peak. Fixing it needs elastic demand or a network, not a knob.
+- **The busiest 15% of roads** (above 30,000 veh/day/lane) now jam a bit too often (5.4% of the time overall vs 3.4%)
+  and in short bursts (median 30 min): they sit right at capacity and flick in and out of breakdown.
+- **The evening peak runs a little late** (most jams 16:00-18:00, PeMS 16:00-17:00), and real drivers also leave
+  early, divert and spread the peak, which a single corridor cannot do.
 - **No night or weekend incidents.** Real roads are slow 0.3-0.9% of the night (crashes, roadworks); the model is 0.
 - **State-averaged TMAS profiles flatten the directional peak.** The all-US builder averages stations per state
   (`tools/usdata/tmas.py`), so each direction gets a mix of AM and PM peaks. Real directional peaks are ~10-20%
@@ -84,29 +114,31 @@ new*     .0  .0  .0 1.2 3.8 4.7 1.3  .3 1.1 3.2 6.5 9.3 8.3 4.8 1.4  .0
 
 ## Warm-up: how long the model needs
 
-Measured on 16 ensemble corridors x 48 half-hours (768 starts), demand noise off so the reference is exact.
-Reference: the same corridor run continuously from midnight the day before. A start counts as warm when the cars on
-the corridor are within 5% of the reference and at most 2% of cells differ in slow/fast.
-
-| warm-up from an empty road | warm | worst car-count error | misses (by time of day) | LuaJIT cost, 20 km |
-|---|---|---|---|---|
-| 15 min | 92.6% | 59% | 08:00-24:00 | 3 ms |
-| 1.5 h (old default) | 94.0% | 57% | mostly 16:00-22:00 | 19 ms |
-| 3 h | 96.6% | 52% | 10:00-24:00 | 38 ms |
-| 6 h | 99.0% | 35% | 12:00-18:00, 22:00 | 76 ms |
-| 8 h | 99.5% | 35% | 14:00-18:00 | 102 ms |
-| **from the last 03:00** | **100%** | **0%** | none | 13-150 ms (median 150) |
-
 Free-flowing traffic is warm after one corridor travel time (~12 min). Jams are not: the state remembers back to the
 last moment the road was free-flowing, which on a busy evening is mid-afternoon. 03:00 is the quietest hour of every
 day type in PeMS and no model jam survives it, so the default warm start now runs from the last 03:00 to now
-(min 0.75 h, max 16 h; `warmFrom_h`, `warmMin_h`, `warmMax_h`; `warmStart_h > 0` forces a fixed length). The part
-older than the last hour runs at a 5 s step (inside the CTM's CFL limit; same jams as the 2 s step within one cell),
-so 14.5 h at 17:30 costs ~95 ms per 20 km carriageway in LuaJIT offline. The load message and `events.jsonl`
-(`corridor` event: `warm_h`, `warm_ms`) report the real cost in game.
+(min 0.75 h, max 16 h; `warmFrom_h`, `warmMin_h`, `warmMax_h`; `warmStart_h > 0` forces a fixed length), beginning
+from the 03:00 free-flow state. The part older than the last hour runs at a 5 s step (inside the CTM's CFL limit;
+same jams as the 2 s step within one cell), so 14.5 h at 17:30 costs ~60-95 ms per 20 km carriageway in LuaJIT
+offline. The load message and `events.jsonl` (`corridor` event: `warm_h`, `warm_ms`) report the real cost in game.
 
-Regression test: `test_macro.auto_warm_start_matches_a_full_day` (evening jam at 18:30: reference 9 slow cells,
-auto warm-up 9, old fixed 1.5 h 2).
+With the two-regime diagram, near capacity a merge has two stable states and tiny differences decide when it breaks
+down, so a warm-up cannot reproduce one particular day exactly (with the closed triangle, the run from 03:00
+matched a continuous run in 768 of 768 starts; a fixed 1.5 h in 94%, wrong for most evening jams). What matters is
+the amount of jam at each hour. Share of cells slow, 120 corridors (up to 30k/lane), demand noise on:
+
+```
+hour            7    8    9   12   15   16   17   18   19   20   22
+full history   .6  2.2  1.4  1.6  6.4  8.2  8.8  9.0  5.4  2.0   .1
+warm 15 min    .2   .4   .0   .3   .9  1.2  1.1   .6   .1   .0   .0   mean abs diff 3.7 pp
+warm 1.5 h     .5  2.8  1.0  1.6  2.9  6.5  7.4  5.1  2.2   .0   .0   1.5 pp
+warm 4 h       .3  2.5  1.2  1.8  3.5  6.7  5.5  8.9  5.2  1.4   .0   0.9 pp
+warm 8 h       .5  2.2  1.7  1.0  3.7  6.1  8.3  5.5  4.9  2.2   .0   1.0 pp
+auto (03:00)   .5  2.9  1.6   .8  3.6  7.3  6.1  7.1  4.2  2.6   .0   1.1 pp
+```
+
+From about 4 h the differences are at the sampling noise of 120 runs (~1-1.5 pp); 1.5 h loses most of the
+19:00-20:00 jams. Regression test: `test_macro.auto_warm_start_matches_a_full_day` (deterministic evening jam).
 
 ## Not tested in game
 

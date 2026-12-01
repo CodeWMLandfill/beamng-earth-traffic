@@ -24,6 +24,7 @@ local function goldenSetup(g)
   config.v.capacityDrop = cfg.capDrop
   savedQ = config.v.entryQueueMax_m
   config.v.entryQueueMax_m = 1e9          -- the dashboard's runCTM keeps the whole entry queue
+  config.v.congestedBranch = 'triangle'   -- ... and a closed triangular diagram
   local st = macro.newState(cw, 1)
   for i = 1, st.n do st.dayCap[i] = 1 end
   return cw, st
@@ -62,6 +63,7 @@ function S.golden_runCTM()
   T.ok(worst <= 0.51, 'worst speed error ' .. worst .. ' at ' .. worstAt)
   config.v.cell_m = 200
   config.v.entryQueueMax_m = savedQ
+  config.v.congestedBranch = 'measured'
 end
 
 function S.conservation_with_offramp()

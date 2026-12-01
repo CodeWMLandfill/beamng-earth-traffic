@@ -107,10 +107,12 @@ M.v = {
   entryQueueMax_m = 2000,         -- the hidden queue before the corridor start holds at most this much road (2 km)
   capFitTarget = 1.0,             -- a road whose data peak exceeds its merge capacity gets capacity up to peak / this
   capFitMax = 1.2,                -- ... raised by at most this factor
-  mergeCapFactor = 0.87,          -- an on-ramp merge cell keeps this share of the capacity (fit to PeMS, was 0.95)
+  mergeCapFactor = 0.83,          -- an on-ramp merge cell keeps this share of the capacity (fit to PeMS, was 0.95)
   laneDropCapFactor = 0.90,       -- ... and a lane drop's cell this share
   vf_kmh = 108, capacity_vhl = 2160, jamDensity_vkl = 133, capacityDrop = 0.09,
   waveSpeed_kmh = 20,             -- was 15: with 2160 veh/h/lane that put jam density at 164 veh/km/lane, not 133
+  congestedBranch = 'measured',   -- 'measured': two-regime diagram fitted to PeMS queues; 'triangle': closed triangle
+  queueWave_kmh = 15,             -- measured branch: q = w (kj - k) inside queues (PeMS D8 fit: w 15, kj 133)
   overPosted = 1.04,              -- free-flow speed / posted limit (PeMS D8: 108 km/h on 65 mph roads; was 1.10)
   macroSliceCells = 400,          -- cells updated per frame at most (time slicing)
   warmStart_h = 0,                -- > 0: fast-forward exactly this much model time on load; 0 = auto (below)

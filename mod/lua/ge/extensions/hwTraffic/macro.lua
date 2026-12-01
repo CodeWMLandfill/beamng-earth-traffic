@@ -56,6 +56,15 @@ function M.recv(st, i)
   local c = st.cw.cells
   local L, Le = c.lanes[i], lanesEff(st, i)
   local cap = c.cap[i] * c.bneck[i] * st.dayCap[i]
+  if config.v.congestedBranch == 'measured' then
+    -- Two-regime ("inverse lambda") diagram, as the detectors show it: a cell flowing freely takes up to its
+    -- capacity; a congested cell takes w * (kj - k) with the congested branch fitted to PeMS D8 (w and kj from
+    -- config). That branch does not meet the free-flow one at capacity: queues sit at ~30 veh/km/lane and ~55 km/h,
+    -- not the ~44 and ~39 km/h a closed triangle forces (docs/CALIBRATION.md, "Why jams lasted too long").
+    if st.k[i] / L <= kc(c, i) * 1.05 then return cap * Le end
+    local kj = config.v.jamDensity_vkl / 1000
+    return max(0, min(cap * Le, config.v.queueWave_kmh / 3.6 * (kj * L - st.k[i])))
+  end
   local kj = kc(c, i) + c.cap[i] / c.w[i]          -- triangular FD: kj = kc + cap / w (per lane)
   return max(0, min(cap * Le, c.w[i] * (kj * L - st.k[i])))
 end
@@ -224,6 +233,27 @@ function M.empty(st)
   for i = 1, st.n do st.k[i], st.q[i], st.v[i] = 0, 0, c.vf[i] end
   for j = 1, #st.cw.ramps do st.rampQ[j], st.offQ[j] = 0, 0 end
   st.upQ, st.pendingIn, st.inflowToWindow, st.outflowFromWindow = 0, 0, 0, 0
+end
+
+-- Free-flow state for a demand: each cell gets the density that carries the flow reaching it at free-flow speed
+-- (entry flow, plus on-ramps, minus off-ramp splits along the way). Warm starts begin from this at 03:00 instead of
+-- an empty road: near capacity the model has two stable states (flowing / broken down), so an empty start can tip a
+-- merge the other way from where a full day of history leaves it.
+function M.fillFree(st, demand)
+  local cw, c = st.cw, st.cw.cells
+  local f = demand.entry or 0
+  local onAt, offAt = {}, {}
+  for j, r in ipairs(cw.ramps) do
+    if r.kind == 'on' then onAt[r.cell] = j else offAt[r.cell] = j end
+  end
+  for i = 1, st.n do
+    if onAt[i] then f = f + (demand.ramps and demand.ramps[onAt[i]] or 0) end
+    local cap = c.cap[i] * c.bneck[i] * st.dayCap[i] * c.lanes[i]
+    local fi = min(f, cap * 0.95)
+    st.k[i] = fi / c.vf[i]
+    st.v[i], st.q[i] = c.vf[i], fi
+    if offAt[i] then f = f * (1 - (cw.ramps[offAt[i]].split or 0.08)) end
+  end
 end
 
 function M.warmStart(st, hourNow, hours, demandAt, dt)

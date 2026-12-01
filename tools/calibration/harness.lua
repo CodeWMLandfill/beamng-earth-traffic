@@ -90,3 +90,30 @@ function H.warmRun(cor, hourNow, warmH, seed, dtw)
   local sn = snap(W); sn.ms = (os.clock() - t0) * 1000
   return sn
 end
+-- density (veh/km/lane), flow (veh/h/lane) and speed (km/h) of every slow cell, sampled every 5 min on day 2
+function H.queueStates(cor, seed)
+  local W = model.new(cor, { hour = 0, dayType = 'weekday', seed = seed })
+  local dt = config.v.macroStep_s
+  local st = W.mac.a
+  local c = st.cw.cells
+  local per = math.floor(300 / dt + 0.5)
+  local ks, qs, vs = {}, {}, {}
+  for s = 1, math.floor(48 * 3600 / dt + 0.5) do
+    macro.step(st, dt, model.stepDemand(W, cor.cways.a, model.hour(W)))
+    W.t = W.t + dt
+    if s > 24 * 3600 / dt and s % per == 0 then
+      for i = 1, st.n do
+        local v = st.v[i] * 3.6
+        if v < 72 then ks[#ks+1] = st.k[i] * 1000 / c.lanes[i]; vs[#vs+1] = v; qs[#qs+1] = st.q[i] * 3600 / c.lanes[i] end
+      end
+    end
+  end
+  return ks, qs, vs
+end
+function H.warmModel(cor, hourNow, seed)
+  local W = model.new(cor, { hour = hourNow, dayType = 'weekday', seed = seed })
+  local t0 = os.clock()
+  model.warmStart(W, nil, true)
+  local sn = snap(W); sn.ms = (os.clock() - t0) * 1000
+  return sn
+end

@@ -7,14 +7,17 @@ numbers in docs/CALIBRATION.md.
 
 - **Rush hours that look like real ones.** At ordinary volumes the old model almost never jammed (0.9% of the time
   slow vs 3.4% real), and the busiest roads jammed from the morning peak to midnight. Now: AM and PM peaks at about the
-  right hours, jams clear in the evening; hourly error vs PeMS down from 3.7 to 2.3 points.
-  Changes: demand scatter (daily level and 5-minute Poisson blocks), merges at 0.87 of capacity, wave speed 20 km/h,
+  right hours, jams clear in the evening; hourly error vs PeMS down from 3.7 to 1.4 points.
+  Changes: demand scatter (daily level and 5-minute Poisson blocks), merges at 0.83 of capacity, wave speed 20 km/h,
   entry queue capped at 2 km, capacity raised where a road's own data says it carries more, measured default day
   shapes and volumes, free-flow speed posted x 1.04.
 - **Always warm traffic.** The warm start now runs from the last 03:00 (at least 45 min, at most 16 h) instead of a
   fixed 1.5 h, which missed every jam that began earlier. The load message shows how long it warmed and the time
   it took.
-- Jams still last about twice as long as real ones; see CALIBRATION.md "Still wrong".
+- **Jams clear as fast as real ones.** Queues were twice too slow to clear because the closed triangular diagram
+  packed them at 44 veh/km/lane and 39 km/h; PeMS queues run at 30 and 56 km/h. A congested cell now follows the
+  measured congested branch (two-regime diagram): median jam 55 min (PeMS 55-80, was 145).
+- Warm starts begin from the 03:00 free-flow state instead of an empty road.
 
 ## 0.5.1 (swap choice follows the motion vector, 2026-12-01)
 

@@ -122,12 +122,17 @@ end
 function M.warmStart(W, hours, fresh)
   local v = config.v
   local hNow = M.hour(W)
+  local auto = hours == nil and not (config.v.warmStart_h and config.v.warmStart_h > 0)
   hours = hours or M.warmHours(hNow)
   local t0 = os.clock()
   for _, id in ipairs(W.cor.order) do
     local cw = W.cor.cways[id]
     local st = W.mac[id]
-    if fresh then macro.empty(st) end
+    if fresh then
+      macro.empty(st)
+      -- an auto warm start begins at the quiet hour: start from its free-flow state rather than an empty road
+      if auto then macro.fillFree(st, M.demand(W, cw, (hNow - hours) % 24)) end
+    end
     local fine = math.min(hours, v.warmCoarseAfter_h)
     local coarse = hours - fine
     local h = hNow - hours
