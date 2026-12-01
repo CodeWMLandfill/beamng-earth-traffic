@@ -48,9 +48,11 @@ M.opts = {
   format = 'jpg',
   dayType = 'weekday',
   puppetCap = 250,        -- puppets allowed during the capture (every car in view is a puppet)
-  -- exposure bias (EV, PostEffectLocalExposureObject.exposureBiasEV) for times of day with the sun down: the first
-  -- 03:00 frames were black except the lamps (median pixel 0)
-  nightEV = 4,
+  -- times of day with the sun down are filmed with manual exposure (PostEffectLocalExposureObject: autoExposure off,
+  -- manualEV, the photo mode's control; range -20..20, lower = brighter). The first 03:00 frames were black except
+  -- the lamps, and an exposure bias (0.3.5) changed nothing. Tune live in the console:
+  -- require('hwTraffic/capture').opts.nightManualEV = <value>
+  nightManualEV = 2,
   nightFrom = 20.5, nightTo = 6.0,
 }
 
@@ -72,16 +74,33 @@ local function holdCamera(c)
   world.api.cameraPosRot = ok and 'ok' or 'missing'
 end
 
--- exposure: bias for night slots, put back at the end
+-- exposure: manual for night slots, the game's own settings put back at the end
 local function exposureObj()
   local ok, o = pcall(function() return scenetree.findObject('PostEffectLocalExposureObject') end)
   return ok and o or nil
 end
 
-local function setExposureBias(ev)
+local function readExposure()
+  local o = exposureObj()
+  if not o then return nil end
+  local ok, auto, ev = pcall(function() return o.autoExposure, o.manualEV end)
+  if not ok then return nil end
+  return { auto = auto, ev = tonumber(ev) }
+end
+
+-- night: manual exposure at ev; else the saved game settings (sv)
+local function setExposure(night, ev, sv)
   local o = exposureObj()
   if not o then world.api.exposure = 'missing'; return end
-  local ok = pcall(function() o.exposureBiasEV = ev end)
+  local ok = pcall(function()
+    if night then
+      o.autoExposure = false
+      o.manualEV = ev
+    elseif sv then
+      if sv.ev then o.manualEV = sv.ev end
+      if sv.auto ~= nil then o.autoExposure = sv.auto end
+    end
+  end)
   world.api.exposure = ok and 'ok' or 'failed'
 end
 
@@ -263,7 +282,7 @@ function M.start(ctx)
     saved = { showUI = config.t.showUI, showOverlays = config.t.showOverlays, isolate = config.t.isolate,
       timeScale = config.v.timeScale, puppetCap = config.v.puppetCap, autoEnabled = config.v.autoEnabled,
       hour0 = S.W.hour0, t = S.W.t, dayType = S.W.dayType, tod = world.todHour(),
-      exposureBiasEV = (function() local o = exposureObj(); return o and tonumber(o.exposureBiasEV) or nil end)() },
+      exposure = readExposure() },
     camPose = camPose,
   }
   M.state = st
@@ -306,7 +325,7 @@ local function restore(why)
     model.warmStart(S.W, config.v.warmStart_h, true)
   end
   if ctx.setTimeOfDay then ctx.setTimeOfDay(sv.tod) end
-  if sv.exposureBiasEV then setExposureBias(sv.exposureBiasEV) end
+  if sv.exposure then setExposure(false, nil, sv.exposure) end
   hidePlayer(false)
   freezePlayer(false)
   gameCamera()
@@ -375,7 +394,7 @@ function M.update(S)
     for _, id in ipairs(W.cor.order) do model.clearWindow(W, id, ctx.env) end
     model.warmStart(W, config.v.warmStart_h, true)
     if ctx.setTimeOfDay then ctx.setTimeOfDay(slot.hour) end
-    setExposureBias(M.isNight(slot.hour) and o.nightEV or (st.saved.exposureBiasEV or 0))
+    setExposure(M.isNight(slot.hour), o.nightManualEV, st.saved.exposure)
     config.v.timeScale = o.settleScale
     st.phase, st.tSettle = 'settle', W.t
     diag.log('I', 'capture', '%s: settling', slot.label)

@@ -1,5 +1,13 @@
 # Changes
 
+## 0.3.7 (capture: manual exposure at night, 2026-12-01)
+
+- Wrong: night frames stayed black with the 0.3.5 exposure bias (03:00 mean pixel 4 of 255 either way).
+- Now night times (20:30 to 06:00) switch the game's exposure to manual (`autoExposure` off, `manualEV`
+  `capture.opts.nightManualEV`, default 2, lower = brighter); day times and the end of the run put the game's own
+  settings back. Tune live in the console: `require('hwTraffic/capture').opts.nightManualEV = <value>`.
+- Retest: Record times of day with 03:00 ticked; the 03:00 frames should show the road and cars.
+
 ## 0.3.6 (right lanes no longer jam near on-ramps, 2026-12-01)
 
 - Wrong: in busy traffic the right two lanes filled up while the left ones ran. Lane-0 cars eased off for any

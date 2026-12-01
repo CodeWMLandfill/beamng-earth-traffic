@@ -162,7 +162,7 @@ function S.main_runs_on_fake_engine()
   print(string.format('      capture: %d frames, %d camera moves', #E.shots, E.calls.camPosRot or 0))
   -- spot 'camera': the camera's own pose is held for the whole run; night slots get the exposure bias, put back after
   do
-    local camObj = { exposureBiasEV = 0.5 }
+    local camObj = { autoExposure = true, manualEV = 9 }
     local savedFind = scenetree.findObject
     scenetree.findObject = function(name) if name == 'PostEffectLocalExposureObject' then return camObj end return savedFind(name) end
     core_camera.getPosition = function() return vec3(E.player.pos.x + 20, E.player.pos.y, 180) end
@@ -176,10 +176,10 @@ function S.main_runs_on_fake_engine()
       g2 = g2 + 1
       E.frame = E.frame + 1
       main.onUpdate(E.dt, E.dt, E.dt)
-      if camObj.exposureBiasEV == capture.opts.nightEV then sawNight = true end
+      if camObj.autoExposure == false and camObj.manualEV == capture.opts.nightManualEV then sawNight = true end
     end
     T.ok(math.abs(E.camPos.x - camWant.x) < 0.01 and math.abs(E.camPos.z - 180) < 0.01, 'camera held at its own pose')
-    T.ok(sawNight and camObj.exposureBiasEV == 0.5, 'night exposure bias used, then put back')
+    T.ok(sawNight and camObj.autoExposure == true and camObj.manualEV == 9, 'manual night exposure used, then put back')
     scenetree.findObject = savedFind
   end
   main.releaseTraffic()
