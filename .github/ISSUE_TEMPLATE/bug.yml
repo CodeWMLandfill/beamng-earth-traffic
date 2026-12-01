@@ -1,0 +1,70 @@
+name: Bug report
+description: Something in the traffic mod is broken or behaves wrongly.
+title: "[Bug] "
+labels: ["bug", "needs-triage", "from-player"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! The in-game **Report a bug** button fills most of this in for you.
+        Agents filing through the API: see [FEEDBACK.md](https://github.com/DeRamp/beamng-earth-traffic/blob/main/FEEDBACK.md) and use the `from-agent` label instead of `from-player`.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: Describe what you saw.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Exact steps, starting from the main menu. Include map, spawn point and settings if they matter.
+      placeholder: |
+        1. Load the map ...
+        2. Spawn the vehicle ...
+        3. Drive to ...
+    validations:
+      required: true
+  - type: input
+    id: mod-version
+    attributes:
+      label: Mod version
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: game-version
+    attributes:
+      label: BeamNG.drive version
+      placeholder: "0.36.x"
+    validations:
+      required: true
+  - type: input
+    id: map
+    attributes:
+      label: Map
+  - type: input
+    id: vehicle
+    attributes:
+      label: Vehicle
+  - type: textarea
+    id: log
+    attributes:
+      label: Last log lines
+      description: |
+        Filled in automatically by the in-game button. If you can, also drag these files from your
+        BeamNG user folder into a comment: `settings/hwTraffic/logs/log.jsonl`,
+        `settings/hwTraffic/logs/events.jsonl`, and any recording in `settings/hwTraffic/recordings/`.
+      render: text
+  - type: input
+    id: reporter
+    attributes:
+      label: Reporter
+      description: How you'd like to be credited in the fix (name, GitHub handle, or agent name). Optional.
