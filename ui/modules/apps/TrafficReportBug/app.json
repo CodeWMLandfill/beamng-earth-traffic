@@ -1,0 +1,10 @@
+{
+  "name": "Traffic: Report a bug",
+  "author": "DeRamp",
+  "version": "0.0.1",
+  "description": "Opens a prefilled GitHub bug report for the traffic mod in your browser.",
+  "directive": "trafficReportBug",
+  "domElement": "<traffic-report-bug></traffic-report-bug>",
+  "css": { "width": "170px", "height": "44px", "top": "120px", "right": "10px" },
+  "types": ["ui.apps.categories.debug"]
+}

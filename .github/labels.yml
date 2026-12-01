@@ -1,0 +1,22 @@
+# Source of truth for repo labels. Apply with scripts/setup-labels.sh.
+- name: bug
+  color: d73a4a
+  description: Something is broken
+- name: suggestion
+  color: a2eeef
+  description: Idea or feature request; waits for the maintainer's approval
+- name: from-agent
+  color: 5319e7
+  description: Filed by an AI agent through the API or MCP
+- name: from-player
+  color: 0e8a16
+  description: Filed by a player (in-game button or web form)
+- name: needs-triage
+  color: fbca04
+  description: New; the scheduled fixer will look at it
+- name: claude-fixing
+  color: 1d76db
+  description: The scheduled fixer is working on a PR for this
+- name: fixed-awaiting-release
+  color: c2e0c6
+  description: Fix merged to main; ships in the next release
