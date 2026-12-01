@@ -92,6 +92,56 @@ local function hidePlayer(hide)
   world.api.hidePlayer = ok and 'ok' or 'missing'
 end
 
+-- The parked player car is frozen for the whole run and kept on the road under the camera. It sits up to 14 km
+-- from where it was, unbraked, while BeamNG.Earth swaps the terrain blocks under it; left free it rolled off or
+-- dropped through a block swap, and the fall unloaded the map (first capture test, 2026-12-01).
+local function freezePlayer(on)
+  local veh = world.playerVehicle()
+  if not veh then return end
+  local ok = pcall(function() veh:queueLuaCommand('controller.setFreeze(' .. (on and 1 or 0) .. ')') end)
+  world.api.freezePlayer = ok and 'ok' or 'missing'
+end
+
+-- where the parked car belongs: on the road beside the lanes under the camera; z from a ray down from just above
+-- the expected road height (so a bridge above the road is not hit), or nil while the ground there is not loaded
+local function parkPose(cw, s)
+  local x, y, z, dx, dy = geo.sample(cw.line, s, micro.laneLat(cw, -1, s) + 1.5)
+  local g = world.groundZ(x, y, ground.at(cw, s) or z)
+  return x, y, g, dx, dy
+end
+
+local function placePlayer(veh, x, y, g, dx, dy)
+  pcall(function()
+    local q = quatFromDir(vec3(dx, dy, 0), vec3(0, 0, 1))
+    veh:setPositionRotation(x, y, g + 0.5, q.x, q.y, q.z, q.w)
+  end)
+end
+
+-- per frame: put the car back if it has moved (rolled, fell, or the ground under it changed), and re-send the
+-- freeze every second (a BeamNG.Earth drop hold or a vehicle reset can let it go)
+function M.holdPlayer(st)
+  local veh = world.playerVehicle()
+  if not veh then return end
+  local x, y, g, dx, dy = parkPose(st.cw, st.s)
+  local okP, p = pcall(function() return veh:getPosition() end)
+  if g and okP and p then
+    local off = math.sqrt((p.x - x) ^ 2 + (p.y - y) ^ 2)
+    if off > 2 or math.abs(p.z - (g + 0.5)) > 1.5 then
+      placePlayer(veh, x, y, g, dx, dy)
+      st.replaced = (st.replaced or 0) + 1
+      st.freezeAt = nil
+      if st.replaced <= 5 or st.replaced % 50 == 0 then
+        diag.log('W', 'capture', 'player car had moved %.1f m (z %.1f, ground %.1f): put back and frozen (%d)', off,
+          p.z, g, st.replaced)
+      end
+    end
+  end
+  if not st.freezeAt or now() >= st.freezeAt then
+    freezePlayer(true)
+    st.freezeAt = now() + 1
+  end
+end
+
 -- ------------------------------------------------------------------ where
 -- returns cw, s (camera centre, model s along that carriageway) or nil, why
 function M.findSpot(S)
@@ -164,16 +214,19 @@ function M.start(ctx)
   config.t.showUI, config.t.showOverlays, config.t.isolate = false, false, 'puppets'
   config.v.puppetCap, config.v.autoEnabled = M.opts.puppetCap, false
   config.auto.scale = 1
-  -- park the (hidden) player car on the road under the camera so the terrain and the model stay loaded there
-  local x, y, z, dx, dy = geo.sample(cw.line, s, micro.laneLat(cw, -1, s) + 1.5)
+  -- park the (hidden, frozen) player car on the road under the camera so the terrain and the model stay loaded
+  -- there; until the ground there is loaded it goes to the profile or line height, then holdPlayer sets it down
+  local x, y, g, dx, dy = parkPose(cw, s)
   local veh = world.playerVehicle()
   if veh then
-    pcall(function()
-      local g = ground.at(cw, s) or world.groundZ(x, y, z + 2) or z
-      local q = quatFromDir(vec3(dx, dy, 0), vec3(0, 0, 1))
-      veh:setPositionRotation(x, y, g + 0.5, q.x, q.y, q.z, q.w)
-    end)
+    if not g then
+      local _, _, z = geo.sample(cw.line, s, 0)
+      g = ground.at(cw, s) or z
+    end
+    placePlayer(veh, x, y, g, dx, dy)
   end
+  freezePlayer(true)
+  st.freezeAt = now() + 1
   hidePlayer(true)
   freeCamera()
   diag.log('I', 'capture', 'run %s: %d times of day at %s s %.0f, %d frames each', run, #slots, cw.id, s, M.opts.frames)
@@ -196,6 +249,7 @@ local function restore(why)
   end
   if ctx.setTimeOfDay then ctx.setTimeOfDay(sv.tod) end
   hidePlayer(false)
+  freezePlayer(false)
   gameCamera()
   S.capture = false
   local manifest = { run = st.run, version = config.VERSION, corridor = S.cor and S.cor.name, carriageway = st.cw.id,
@@ -245,6 +299,7 @@ function M.update(S)
   local x, y, z, dx, dy = geo.sample(cw.line, st.s, 0)
   local g = ground.at(cw, st.s) or z
   setCamera(x, y, g + o.height_m, dx, dy)
+  M.holdPlayer(st)
   local ctx = st.ctx
   if st.phase == 'move' then
     if now() - st.t0 > 1.0 then st.phase = 'prep' end

@@ -1,5 +1,15 @@
 # Changes
 
+## 0.3.1 (capture: car no longer falls out of the map, 2026-12-01)
+
+- Wrong: during "Record times of day" the parked player car fell out of the map and the fall unloaded the map. The
+  car was moved up to 14 km to the Totem Lake spot, set down unbraked at a guessed height and never held, so it
+  rolled off or dropped through while BeamNG.Earth swapped the terrain blocks under it.
+- Now the car is frozen for the whole run, set down on the real ground once it has loaded, and put back (and
+  frozen again) whenever it moves; it is let go at the end or on Cancel. The log says "player car had moved" each
+  time it had to be put back.
+- Retest: Capture tab > Record times of day at Totem Lake; the run should finish and the map stay loaded.
+
 ## 0.3.0 (top-down GIF capture, 2026-12-01)
 
 - New **Capture** tab in the debug window: "Record times of day" films the traffic from straight above one spot for

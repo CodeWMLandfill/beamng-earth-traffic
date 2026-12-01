@@ -129,15 +129,29 @@ function S.main_runs_on_fake_engine()
   local okC, run = main.captureStart()
   T.ok(okC, 'capture started: ' .. tostring(run))
   T.ok(E.player.hidden == true, 'player car hidden while capturing')
+  local function lastFreeze()
+    for i = #E.player.cmds, 1, -1 do
+      local f = E.player.cmds[i]:match('controller%.setFreeze%((%d)%)')
+      if f then return f end
+    end
+  end
+  T.eq(lastFreeze(), '1', 'player car frozen while capturing')
+  local parked = vec3(E.player.pos)
   local guard = 0
   local sawOff = false
+  local pushedAt, putBack
   while capture.running() and guard < 60 * 60 do
     guard = guard + 1
     E.frame = E.frame + 1
     for _, v in pairs(E.vehicles) do if v.active then v.pos = v.pos + v.vel * E.dt end end
+    -- the car rolls off and drops through the ground mid-run (the first capture test): it must be put back
+    if guard == 200 then E.player.pos = vec3(parked.x + 30, parked.y, parked.z - 40); pushedAt = guard end
     main.onUpdate(E.dt, E.dt, E.dt)
+    if pushedAt and not putBack and (E.player.pos - parked):length() < 0.5 then putBack = guard - pushedAt end
     if config.t.showUI == false and not main.S.onCorridor then sawOff = true end
   end
+  T.ok(putBack and putBack <= 1, 'fallen player car put back on the road (frames: ' .. tostring(putBack) .. ')')
+  T.eq(lastFreeze(), '0', 'player car let go after the capture')
   T.ok(not capture.running(), 'capture finished')
   T.eq(#E.shots, 10, 'screenshots taken')
   T.ok(E.shots[1]:find('/settings/hwTraffic/captures/') and E.shots[1]:find('0300/f_000.jpg'), 'frame path: ' .. E.shots[1])
