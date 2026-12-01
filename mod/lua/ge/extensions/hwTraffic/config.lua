@@ -44,7 +44,8 @@ M.v = {
   matchRepeatBonus = 1.0,         -- the vehicle that stood in for this car last time
   matchParkedPenalty = 0.5,       -- a parked vehicle needs 2-3 frames to wake (standby is instant)
   -- our own pool of real vehicles (fleet.lua): spawned when the mod turns on, deleted when it turns off
-  poolScale = 1.0,                -- x the counts in POOL (each kind keeps at least one)
+  poolSize = 17,                  -- vehicles in our pool (POOL shares; each kind keeps at least one); 11..40
+  matchSemiMismatch = 20,         -- cost of a semi for a car or a car for a semi: only ever taken when forced
   poolSpawnGap_s = 0.5,           -- one spawn at a time (a spawn stalls the game 0.2-1 s)
   semiOverlap_m = 2.4,            -- how far the trailer's front sits over the tractor (hitch geometry, tune in game)
   -- the player's motion (motion.lua) and how tiers use it: everything follows the motion vector, not the heading
@@ -135,7 +136,7 @@ M.v = {
 }
 
 -- Our pool of real vehicles (fleet.lua): every look the model draws has a stand-in, the semi included (the game's
--- own traffic never spawns semis). n per kind at poolScale 1 (17 vehicles; at most realSlots drive at once, the rest
+-- own traffic never spawns semis). n per kind at the default poolSize (17 vehicles; at most realSlots drive at once, the rest
 -- stay parked and cost no physics). models: stock vehicles tried in order (the first the game has is used);
 -- trailer: coupled behind a semi. The variant is the intended look; the game's own body style wins when it has one.
 M.POOL = {

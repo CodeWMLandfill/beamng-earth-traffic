@@ -5,15 +5,19 @@
 - **Swaps keep the kind of car.** A swap used to take the first free real car, so a semi could turn into a sedan
   and a sedan into a pickup. `match.lua` now scores every free car against the model car: body first (same look 0,
   same kind 1, near kinds such as estate and crossover 3, other kinds 4-8), then length and height, then paint.
-  Above `matchMaxCost` (4) the swap waits and the car stays a moving model; a car about to touch you takes the best
-  car that is not a semi mismatch. A semi never swaps with anything else.
+  Above `matchMaxCost` (4) the swap waits and the car stays a moving model. A car about to touch you (safety
+  bubble, overlap, forced reach time) always gets a soft body: the most similar free car, even a semi for a car or a
+  car for a semi (cost `matchSemiMismatch` 20), so you never drive through a car. Such a stand-in keeps the model
+  car's own look and length, and a semi standing in for a car leaves its trailer parked.
 - **The model car keeps the real car's look.** After a swap the model car takes the real car's look and paint, so
   when it goes back to a moving model later it looks like the car you just saw.
 - **Our own pool** (`fleet.lua`, `config.POOL`). The game's traffic never spawns semis, so the mod spawns its own
-  17 vehicles (sedans, full-size, hatchbacks, estate, SUVs, crossovers, pickups, van, minivan, and a semi with a dry
+  17 vehicles by default (sedans, full-size, hatchbacks, estate, SUVs, crossovers, pickups, van, minivan, and a semi with a dry
   van trailer) one every 0.5 s out of sight once you are on a highway. At most 10 drive at once; the rest stay parked
   and cost no physics. Turning the mod off deletes them. The game's own traffic cars, if any, still join the pool.
   Each car's kind comes from the game's body style for its model, else from its size.
+- **Pool size setting** (`poolSize`, 11 to 40, ESC menu > Traffic > Performance): one of each kind first, the
+  rest by the default mix. A change applies at once: missing cars spawn, spare parked ones are deleted.
 - **Standby by kind.** The cars kept ready for an instant swap are the best stand-ins for the next cars to be swapped
   (a semi coming up gets the semi ready).
 - **Semis with trailers.** The model semi is as long as the real tractor + trailer; the trailer is placed behind

@@ -24,7 +24,7 @@
         <tr><td>Swaps</td><td>{{ m.matched || 0 }}</td></tr>
         <tr><td>Same kind of car</td><td>{{ samePct }}</td></tr>
         <tr><td>Waited for a matching car</td><td>{{ m.noMatch || 0 }}</td></tr>
-        <tr><td>Forced mismatches (car about to touch you)</td><td>{{ m.forcedMismatch || 0 }}</td></tr>
+        <tr><td>Closest free car used (car about to touch you)</td><td>{{ m.forcedMismatch || 0 }}</td></tr>
         <tr><td>Average match cost</td><td>{{ (m.avgCost || 0).toFixed(2) }}</td></tr>
         <tr><td>Last trailer hitch</td><td>{{ m.couple || "-" }}</td></tr>
       </table>

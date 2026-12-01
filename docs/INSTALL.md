@@ -59,7 +59,7 @@ Press **ESC**: the pause menu has a **Traffic** tab (0.6, BeamNG 0.40.6 or newer
 moving distant cars are drawn) and **Debug** (debug window, world overlays, car matching switches and swap
 statistics). Every change is saved at once.
 
-Turning the mod on spawns the mod's own pool of real cars (17 at 100%: every kind the mod draws, a semi with its
+Turning the mod on spawns the mod's own pool of real cars (17 by default, 11 to 40 on the Performance page: every kind the mod draws, a semi with its
 trailer included) once you are on a highway; turning it off deletes them and gives the game's own traffic back.
 
 You can also add the **Traffic: On/Off** app from the UI apps menu. Clicking it turns the mod off completely (the game's own

@@ -128,6 +128,23 @@ local function take(id)
   M.park(e)
 end
 
+-- Delete one of our own free vehicles (fleet.resize): the semi's trailer too.
+function M.remove(e)
+  if not e or not e.own or (e.state ~= 'parked' and e.state ~= 'standby') then return false end
+  for i, x in ipairs(M.pool) do if x == e then table.remove(M.pool, i); break end end
+  M.byVid[e.vid] = nil
+  if e.trailer then
+    M.byTrailer[e.trailer.vid] = nil
+    local tr = world.getObj(e.trailer.vid)
+    if tr then pcall(function() tr:delete() end) end
+  end
+  local veh = world.getObj(e.vid)
+  if veh then pcall(function() veh:delete() end) end
+  e.state = 'lost'
+  M.taken = #M.pool > 0
+  return true
+end
+
 -- A vehicle we spawned ourselves (fleet.lua) joins the pool. opts: variant (the look asked for), trailer (vid of a
 -- semi's trailer), own = true (deleted, not handed back, when the mod turns off).
 function M.adopt(id, opts)
@@ -335,7 +352,7 @@ end
 
 -- ------------------------------------------------------------------ binding (puppet -> real)
 -- poseOf(car) -> x, y, z, dx, dy at the car's render pose (centre); cw for routing
--- car.promoteForced (set by tiers): the player is about to touch it, so any stand-in that is not 'never' will do.
+-- car.promoteForced (set by tiers): the player is about to touch it, so any free stand-in will do.
 function M.bind(car, cw, poseOf)
   local pick, cost
   if config.t.matchCars then
@@ -400,7 +417,11 @@ function M.finishBind(e)
   -- road height from the profile, refined by a short ray (never a long ray that can land on an overpass)
   -- a semi: the model car takes the length of the real tractor + trailer, front where the model car's front is
   local lat0 = car.lat
-  if e.trailer and cw and cw.line then
+  -- the trailer comes only for a model semi; a forced stand-in for a car is the tractor alone (no trailer pushed
+  -- into the cars behind)
+  local withTrailer = e.trailer and cw and cw.line and car.variant and car.variant.body == 5
+  e.solo = e.trailer and not withTrailer or nil
+  if withTrailer then
     car.len = e.len
     local sT = car.s - e.tractorLen / 2
     x, y, z, dx, dy = geo.sample(cw.line, sT, lat0)
@@ -408,7 +429,7 @@ function M.finishBind(e)
   local zp = cw and ground.at(cw, car.s - car.len / 2)
   local g = zp and (ground.probe(x, y, zp, 1.5, 1.5) or zp) or world.groundZ(x, y, z + 2) or z
   -- clear space: never teleport into another real car or the player
-  local blocker = M.blockedAt(x, y, dx, dy, e.trailer and e.tractorLen or car.len, car.width or 1.9, e)
+  local blocker = M.blockedAt(x, y, dx, dy, withTrailer and e.tractorLen or car.len, car.width or 1.9, e)
   if blocker then
     M.stats.blocked = M.stats.blocked + 1
     e.state, e.since, e.heldAt = 'standby', now(), nil
@@ -420,7 +441,7 @@ function M.finishBind(e)
   local dir = vec3(dx, dy, 0):normalized()
   local speed = car.v
   local ok, err = pcall(M.teleVel, veh, vec3(x, y, g), dir, speed, e.clear)
-  if ok and e.trailer and cw and cw.line then
+  if ok and withTrailer then
     -- the trailer behind it, on the same lane at the same speed, then hitched (UNVERIFIED: hwTrafficVE.couple)
     local tr = world.getObj(e.trailer.vid)
     if tr then
@@ -452,8 +473,12 @@ function M.finishBind(e)
   M.stats.matchCost = M.stats.matchCost + (e.matchCost or 0)
   if sameBody then M.stats.sameBody = M.stats.sameBody + 1 end
   if not sameBody and car.promoteForced then M.stats.forcedMismatch = M.stats.forcedMismatch + 1 end
-  if e.variant then car.variant = e.variant end
-  if e.color then car.color = e.color end
+  -- a forced stand-in of another kind keeps the model car's own look and length (a 16 m semi never becomes a
+  -- stretched sedan); only a same-kind or near match passes its look on
+  if e.variant and (e.matchCost or 0) <= config.v.matchMaxCost then
+    car.variant = e.variant
+    if e.color then car.color = e.color end
+  end
   e.lastCar = car.id
   e.check = { t0 = now(), v = speed, x = x, y = y, dx = dx, dy = dy, frames = 0 }
   M.route(e, cw, true)
@@ -755,7 +780,7 @@ local function standbyPlan(wantStandby, wants)
         end
       end
       if best and bc <= config.v.matchMaxCost then keep[best] = true
-      elseif bestP and bp < math.huge then
+      elseif bestP and bp <= config.v.matchMaxCost then
         keep[bestP] = true
         wake = wake or bestP
       end

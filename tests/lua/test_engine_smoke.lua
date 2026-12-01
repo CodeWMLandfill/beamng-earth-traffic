@@ -76,7 +76,7 @@ function S.main_runs_on_fake_engine()
   main.uiSet('realSlots', 10)
   T.eq(main.uiSet('nonsense', 1).values.nonsense, nil, 'unknown keys ignored')
   T.eq(fleet.state, 'ready', 'our own pool spawned')
-  T.eq(fleet.stats.spawned, 17, 'pool size at poolScale 1')
+  T.eq(fleet.stats.spawned, 17, 'pool size 17 by default')
   T.ok(real.taken and #real.pool == 12 + 17, 'traffic taken over plus our pool: ' .. #real.pool)
   local semi
   for _, e in ipairs(real.pool) do if e.trailer then semi = e end end

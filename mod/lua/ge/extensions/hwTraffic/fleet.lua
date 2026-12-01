@@ -30,13 +30,41 @@ local function pickModel(list)
   return nil
 end
 
--- The spawn list for the current poolScale: each kind keeps at least one vehicle.
+-- How many of each kind for a pool of `total` vehicles (config.v.poolSize): one of each kind first, the rest by the
+-- shares in config.POOL (largest remainder). Returns { [POOL index] = n }.
+function M.counts(total)
+  local P = config.POOL
+  total = math.max(#P, math.floor(total or config.v.poolSize or 17))
+  local base = 0
+  for _, k in ipairs(P) do base = base + k.n end
+  local out, rem, used = {}, {}, 0
+  for i, k in ipairs(P) do
+    local want = k.n * total / base
+    out[i] = math.max(1, math.floor(want))
+    rem[i] = want - math.floor(want)
+    used = used + out[i]
+  end
+  local order = {}
+  for i = 1, #P do order[i] = i end
+  table.sort(order, function(a, b) if rem[a] ~= rem[b] then return rem[a] > rem[b] end return P[a].n > P[b].n end)
+  local j = 1
+  while used < total do out[order[j]] = out[order[j]] + 1; used = used + 1; j = j % #P + 1 end
+  while used > total do
+    -- too many after the one-of-each floor: take from the kinds with the most
+    local big
+    for i = 1, #P do if out[i] > 1 and (not big or out[i] > out[big]) then big = i end end
+    if not big then break end
+    out[big] = out[big] - 1; used = used - 1
+  end
+  return out
+end
+
+-- The spawn list for config.v.poolSize.
 function M.plan()
   local out = {}
-  local scale = config.v.poolScale or 1
-  for _, k in ipairs(config.POOL) do
-    local n = math.max(1, math.floor(k.n * scale + 0.5))
-    for _ = 1, n do out[#out + 1] = { variant = k.variant, models = k.models, trailer = k.trailer } end
+  local n = M.counts(config.v.poolSize)
+  for i, k in ipairs(config.POOL) do
+    for _ = 1, n[i] do out[#out + 1] = { variant = k.variant, models = k.models, trailer = k.trailer } end
   end
   return out
 end
@@ -100,7 +128,8 @@ local function spawnOne(it)
     pcall(function() be:enterVehicle(0, player) end)
     diag.log('W', 'fleet', 'spawn of %s switched the player car; switched back', rec.model)
   end
-  real.adopt(rec.vid, { variant = it.variant, trailer = trailerVid })
+  local e = real.adopt(rec.vid, { variant = it.variant, trailer = trailerVid })
+  if e then e.planned = it.variant end
   M.stats.spawned = M.stats.spawned + 1
   diag.event('fleetSpawn', { variant = it.variant, model = rec.model, vid = rec.vid, trailer = rec.trailerModel })
 end
@@ -118,6 +147,45 @@ function M.update(now)
     diag.log('I', 'fleet', 'pool ready: %d spawned, %d failed, %d kinds missing', M.stats.spawned, M.stats.failed,
       M.stats.missingModels)
   end
+end
+
+-- A new pool size while the pool exists: spawn the kinds that are short, delete free vehicles of kinds that are
+-- over (bound ones stay until they are parked; the next resize or respawn catches them).
+function M.resize()
+  if M.state == 'idle' or M.state == 'released' then return end
+  local want = M.counts(config.v.poolSize)
+  local have, free = {}, {}
+  for i in ipairs(config.POOL) do have[i], free[i] = 0, {} end
+  local idx = {}
+  for i, k in ipairs(config.POOL) do idx[k.variant] = i end
+  for _, e in ipairs(real.pool) do
+    local i = e.own and idx[e.planned]
+    if i then
+      have[i] = have[i] + 1
+      if e.state == 'parked' then free[i][#free[i] + 1] = e end
+    end
+  end
+  -- what is still queued counts as had
+  for _, it in ipairs(M.queue) do local i = idx[it.variant]; if i then have[i] = have[i] + 1 end end
+  local added, removed = 0, 0
+  for i, k in ipairs(config.POOL) do
+    for _ = have[i] + 1, want[i] do
+      M.queue[#M.queue + 1] = { variant = k.variant, models = k.models, trailer = k.trailer }
+      added = added + 1
+    end
+    local extra = have[i] - want[i]
+    for q = #M.queue, 1, -1 do
+      if extra <= 0 then break end
+      if M.queue[q].variant == k.variant then table.remove(M.queue, q); extra = extra - 1; removed = removed + 1 end
+    end
+    while extra > 0 and #free[i] > 0 do
+      real.remove(table.remove(free[i]))
+      extra = extra - 1
+      removed = removed + 1
+    end
+  end
+  if #M.queue > 0 then M.state = 'spawning' end
+  diag.log('I', 'fleet', 'pool size %d: %d to spawn, %d removed', config.v.poolSize, added, removed)
 end
 
 -- after real.release deleted our vehicles (mod off, level end): spawn again next time

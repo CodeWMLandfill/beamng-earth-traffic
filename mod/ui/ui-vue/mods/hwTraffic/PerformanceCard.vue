@@ -22,10 +22,12 @@
       <BngSlider :min="1" :max="10" :step="1" :modelValue="v.realSlots" @update:modelValue="x => (last['realSlots'] = x)" @change="x => set('realSlots', num(x, 'realSlots'))" />
       <label>Cars kept ready for an instant swap: {{ v.standby }}</label>
       <BngSlider :min="0" :max="4" :step="1" :modelValue="v.standby" @update:modelValue="x => (last['standby'] = x)" @change="x => set('standby', num(x, 'standby'))" />
-      <label>Pool size: {{ Math.round((v.poolScale || 1) * 100) }}% ({{ poolCount }} vehicles)</label>
-      <BngSlider :min="0.5" :max="1.5" :step="0.1" :modelValue="v.poolScale" @update:modelValue="x => (last['poolScale'] = x)" @change="x => set('poolScale', num(x, 'poolScale'))" />
+      <label>Pool size: {{ v.poolSize }} vehicles</label>
+      <BngSlider :min="11" :max="40" :step="1" :modelValue="v.poolSize" @update:modelValue="x => (last['poolSize'] = x)"
+        @change="x => set('poolSize', num(x, 'poolSize'))" />
       <p class="hw-note">
-        Parked pool cars cost no physics, only memory. A new pool size applies after Respawn pool on the Traffic page.
+        Real cars of every kind, a semi included. A bigger pool means a car of the right kind is free more often. Parked
+        pool cars cost no physics, only memory. Changes apply at once: missing cars spawn, spare parked ones are deleted.
       </p>
 
       <BngCardHeading>Distant cars</BngCardHeading>
@@ -47,7 +49,6 @@ const num = (x, k) => (typeof x === "number" ? x : last[k])
 const v = computed(() => (state.value && state.value.values) || {})
 const fps = computed(() => Math.round(1000 / (v.value.autoTargetFrame_ms || 16.7)))
 const nowFps = computed(() => (state.value && state.value.frameMs > 0 ? Math.round(1000 / state.value.frameMs) : "-"))
-const poolCount = computed(() => ((state.value && state.value.pool.base) || []).reduce((a, n) => a + Math.max(1, Math.round(n * (v.value.poolScale || 1))), 0))
 </script>
 
 <style scoped lang="scss">

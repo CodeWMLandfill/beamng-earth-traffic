@@ -32,15 +32,20 @@ function S.classify_from_style_then_size()
   T.eq(match.classify({ variant = 'van' }).variant.name, 'van', 'given variant kept')
 end
 
-function S.semi_never_swaps_with_anything_else()
+-- a semi and a car swap only when forced (the player is about to touch it): then the most similar free vehicle,
+-- because a soft body of the wrong kind beats a ghost the player drives through (Aidan, 2026-12-01)
+function S.semi_swaps_with_a_car_only_when_forced()
   local match = require('hwTraffic/match')
   local pool = { entry('sedan'), entry('pickup'), entry('van') }
-  local e, k = match.best(car('truck'), pool, true)
-  T.eq(e, nil, 'no stand-in for a semi, even forced')
-  T.eq(k, math.huge, 'cost never')
-  T.eq(match.best(car('sedan'), { entry('truck') }, true), nil, 'no semi for a sedan, even forced')
+  local e, k, why = match.best(car('truck'), pool)
+  T.eq(e, nil, 'no car for a semi normally')
+  T.ok(k > require('hwTraffic/config').v.matchMaxCost and why == 'no close match', 'waits: ' .. tostring(why))
+  T.eq(match.best(car('truck'), pool, true).variant.name, 'van', 'forced: the most similar car (the tallest, longest)')
+  T.eq(match.best(car('sedan'), { entry('truck') }), nil, 'no semi for a sedan normally')
+  T.eq(match.best(car('sedan'), { entry('truck') }, true).variant.name, 'truck', 'forced: the semi rather than nothing')
   local semi = entry('truck')
-  T.eq(match.best(car('truck'), { entry('sedan'), semi }), semi, 'the semi for the semi')
+  T.eq(match.best(car('truck'), { entry('sedan'), semi }, true), semi, 'the semi for the semi')
+  T.eq(match.best(car('sedan'), { entry('pickup'), entry('truck') }, true).variant.name, 'pickup', 'forced: nearest kind first')
 end
 
 function S.best_prefers_same_look_and_waits_without_one()
@@ -126,18 +131,60 @@ function S.bind_adopts_look_and_places_the_trailer()
   local hitched
   for _, cmd in ipairs(tractor.cmds) do if cmd:find('couple%(true%)') then hitched = true end end
   T.ok(hitched, 'trailer hitched')
-  -- a sedan model car with only a semi free: waits (no swap), counted
+  -- demote the semi: unhitched and parked with its trailer
+  real.unbind(t)
+  T.eq(semi.state, 'parked', 'semi parked')
+  T.ok(not trailer.active, 'trailer parked too')
+  -- a sedan model car with only the semi free: waits normally; forced, the tractor alone stands in, the model car
+  -- keeps its own look and length (no trailer pushed into the cars behind)
   local n0 = real.stats.noMatch
   local only = {}
   for _, e in ipairs(real.pool) do if e.state ~= 'bound' and e.variant.body ~= 5 then e.state = 'lost'; only[#only + 1] = e end end
   local c2 = { id = 503, s = 3000, sPrev = 3000, lat = 0, latPrev = 0, len = 4.7, lane = 2, v = 27, v0f = 1, variant = V('sedan') }
   T.eq(real.bind(c2, cw, poseOf), false, 'no swap')
   T.eq(real.stats.noMatch, n0 + 1, 'counted as no match')
+  c2.promoteForced = true
+  real.bind(c2, cw, poseOf)
+  for _ = 1, 4 do
+    E.frame = E.frame + 1
+    for _, v in pairs(E.vehicles) do if v.resetAt and E.frame >= v.resetAt then v.resetAt = nil; real.onVehicleResetted(v.id) end end
+  end
+  T.eq(c2.vid, semi.vid, 'forced: the tractor stands in rather than nothing')
+  T.eq(c2.variant.name, 'sedan', 'model car keeps its own look')
+  T.near(c2.len, 4.7, 0.01, 'and its own length')
+  T.ok(semi.solo and math.abs(trailer.pos.x - 4000) > 100, 'trailer stays parked')
+  real.unbind(c2)
   for _, e in ipairs(only) do e.state = 'parked' end
-  -- demote the semi: unhitched and parked with its trailer
-  real.unbind(t)
-  T.eq(semi.state, 'parked', 'semi parked')
-  T.ok(not trailer.active, 'trailer parked too')
+end
+
+-- the pool size setting: counts per kind add up, one of each kind at least; resize spawns and deletes at once
+function S.pool_size_setting()
+  local E = require('engine_stub')
+  local config = require('hwTraffic/config')
+  local real = require('hwTraffic/real')
+  local fleet = require('hwTraffic/fleet')
+  for _, n in ipairs({ 11, 17, 25, 40 }) do
+    local c, sum = fleet.counts(n), 0
+    for i = 1, #config.POOL do T.ok(c[i] >= 1, 'each kind at least once'); sum = sum + c[i] end
+    T.eq(sum, n, 'pool of ' .. n)
+  end
+  T.eq(fleet.counts(17)[1], 3, 'default mix kept at 17')
+  real.release(); fleet.reset()
+  E.player = E.newVehicle(vec3(0, 0, 0.5), vec3(0, 1, 0), 0)
+  config.v.poolSpawnGap_s, config.v.poolSize = 0, 17
+  for _ = 1, 40 do E.frame = E.frame + 1; fleet.update(E.frame) end
+  T.eq(#real.pool, 17, 'spawned 17')
+  config.v.poolSize = 25
+  fleet.resize()
+  for _ = 1, 40 do E.frame = E.frame + 1; fleet.update(E.frame) end
+  T.eq(#real.pool, 25, 'grown to 25')
+  config.v.poolSize = 12
+  fleet.resize()
+  T.eq(#real.pool, 12, 'shrunk to 12 at once')
+  local n = 0
+  for _, v in pairs(E.vehicles) do if v.model and v.model ~= 'dryvan' then n = n + 1 end end
+  T.eq(n, 12, 'spare vehicles deleted from the world')
+  config.v.poolSize = 17
 end
 
 -- standby goes to the kinds that are about to be needed

@@ -553,7 +553,7 @@ local UI_SETTINGS = {
   -- key = { table, field, kind, min, max }
   realSlots = { 'v', 'realSlots', 'int', 1, 10 },
   standby = { 'v', 'standby', 'int', 0, 4 },
-  poolScale = { 'v', 'poolScale', 'num', 0.5, 1.5 },
+  poolSize = { 'v', 'poolSize', 'int', 11, 40 },
   puppetRange_m = { 'v', 'puppetRange_m', 'num', 150, 600 },
   autoEnabled = { 'v', 'autoEnabled', 'bool' },
   autoTargetFrame_ms = { 'v', 'autoTargetFrame_ms', 'num', 6.9, 33.4 },
@@ -577,8 +577,6 @@ function M.uiState()
   local st = real.stats
   local vals = {}
   for k, d in pairs(UI_SETTINGS) do vals[k] = config[d[1]][d[2]] end
-  local base = {}
-  for i, k in ipairs(config.POOL) do base[i] = k.n end
   local missing = {}
   for _, it in ipairs(fleet.items) do if it.err then missing[#missing + 1] = it.variant .. ': ' .. it.err end end
   return {
@@ -586,7 +584,7 @@ function M.uiState()
     onCorridor = S.onCorridor and true or false, corridor = S.cor and S.cor.name or nil,
     cars = { real = n.real, puppets = n.puppet },
     pool = { state = fleet.state, total = #real.pool, kinds = kinds, spawned = fleet.stats.spawned,
-      failed = fleet.stats.failed, missing = missing, base = base },
+      failed = fleet.stats.failed, missing = missing },
     preset = config.preset, presets = { 'Low', 'Medium', 'High' }, values = vals,
     frameMs = S.frameMs or 0, autoScale = config.auto.scale,
     match = { matched = st.matched, sameBody = st.sameBody, noMatch = st.noMatch, forcedMismatch = st.forcedMismatch,
@@ -612,6 +610,7 @@ function M.uiSet(key, value)
   end
   config[d[1]][d[2]] = value
   M.saveConfig(true)
+  if key == 'poolSize' then fleet.resize() end    -- grow or shrink the pool now
   return M.uiState()
 end
 
