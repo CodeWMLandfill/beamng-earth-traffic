@@ -22,10 +22,48 @@ local accNear, accFar = 0, 0
 local prevYaw = {}           -- vid -> { yaw, t }
 local hooked = nil
 
-local function enc(v) return require('hwTraffic/diag').json(v) end
+-- JSON with enough digits: diag.json writes '%.4g', which at z ~ 100 m is 0.1 m steps (and at s ~ 7000 m, 1 m). Those
+-- steps made every steadily climbing puppet look like it bounced (gate run 2026-12-02). Same format, '%.10g'
+local function enc(v)
+  local t = type(v)
+  if t == 'number' then
+    if v ~= v or v == math.huge or v == -math.huge then return 'null' end
+    if v == math.floor(v) and math.abs(v) < 1e15 then return string.format('%d', v) end
+    return string.format('%.10g', v)
+  elseif t == 'string' then return (string.format('%q', v):gsub('\\\n', '\\n'))
+  elseif t == 'boolean' then return tostring(v)
+  elseif t == 'table' then
+    local parts = {}
+    if #v > 0 then
+      for i = 1, #v do parts[i] = enc(v[i]) end
+      return '[' .. table.concat(parts, ',') .. ']'
+    end
+    local keys = {}
+    for k in pairs(v) do keys[#keys + 1] = tostring(k) end
+    table.sort(keys)
+    for _, k in ipairs(keys) do
+      parts[#parts + 1] = string.format('%q', k) .. ':' .. enc(v[k] == nil and v[tonumber(k)] or v[k])
+    end
+    return '{' .. table.concat(parts, ',') .. '}'
+  end
+  return 'null'
+end
 local function L(name) return package.loaded['hwTraffic/' .. name] end
 local function r2(x) return x and math.floor(x * 100 + 0.5) / 100 or nil end
 local function r3(x) return x and math.floor(x * 1000 + 0.5) / 1000 or nil end
+
+-- a vehicle's ride height (position z minus the bottom of its spawn bounding box). The mod has world.vehRefClear
+-- from 0.7.2 on; older builds (the checker gate runs 0.7.1, --mod-from) do not, so the same rule is kept here
+local function refClear(veh)
+  local w = L('world')
+  if w and w.vehRefClear then return w.vehRefClear(veh) end
+  local ok, c = pcall(function()
+    local bb = veh:getSpawnWorldOOBB()
+    return veh:getPosition().z - (bb:getCenter().z - bb:getHalfExtents().z)
+  end)
+  if ok and c and c > 0.05 and c < 2.5 then return c end
+  return nil
+end
 
 function M.write(t)
   if not M.file then return end
@@ -104,7 +142,7 @@ function M.sample(S, near, far)
       vec(veh, 'getDirectionVectorUp')
     if p then
       px, py = p.x, p.y
-      local clear = world.vehRefClear(veh)
+      local clear = refClear(veh)
       M.write({ k = 'pl', t = t, x = r3(p.x), y = r3(p.y), z = r3(p.z), vx = v and r2(v.x), vy = v and r2(v.y),
         vz = v and r2(v.z), ux = u and r3(u.x), uy = u and r3(u.y), uz = u and r3(u.z), yaw = d and r3(yawOf(d)),
         clear = r3(clear), road = clear and r3(p.z - clear) or nil, ray = r3(rayDown(p.x, p.y, p.z + 1)),
@@ -156,7 +194,7 @@ function M.sample(S, near, far)
               yr = dy / (t - pr.t)
             end
             if yaw then prevYaw[e.vid] = { yaw = yaw, t = t } end
-            local clear = e.refClear or world.vehRefClear(o)
+            local clear = e.refClear or refClear(o)
             e.refClear = clear
             M.write({ k = 'r', t = t, vid = e.vid, id = e.car.id, cw = cwOfCar[e.car], s = r2(e.car.s), lane = e.car.lane,
               mv = r2(e.car.v), x = r3(p.x), y = r3(p.y), z = r3(p.z), vx = v and r2(v.x), vy = v and r2(v.y),

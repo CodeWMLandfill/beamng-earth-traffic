@@ -11,6 +11,14 @@ Suites marked earth=True need BeamNG.Earth (the Earth app started with the test 
 """
 
 LEVEL_WCUSA = '/levels/west_coast_usa/main.level.json'
+LEVEL_EARTH = '/levels/beamng_earth/main.level.json'
+
+# BeamNG.Earth's modding API (beamngEarth_api, Earth 1.10): teleport to lat, lon as the map's Go does
+EARTH_GO = """
+local api = rawget(_G, 'beamngEarth_api')
+if not api then return false, 'beamngEarth_api missing (BeamNG.Earth not loaded?)' end
+return api.teleport(%r, %r, 'harness')
+"""
 
 # Starts freeroam on a level (tries the APIs of recent BeamNG versions in turn).
 LOAD_LEVEL = """
@@ -130,6 +138,27 @@ SUITES = {
             {'sleep': 5},
             {'do': 'lua', 'code': "local p = require('hwTraffic/puppets'); return p.matInfo"},
             {'do': 'screenshot', 'name': 'lineup'},
+        ],
+    },
+    # BeamNG.Earth, one spot on I-405 (downtown Bellevue, capture.lua's default), 3 min: the first Earth check
+    'i405-quick': {
+        'earth': True,
+        'steps': COMMON_SETUP + [
+            {'do': 'lua', 'code': LOAD_LEVEL % LEVEL_EARTH, 'timeout': 60},
+            {'wait': 'player', 'timeout': 600},
+            {'sleep': 10},
+            {'do': 'lua', 'code': EARTH_GO % (47.6075, -122.1880), 'timeout': 30},
+            {'sleep': 60},                      # the place loads and the player is set down
+            {'do': 'loadUS', 'may_fail': True},
+            {'wait': 'ready', 'timeout': 300},
+            {'do': 'teleport', 's': 'here', 'shoulder': True},
+            {'do': 'freeze', 'on': True},
+            {'wait': 'ready', 'timeout': 180},
+            {'sleep': 20},
+            {'do': 'record', 'on': True, 'near_m': 300, 'nearHz': 10, 'farHz': 1},
+            {'mark': 'bellevue'},
+            {'sleep': 180},
+            {'do': 'record', 'on': False},
         ],
     },
     # nightly on BeamNG.Earth: I-405 at three spots and three times of day (about 45 min)

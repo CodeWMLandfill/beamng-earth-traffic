@@ -19,6 +19,7 @@ BOUNCE_AMP_M = 0.15          # residual height swing in a 2 s window
 BOUNCE_REVERSALS = 4         # direction reversals in that window (2 per second)
 BOUNCE_WINDOW_S = 2.0
 BOUNCE_STEP_M = 0.02         # ignore wiggles smaller than this when counting reversals
+BOUNCE_RAY_MAX_M = 1.5       # a road ray further than this from the car hit something else (overpass, bridge)
 SKY_M = 0.5                  # drawn height vs the ray under the car
 SKY_HOLD_S = 1.0
 DROP_CLEAR_M = 0.3           # tyres above the road right after a swap
@@ -124,6 +125,11 @@ def bounce(tele):
         res = []
         for i, l in enumerate(s):
             if l.get('ray') is not None:
+                # a ray that lands far from the car hit something else (an overpass deck or a bridge above, from
+                # 0.5 m over the car, or the ground below a bridge): gate run 2026-12-02, 0.7.2 events of 9.5 m
+                # swing = the West Coast USA overpass height. Such a sample says nothing about bounce: skip it
+                if abs(l['z'] - l['ray']) > BOUNCE_RAY_MAX_M:
+                    continue
                 res.append((l['t'], l['z'] - l['ray']))
             else:
                 w = [x['z'] for x in s[max(0, i - 5):i + 6]]

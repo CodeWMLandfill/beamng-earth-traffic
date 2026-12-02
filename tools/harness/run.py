@@ -152,15 +152,35 @@ def find_mods_dir(cfg):
     return os.path.join(ur, 'mods')
 
 
-def install(cfg, sha, log):
-    """Copies mod/ and mod_dev/ as unpacked mods into the TEST user folder (never anywhere else)."""
+def mod_worktree(cfg, ref, log):
+    """mod/ of another commit (--mod-from), from a git worktree in the TEST folder (<user_root>/src/<sha>)."""
+    sha = git('rev-parse', '--short=10', ref)
+    if not sha:
+        raise HarnessError(f'--mod-from: no such git ref {ref!r}')
+    wt = os.path.join(cfg['user_root'], 'src', sha)
+    if not os.path.isdir(os.path.join(wt, 'mod')):
+        out = subprocess.run(['git', '-C', ROOT, 'worktree', 'add', '--detach', wt, sha], capture_output=True, text=True)
+        if out.returncode != 0:
+            raise HarnessError(f'git worktree add {sha} failed: {out.stderr.strip()}')
+        log(f'worktree {ref} ({sha}) -> {wt}')
+    return os.path.join(wt, 'mod'), sha
+
+
+def install(cfg, sha, log, mod_src=None, overlay=()):
+    """Copies mod/ (or mod_src: another commit's, --mod-from) and mod_dev/ as unpacked mods into the TEST user folder
+    (never anywhere else). overlay: files of this working tree (paths under mod/) copied over it afterwards."""
     mods = find_mods_dir(cfg)
-    for name, src in (('hwTraffic', os.path.join(ROOT, 'mod')), ('hwTrafficDev', os.path.join(ROOT, 'mod_dev'))):
+    for name, src in (('hwTraffic', mod_src or os.path.join(ROOT, 'mod')), ('hwTrafficDev', os.path.join(ROOT, 'mod_dev'))):
         dst = os.path.join(mods, 'unpacked', name)
         if os.path.isdir(dst):
             shutil.rmtree(dst)
         shutil.copytree(src, dst, ignore=shutil.ignore_patterns('*.pyc', '__pycache__', '.*'))
-        log(f'installed {name} -> {dst}')
+        log(f'installed {name} -> {dst}' + (f' (from {src})' if name == 'hwTraffic' and mod_src else ''))
+    for rel in overlay or ():
+        rel = rel.replace('\\', '/')
+        inner = rel[4:] if rel.startswith('mod/') else rel
+        shutil.copy2(os.path.join(ROOT, 'mod', inner), os.path.join(mods, 'unpacked', 'hwTraffic', inner))
+        log(f'overlay mod/{inner} from this working tree')
     # the sha of the installed code, read back by the harness (/hwTraffic_build.txt in the game's file system)
     with open(os.path.join(mods, 'unpacked', 'hwTraffic', 'hwTraffic_build.txt'), 'w') as f:
         f.write(sha)
@@ -214,6 +234,10 @@ def kill_game(cfg, proc, log):
     if os.name == 'nt':   # the launcher may have started the x64 exe as a child
         for n in cfg['exe_names']:
             subprocess.run(['taskkill', '/F', '/IM', n], capture_output=True)
+        # wait until every game process is gone, so a run started right after is not refused as "already running"
+        t_end = time.time() + 60
+        while game_running(cfg) and time.time() < t_end:
+            time.sleep(1)
     log('game closed')
 
 
@@ -310,7 +334,7 @@ def log_offsets_now(hdir):
     return out
 
 
-def run_suite(cfg, suite_name, asked=False, attach=False, keep_game=False, baseline=None):
+def run_suite(cfg, suite_name, asked=False, attach=False, keep_game=False, baseline=None, mod_from=None, overlay=()):
     suite = SUITES[suite_name]
     run_id = datetime.datetime.now().strftime('%Y%m%d_%H%M%S') + '_' + suite_name.replace('-', '')
     out_dir = os.path.join(cfg['runs_dir'], run_id)
@@ -324,7 +348,8 @@ def run_suite(cfg, suite_name, asked=False, attach=False, keep_game=False, basel
         logf.flush()
 
     meta = {'run': run_id, 'suite': suite_name, 'sha': code_sha(), 'branch': git('rev-parse', '--abbrev-ref', 'HEAD'),
-            'started': datetime.datetime.now().isoformat(timespec='seconds'), 'asked': asked}
+            'started': datetime.datetime.now().isoformat(timespec='seconds'), 'asked': asked,
+            'mod_from': mod_from, 'overlay': list(overlay or [])}
     refuse = check_guards(cfg, asked, attach)
     if refuse:
         log('refused: ' + refuse)
@@ -336,7 +361,10 @@ def run_suite(cfg, suite_name, asked=False, attach=False, keep_game=False, basel
     crashed = None
     offsets = {}
     try:
-        install(cfg, meta['sha'], log)
+        mod_src = None
+        if mod_from:
+            mod_src, meta['mod_sha'] = mod_worktree(cfg, mod_from, log)
+        install(cfg, meta['sha'], log, mod_src=mod_src, overlay=overlay)
         if not attach:
             r.proc = launch(cfg, suite.get('earth'), log)
         hdir = find_harness_dir(cfg['user_root'], timeout=cfg['start_timeout_s'])
@@ -387,6 +415,10 @@ def main(argv=None):
     ap.add_argument('--keep-game', action='store_true', help='leave the game running after the suite')
     ap.add_argument('--baseline', default='auto', help="run dir to compare with, 'auto' (last valid run of the suite) "
                     "or 'none'")
+    ap.add_argument('--mod-from', metavar='REF', help='install mod/ of this git ref (a worktree in the test folder); '
+                    'mod_dev/ (the harness) stays the working tree one')
+    ap.add_argument('--overlay', action='append', default=[], metavar='PATH',
+                    help='with --mod-from: copy this file of the working tree mod/ over it (repeatable)')
     ap.add_argument('--check', metavar='RUN_DIR', help='only re-check a finished run folder')
     ap.add_argument('--config', help='settings file (default tools/harness/local.json)')
     a = ap.parse_args(argv)
@@ -403,7 +435,8 @@ def main(argv=None):
         sys.exit(code)
     if not a.suite:
         ap.error('--suite or --check is required')
-    code, out = run_suite(cfg, a.suite, asked=a.asked, attach=a.attach, keep_game=a.keep_game, baseline=baseline)
+    code, out = run_suite(cfg, a.suite, asked=a.asked, attach=a.attach, keep_game=a.keep_game, baseline=baseline,
+                          mod_from=a.mod_from, overlay=a.overlay)
     print(open(os.path.join(out, 'report.md'), encoding='utf-8').read())
     sys.exit(code)
 

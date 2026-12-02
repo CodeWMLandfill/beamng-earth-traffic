@@ -67,6 +67,12 @@ class Checkers(unittest.TestCase):
         lines = self.base() + [dict(l, ray=l['z']) for l in puppet(1, 1, 50, lambda t: 10.0 + 2.0 * t)]
         self.assertEqual(checkers.run_all(lines)['metrics']['lod1_bounce']['count'], 0)
 
+    def test_overpass_ray_is_not_a_bounce(self):
+        # a steady car under overpasses: every other ray hits the deck 9.5 m up (gate run 2026-12-02)
+        lines = self.base() + [dict(l, ray=(l['z'] + 9.5 if int(l['t'] * 10) % 2 else l['z']))
+                               for l in puppet(1, 1, 50, lambda t: 10.0)]
+        self.assertEqual(checkers.run_all(lines)['metrics']['lod1_bounce']['count'], 0)
+
     def test_sky_needs_a_held_offset(self):
         lines = self.base() + puppet(1, 1, 20, lambda t: 11.0) \
             + puppet(2, 1, 20, lambda t: 11.0 if 5 <= t < 5.5 else 10.0)       # a 0.5 s blip
