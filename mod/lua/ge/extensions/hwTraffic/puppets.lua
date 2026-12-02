@@ -8,25 +8,84 @@ local config = require('hwTraffic/config')
 local cars = require('hwTraffic/cars')
 local world = require('hwTraffic/world')
 local ground = require('hwTraffic/ground')
+local shapes = require('hwTraffic/shapes')
+local diag = require('hwTraffic/diag')
 
 local M = {}
 
 M.GROUP = 'hwTrafficPuppets'
 M.SHAPE_DIR = '/art/shapes/hwTraffic/'
-M.MATERIALS = '/art/shapes/hwTraffic/hwTraffic.materials.json'
+M.MATERIALS = '/art/shapes/hwTraffic/main.materials.json'
 
 M.pool = {}           -- shape file -> array of { id, hidden, car, shape, x, y, z, ... }
 M.byCar = {}          -- car -> item
 M.stats = { objects = 0, shown = 0, moved = 0, skipped = 0, created = 0, createMs = 0 }
 
 local materialsLoaded = false
+M.matInfo = { staleRemoved = false, loaded = false, fixed = 0, missing = 0, err = nil }
 
-function M.loadMaterials()
-  if not materialsLoaded and loadJsonMaterialsFile then
-    pcall(loadJsonMaterialsFile, M.MATERIALS)
-    materialsLoaded = true
-  end
+local function vecStr(t) local o = {} for i, x in ipairs(t) do o[i] = string.format('%g', x) end return table.concat(o, ' ') end
+
+-- When the game imports one of our .dae files without finding our materials, it writes grey stand-ins for all of them
+-- to <user folder>/art/shapes/hwTraffic/main.materials.json. That file shadows ours (same path) on every later start:
+-- white cars, no glass, no lamps (0.7.0-test). Ours always has instanceDiffuse on hwt_body; the stand-ins never do.
+function M.removeStaleMaterials()
+  local cur = world.readJson(M.MATERIALS)
+  local body = type(cur) == 'table' and cur.hwt_body
+  local st = body and type(body.Stages) == 'table' and body.Stages[1]
+  if st and st.instanceDiffuse then return false end
+  if not cur then return false end
+  local ok = FS and pcall(function() return FS:removeFile(M.MATERIALS) end)
+  diag.log(ok and 'W' or 'E', 'puppets', '%s', ok and ('removed the grey stand-in materials the game wrote to ' .. M.MATERIALS)
+    or ('grey stand-in materials at ' .. M.MATERIALS .. ' in the user folder: delete that file'))
+  if ok then M.matInfo.staleRemoved = true end
+  return ok and true or false
 end
+
+-- Puts our values onto the hwt_* Material objects, whoever registered them (repairs the stand-ins already loaded).
+local function applyMaterials()
+  local fixed, missing = 0, 0
+  for name, d in pairs(shapes.MATERIALS or {}) do
+    local mat = scenetree.findObject(name)
+    if mat then
+      local ok = pcall(function()
+        mat:setField('baseColorFactor', 0, vecStr(d.baseColorFactor))
+        mat:setField('metallicFactor', 0, string.format('%g', d.metallicFactor))
+        mat:setField('roughnessFactor', 0, string.format('%g', d.roughnessFactor))
+        mat:setField('instanceDiffuse', 0, d.instanceDiffuse and '1' or '0')
+        mat:setField('emissiveFactor', 0, d.emissiveFactor and vecStr(d.emissiveFactor) or '0 0 0')
+        if mat.flush then mat:flush() end
+        if mat.reload then mat:reload() end
+      end)
+      if ok then fixed = fixed + 1 end
+    else
+      missing = missing + 1
+    end
+  end
+  return fixed, missing
+end
+
+-- Registers our materials before any puppet shape loads (called on mission start and before the first puppet).
+function M.loadMaterials()
+  if materialsLoaded then return end
+  materialsLoaded = true
+  local mi = M.matInfo
+  mi.staleRemoved = M.removeStaleMaterials() or mi.staleRemoved
+  if loadJsonMaterialsFile then
+    local ok, err = pcall(loadJsonMaterialsFile, M.MATERIALS)
+    mi.loaded = ok
+    if not ok then mi.err = tostring(err) end
+  else
+    mi.err = 'loadJsonMaterialsFile missing'
+  end
+  mi.fixed, mi.missing = applyMaterials()
+  diag.log(mi.missing > 0 and 'W' or 'I', 'puppets', 'materials: json %s%s, %d set, %d not registered%s',
+    mi.loaded and 'loaded' or 'not loaded', mi.err and (' (' .. mi.err .. ')') or '', mi.fixed, mi.missing,
+    mi.staleRemoved and ', grey stand-in file removed' or '')
+end
+
+-- A new mission: register again (the game drops materials with the level).
+function M.resetMaterials() materialsLoaded = false end
 
 local function group()
   local g = scenetree.findObject(M.GROUP)

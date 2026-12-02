@@ -514,7 +514,13 @@ local function tryAutoLoad()
     return
   end
   local packs = corridorLoad.listPacks()
-  if #packs > 0 then M.loadPack(packs[1]) end
+  if #packs > 0 then M.loadPack(packs[1]); return end
+  -- no road data at all: the zip ships none (it is built on the player's PC). Say where it goes, once per level.
+  if not S.noDataSaid then
+    S.noDataSaid = true
+    msg('no road data: build it on your PC with tools/build_corridor.py (I-405 pack) or tools/build_us.py (all-US data)'
+      .. ' and put it in <user folder>/settings/hwTraffic/corridors/ or settings/hwTraffic/us/ (kept across mod updates)')
+  end
 end
 
 function M.onUpdate(dtReal, dtSim, dtRaw)
@@ -569,7 +575,12 @@ local function teardown()
   world.flush()
 end
 
-function M.onClientEndMission() teardown(); S.cor, S.W = nil, nil; S.status = 'level unloaded' end
+function M.onClientEndMission()
+  teardown(); S.cor, S.W, S.noDataSaid = nil, nil, nil; S.status = 'level unloaded'
+  pcall(puppets.resetMaterials)
+end
+-- our puppet materials go in before any puppet shape is imported (else the game writes grey stand-ins for them)
+function M.onClientPostStartMission() pcall(puppets.loadMaterials) end
 
 -- Master switch (config.modEnabled). Off: hand every car back to the game's traffic, remove our puppets, drop the
 -- corridor and model, and stop all per-frame work (onUpdate returns at once). On: the next frames load the road under
@@ -606,6 +617,7 @@ function M.onExtensionLoaded()
     for k, v in pairs(saved.t or {}) do if config.t[k] ~= nil and type(v) == type(config.t[k]) then config.t[k] = v end end
   end
   diag.log('I', 'main', 'hwTraffic %s loaded%s', config.VERSION, config.modEnabled and '' or ' (switched off)')
+  pcall(puppets.removeStaleMaterials)   -- before a level loads the grey stand-ins from the user folder
   pcall(pausetab.register)
   if not config.modEnabled then S.status = 'traffic mod off' end
 end

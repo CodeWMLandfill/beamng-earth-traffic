@@ -643,6 +643,10 @@ local function modelsTab()
   check('puppetLodShapes (LOD 1 uses the 2-level files)', config.t, 'puppetLodShapes')
   check('impostorShapes (LOD 2 by day in paint colour, with a cabin when near)', config.t, 'impostorShapes')
   check('puppetFlip (meshes face backwards: cars point against the yellow arrows)', config.t, 'puppetFlip')
+  local mi = puppets.matInfo
+  ctxt((mi.missing > 0 or mi.err) and YELLOW or GREY, string.format(
+    'Materials: json %s%s, %d of 7 set%s', mi.loaded and 'loaded' or 'not loaded', mi.err and (' (' .. mi.err .. ')') or '',
+    mi.fixed, mi.staleRemoved and '; removed the grey stand-ins the game had written' or ''))
   im.Separator()
   if im.Button('Lineup beside me') then lineup.show(nil) end
   for _, d in ipairs({ 30, 80, 150, 300 }) do

@@ -49,4 +49,16 @@ function M.pick(body, x)
   return l[#l]
 end
 
+-- The materials (same values as main.materials.json): puppets.lua puts them back onto materials the
+-- game registered without them (grey stand-ins it wrote itself).
+M.MATERIALS = {
+  hwt_body = { baseColorFactor = { 1, 1, 1, 1 }, metallicFactor = 0.3, roughnessFactor = 0.4, instanceDiffuse = true },
+  hwt_chrome = { baseColorFactor = { 0.62, 0.63, 0.65, 1 }, metallicFactor = 0.9, roughnessFactor = 0.3 },
+  hwt_dark = { baseColorFactor = { 0.03, 0.03, 0.03, 1 }, metallicFactor = 0, roughnessFactor = 0.8 },
+  hwt_glass = { baseColorFactor = { 0.04, 0.06, 0.08, 1 }, metallicFactor = 0.1, roughnessFactor = 0.15 },
+  hwt_head = { baseColorFactor = { 0.9, 0.9, 0.85, 1 }, metallicFactor = 0, roughnessFactor = 0.8, emissiveFactor = { 0.3, 0.3, 0.28 } },
+  hwt_tail = { baseColorFactor = { 0.45, 0.02, 0.02, 1 }, metallicFactor = 0, roughnessFactor = 0.8, emissiveFactor = { 0.25, 0, 0 } },
+  hwt_trailer = { baseColorFactor = { 0.85, 0.85, 0.85, 1 }, metallicFactor = 0, roughnessFactor = 0.8 },
+}
+
 return M

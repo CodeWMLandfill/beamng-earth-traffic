@@ -1,5 +1,6 @@
 """tools/make_meshes.py: the committed meshes and shapes.lua match the generator, meshes stay small, the two-level
 files carry BeamNG's static-mesh LOD names, and the faces point outwards."""
+import json
 import os
 import sys
 import tempfile
@@ -22,9 +23,14 @@ class MakeMeshes(unittest.TestCase):
                 with open(path) as a, open(os.path.join(make_meshes.OUT, v['name'] + suffix + '.dae')) as b:
                     self.assertEqual(a.read(), b.read(), 'regenerate: python tools/make_meshes.py (%s%s)' % (v['name'], suffix))
         lua = os.path.join(tmp, 'shapes.lua')
-        make_meshes.write_lua(lua, [make_meshes.info(v) for v in make_meshes.VARIANTS])
+        make_meshes.write_lua(lua, [make_meshes.info(v) for v in make_meshes.VARIANTS], make_meshes.materials())
         with open(lua) as a, open(make_meshes.LUA_OUT) as b:
             self.assertEqual(a.read(), b.read(), 'regenerate shapes.lua: python tools/make_meshes.py')
+        # BeamNG only finds materials next to a shape under this name (else it writes grey stand-ins)
+        with open(os.path.join(make_meshes.OUT, 'main.materials.json')) as f:
+            self.assertEqual(json.load(f), make_meshes.materials(), 'regenerate main.materials.json')
+        self.assertTrue(make_meshes.materials()['hwt_body']['Stages'][0].get('instanceDiffuse'),
+                        'hwt_body takes the paint (puppets.lua tells ours from the stand-ins by this)')
 
     def test_budget_and_lod_names(self):
         for v in make_meshes.VARIANTS:

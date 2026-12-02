@@ -39,7 +39,7 @@ for the wheel arches; wheels are 10-sided cylinders with a rim disc. About 700 t
 the semi), 6 materials. The far level (in `<name>_lod.dae` only) is the same loft with only its key sections, no
 arches, lamps or rims: 110 to 210 triangles, 3 materials.
 
-Materials (`hwTraffic.materials.json`): `hwt_body` (paint through the instance colour), `hwt_glass`, `hwt_dark`,
+Materials (`main.materials.json`, the file name BeamNG looks for next to a shape): `hwt_body` (paint through the instance colour), `hwt_glass`, `hwt_dark`,
 `hwt_chrome`, `hwt_trailer`, `hwt_tail`, `hwt_head`.
 
 ## Changing a car

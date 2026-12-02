@@ -1,5 +1,19 @@
 # Changes
 
+## 0.7.1-test (puppets keep their paint, glass and lamps; a message when there is no road data, 2026-12-02)
+
+- **White LOD 1 cars.** The materials file was `hwTraffic.materials.json`; BeamNG looks for `main.materials.json`
+  next to a shape. Not finding ours, the game wrote grey stand-ins for all 7 `hwt_*` materials to
+  `<user folder>/art/shapes/hwTraffic/main.materials.json`, which then shadowed ours on every start. Now: the file is
+  `main.materials.json`; on load the mod removes a stand-in copy from the user folder (ours always has
+  `instanceDiffuse` on `hwt_body`), registers the materials on mission start before any puppet loads, and writes our
+  values onto any `hwt_*` material already registered (`shapes.MATERIALS`, generated with the meshes). Debug window >
+  Models shows the result.
+- **No road data.** The zip ships no corridor pack or US data (both are built on the player's PC). With neither, the
+  status line now says so and where to put them (`settings/hwTraffic/corridors/` or `settings/hwTraffic/us/`, which
+  survive mod updates) instead of just "no corridor loaded".
+- `puppetLodShapes` stays off until the Models > lineup check passes in game.
+
 ## 0.7.0-test (combined test build: PR 8 + PR 9 + PR 10, 2026-12-01)
 
 - One build with everything from 0.5.2 (PR 8), 0.6.0 swaps / pool / ESC tab (PR 9) and 0.6.0 calibrated macro,
