@@ -56,7 +56,7 @@ route, rebase, spike), `f` frame (ours per module, `teleMs` = the recorder's own
 
 ## Checkers
 
-`lod1_bounce`, `lod1_off_road`, `swap_drop_in`, `swap_spin`, `swap_mismatch`, `weave`, `parked_cars_moving`,
+`lod1_bounce`, `lod1_off_road`, `lod1_no_ground`, `swap_drop_in`, `swap_spin`, `swap_mismatch`, `weave`, `parked_cars_moving`,
 `ours_ms_p95`, plus run validity (fps under 50 = window unfocused, auto mode on, too little ready time). They only
 count samples while the heartbeat says ready and outside a rebase (+-3 s, 10 s settle). Thresholds are at the top of
 `checkers.py`. **Gate (M2):** a checker is trusted only once it fires on 0.7.1-test (bounce, drop-in) and not on
@@ -160,6 +160,24 @@ wrote heights in 0.1 m steps) and skipping road rays that hit an overpass (> 1.5
   (`tz` 0, no ground ray: under the terrain, the player road is at z 47) and **swap_drop_in 100 % of 47 swaps**
   (min vz about -11.8 m/s: real cars fall in). The I-405 pack has no road heights and the drawn height does not pick
   up the terrain here. bounce 2.34/car-km, spin 2.1 %, weave 0, ours_ms_p95 1.89 ms.
+- **Cause and fix of the z = 0 puppets** (found with `i405-setup --keep-game` and Lua sent through the mailbox):
+  the player is set down while BeamNG.Earth streams the ground in, and until then every ray hits a flat placeholder
+  at z 0. The road height profile (ground.lua) was built on it, and measured samples were never measured again, so
+  after the player was put on the road at 47 m the profile stayed at 0 a few metres on. Fix (f165ef1): a seed more
+  than 4 m off the profile starts it over, and measured samples are re-measured every 5 s. Offline tests
+  `test_ground.profile_measured_before_terrain_loaded_is_replaced` (48 m off before the fix) and
+  `measured_samples_are_measured_again`.
+- **lod1_off_road could not see it:** it needs a ray hit under the car, and a car 47 m under the road has none. New
+  metric `lod1_no_ground`, the share of near puppet samples with nothing under them: 97.6 % on the first Earth run,
+  0 % after the fix, about 3.2 % on West Coast USA smoke runs (0.7.1 and 0.7.2 the same, so not part of the gate).
+- **I-405 after the fix** (run `20261202_144200_i405quick`): near puppets |z - ray| median 0.01 m, p95 0.04 m (before:
+  9.2 m on the 2 % that had a hit at all), lod1_no_ground 0 %, swap_drop_in 0 % (only 4 swaps), lod1_bounce
+  0.21/car-km (was 2.34), fps p50 119. Second run `20261202_145323_i405quick`: PASS, no_ground 0 %, drop-in 0 % (3
+  swaps), bounce 0.33/car-km. Few swaps here: the player is parked at the start of the NB carriageway.
+- **West Coast USA unchanged by the fix:** smoke before (`--mod-from 0c97d97`, run `20261202_145851_smoke`) vs after
+  (`20261202_150314_smoke`): bounce 4.79 / 4.70, off_road 1.22 / 1.33, no_ground 2.7 / 3.4 %, drop-in 2.0 / 1.6 %.
+  An earlier run with the fix (`20261202_144859_smoke`) read off_road 1.75 and failed against 1.08: run-to-run
+  noise, the reason off_road is only provisional. parked_cars_moving swings 12-17 between runs (not trusted).
 
 ## The loop
 
