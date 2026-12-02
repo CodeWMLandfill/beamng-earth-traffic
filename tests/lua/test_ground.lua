@@ -161,7 +161,7 @@ function S.profile_measured_before_terrain_loaded_is_replaced()
   T.ok(math.abs(ground.at(cw, 200)) < 0.1, 'first profile on the placeholder')
   -- the terrain is in, the player is put on the road at 47 m
   loaded.on = true
-  now = runFrames(cw, roadOf(10), now, 2)
+  runFrames(cw, roadOf(10), now, 2)
   local worst, at = 0, 0
   for s = 0, 880, 10 do
     local e = math.abs(ground.at(cw, s) - roadOf(s))
