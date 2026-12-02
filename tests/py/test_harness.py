@@ -89,6 +89,10 @@ class Checkers(unittest.TestCase):
         self.assertEqual(m['value'], 50.0)
         self.assertEqual(m['events'][0]['vid'], 7)
 
+    def test_teleport_reading_is_not_a_drop_in(self):
+        lines = self.base() + [swap(7, 10.0)] + soft(7, 10.0, 2, lambda t: 10.5, vzfn=lambda t: -18240.0 if t < 10.05 else 0)
+        self.assertEqual(checkers.run_all(lines)['metrics']['swap_drop_in']['count'], 0)
+
     def test_spin(self):
         lines = self.base() + [swap(7, 10.0), swap(8, 20.0)] \
             + soft(7, 10.0, 3, lambda t: 10.5, yawfn=lambda t: (t - 10.0) * math.radians(60)) \
@@ -119,7 +123,11 @@ class Checkers(unittest.TestCase):
 
     def test_parked_cars_moving(self):
         lines = self.base() + [{'k': 'pk', 't': 5.0, 'vid': 3, 'state': 'parked', 'speed': 8.0},
-                               {'k': 'pk', 't': 6.0, 'vid': 4, 'state': 'parked', 'speed': 0.0}]
+                               {'k': 'pk', 't': 6.0, 'vid': 3, 'state': 'parked', 'speed': 9.0},
+                               {'k': 'pk', 't': 6.0, 'vid': 4, 'state': 'parked', 'speed': 0.0},
+                               # placing a pool car: one non-physical reading, then still
+                               {'k': 'pk', 't': 5.0, 'vid': 5, 'state': 'parked', 'speed': 102200.0},
+                               {'k': 'pk', 't': 6.0, 'vid': 5, 'state': 'parked', 'speed': 0.0}]
         self.assertEqual(checkers.run_all(lines)['metrics']['parked_cars_moving']['value'], 1)
 
     def test_validity(self):

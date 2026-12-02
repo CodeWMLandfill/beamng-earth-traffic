@@ -181,13 +181,16 @@ function M.appendLine(stream, line)
   if f == nil then
     local path = M.userPath('logs/' .. stream .. '.jsonl')
     if FS and FS.directoryCreate then pcall(FS.directoryCreate, FS, M.userPath('logs'), true) end
-    -- the virtual path maps to the user folder; io.open needs a real path
-    local real = path
-    if FS and FS.getUserPath then
+    -- The game's Lua sandbox refuses io.open on a real path (C:\...: the logs were never written, found by the test
+    -- harness on 2026-12-02) but opens the virtual path, which maps to the user folder. The real path stays as a
+    -- fallback for tools that run the mod outside the game.
+    f = io.open(path, 'a')
+    if not f and FS and FS.getUserPath then
       local ok, up = pcall(function() return FS:getUserPath() end)
-      if ok and up then real = up .. path:sub(2) end
+      if ok and up then f = io.open(up .. path:sub(2), 'a') end
     end
-    f = io.open(real, 'a') or false
+    f = f or false
+    mark('logFile.' .. stream, f and true or false, 'cannot open ' .. path)
     files[stream] = f
   end
   if f then f:write(line, '\n') end

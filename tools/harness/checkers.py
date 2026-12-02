@@ -31,6 +31,8 @@ AI_MOVE_MS = 1.0             # a parked pool car moving faster than this
 REBASE_MASK_S = 3.0
 SETTLE_AFTER_REBASE_S = 10.0
 MIN_FPS = 50.0
+MAX_PHYSICAL_MS = 80.0        # a velocity read back in the frame a car is teleported can be huge (M0: -18240 m/s)
+TELEPORT_SKIP_S = 0.2        # samples this soon after a swap are the teleport itself
 
 
 def load(path):
@@ -196,7 +198,8 @@ def dropin(tele):
         above = None
         if first.get('ray') is not None and first.get('z') is not None:
             above = first['z'] - clear - first['ray']
-        vz = min((l.get('vz') or 0.0) for l in after)
+        settled = [l for l in after if l['t'] >= sw['t'] + TELEPORT_SKIP_S and abs(l.get('vz') or 0.0) <= MAX_PHYSICAL_MS]
+        vz = min([(l.get('vz') or 0.0) for l in settled] or [0.0])
         if (above is not None and above > DROP_CLEAR_M) or vz < DROP_VZ:
             events.append({'t': sw['t'], 'vid': sw.get('vid'), 'id': sw.get('car'), 'above_m': above and round(above, 2),
                            'min_vz': round(vz, 2), 'model': first.get('model'), 'severity': max(above or 0, -vz)})
@@ -269,12 +272,16 @@ def ai_moves(tele):
     """Parked or standby pool cars moving on their own (the game's traffic AI took them back)."""
     events = []
     seen = set()
-    for l in tele.kind['pk']:
-        if l.get('state') == 'parked' and (l.get('speed') or 0) > AI_MOVE_MS and tele.ready(l['t']):
-            if l['vid'] not in seen:
-                seen.add(l['vid'])
-                events.append({'t': l['t'], 'vid': l['vid'], 'speed': l['speed'], 'model': l.get('model'),
-                               'severity': l['speed']})
+    by = tele.series('pk', key='vid')
+    for vid, s in by.items():
+        # two samples in a row moving at a physical speed (one huge reading is the car being placed)
+        moving = [l for l in s if l.get('state') == 'parked' and tele.ready(l['t'])
+                  and AI_MOVE_MS < (l.get('speed') or 0) <= MAX_PHYSICAL_MS]
+        for a, b in zip(moving, moving[1:]):
+            if vid not in seen and b['t'] - a['t'] <= 2.5:
+                seen.add(vid)
+                events.append({'t': a['t'], 'vid': vid, 'speed': b['speed'], 'model': a.get('model'),
+                               'severity': b['speed']})
     return _metric('parked_cars_moving', len(events), 'cars', events=events)
 
 

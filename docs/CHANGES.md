@@ -1,5 +1,12 @@
 # Changes
 
+## Unreleased (PR 12: test harness, 2026-12-02)
+
+- **The mod's logs were never written in the game.** `log.jsonl` and `events.jsonl` were opened by their real path
+  (C:\...), which the game's Lua sandbox refuses, so `settings/hwTraffic/logs/` stayed empty. They are now opened by
+  the virtual path (`/settings/hwTraffic/logs/...`), with the real path as a fallback outside the game; the Overview's
+  Engine API checks show `logFile.log` / `logFile.events`. Found by the automated test harness (docs/HARNESS.md).
+
 ## 0.7.2-test (LOD 1 cars stop bouncing, soft-body cars land on the road, 2026-12-02)
 
 - **LOD 1 cars bouncing.** A drawn car's height now changes no faster than a car can climb (|v| x 0.12 + 1 m/s,
