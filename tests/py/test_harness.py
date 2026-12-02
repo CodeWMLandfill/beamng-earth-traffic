@@ -119,6 +119,21 @@ class Checkers(unittest.TestCase):
         m = checkers.run_all(lines)['metrics']['swap_spin']
         self.assertEqual([e['vid'] for e in m['events']], [7])
 
+    def test_teleport_frame_is_not_a_spin_or_a_drop_in(self):
+        # I-405 busy, 2026-12-02: in the swap frame the engine still reports the parked pool spot (z 619, yaw 0,
+        # vz -8651 m/s), the next frame a yaw rate of thousands of deg/s; the car itself drives on at yaw 3.13
+        def z(t):
+            return 619.0 if t < 10.05 else 10.5
+
+        def yaw(t):
+            return 0.0 if t < 10.05 else 3.13
+        lines = self.base() + [swap(7, 10.0)] + soft(7, 10.0, 3, z, yawfn=yaw,
+                                                     vzfn=lambda t: -8651.0 if t < 10.05 else 0.0)
+        m = checkers.run_all(lines)['metrics']
+        self.assertEqual(m['swap_spin']['count'], 0)
+        self.assertEqual(m['swap_drop_in']['count'], 0)
+        self.assertEqual(m['swap_spin']['n'], 1)
+
     def test_mismatch_reads_the_vehicle_body_and_skips_forced(self):
         lines = self.base() + [swap(7, 10.0), swap(8, 20.0, forced=True), swap(9, 30.0)] \
             + soft(7, 10.0, 1, lambda t: 10.5, body=5, car_body=1) \

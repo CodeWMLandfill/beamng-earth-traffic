@@ -34,6 +34,7 @@ SETTLE_AFTER_REBASE_S = 10.0
 MIN_FPS = 50.0
 MAX_PHYSICAL_MS = 80.0        # a velocity read back in the frame a car is teleported can be huge (M0: -18240 m/s)
 TELEPORT_SKIP_S = 0.2        # samples this soon after a swap are the teleport itself
+MAX_PHYSICAL_YAW = math.radians(720)  # a yaw rate read back across the teleport frame (I-405 busy: 3900-6900 deg/s)
 
 
 def load(path):
@@ -210,12 +211,19 @@ def _after(series, t0, dur):
     return [l for l in series if t0 - 0.05 <= l['t'] <= t0 + dur]
 
 
+def _physical(l):
+    """False for a sample read back in the frame the pool car is teleported in (or the one after): the engine still
+    reports the parked pool spot (I-405 busy, 2026-12-02: z 619, yaw 0, vz -8651 m/s) or a yaw rate of thousands of
+    deg/s across the jump. Such a sample is neither the car's height on arrival nor its heading."""
+    return abs(l.get('vz') or 0.0) <= MAX_PHYSICAL_MS and abs(l.get('yawRate') or 0.0) <= MAX_PHYSICAL_YAW
+
+
 def dropin(tele):
     swaps = _swaps_in(tele)
     rs = tele.series('r', key='vid')
     events, n = [], 0
     for sw in swaps:
-        after = _after(rs.get(sw.get('vid'), []), sw['t'], 1.2)
+        after = [l for l in _after(rs.get(sw.get('vid'), []), sw['t'], 1.2) if _physical(l)]
         if not after:
             continue
         n += 1
@@ -237,7 +245,8 @@ def spin(tele):
     rs = tele.series('r', key='vid')
     events, n = [], 0
     for sw in swaps:
-        after = [l for l in _after(rs.get(sw.get('vid'), []), sw['t'], SPIN_WINDOW_S) if l.get('yaw') is not None]
+        after = [l for l in _after(rs.get(sw.get('vid'), []), sw['t'], SPIN_WINDOW_S)
+                 if l.get('yaw') is not None and _physical(l)]
         if len(after) < 3:
             continue
         n += 1

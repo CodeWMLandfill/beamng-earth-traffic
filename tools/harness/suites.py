@@ -76,22 +76,39 @@ def stock_start(level=LEVEL_WCUSA):
     ]
 
 
-EARTH_START = COMMON_SETUP + [
-    {'do': 'lua', 'code': LOAD_LEVEL % LEVEL_EARTH, 'timeout': 60},
-    {'wait': 'player', 'timeout': 600},
-    {'sleep': 10},
-    {'do': 'lua', 'code': EARTH_GO % (47.6075, -122.1880), 'timeout': 30},
-    {'sleep': 60},                      # the place loads and the player is set down
-    # the all-US data if installed, else the mod loads the I-405 pack by itself (autoLoad). The Bellevue
-    # point is beside the freeway, not on it (probe 2026-12-02: corridor loaded, onCorridor false), so
-    # snap onto the corridor's shoulder before waiting for ready
-    {'do': 'loadUS', 'may_fail': True},
-    {'wait': 'corridor', 'timeout': 300},
-    {'do': 'teleport', 's': 'here', 'shoulder': True},
-    {'do': 'freeze', 'on': True},
-    {'wait': 'ready', 'timeout': 180},
-]
+def earth_start(lat=47.6075, lon=-122.1880, s='here', cw=None, hour=None):
+    """BeamNG.Earth: go to lat, lon, let the mod load the corridor, park the player on its shoulder at s.
 
+    hour: the game clock is set before the corridor loads, because the traffic model takes its clock (and the
+    demand of that hour) once, when the corridor starts (main.startModel, world.todHour)."""
+    clock = [{'do': 'setTime', 'hour': hour, 'play': False}] if hour is not None else []
+    park = {'do': 'teleport', 's': s, 'shoulder': True}
+    if cw:
+        park['cw'] = cw
+    return COMMON_SETUP + [
+        {'do': 'lua', 'code': LOAD_LEVEL % LEVEL_EARTH, 'timeout': 60},
+        {'wait': 'player', 'timeout': 600},
+    ] + clock + [
+        {'sleep': 10},
+        {'do': 'lua', 'code': EARTH_GO % (lat, lon), 'timeout': 30},
+        {'sleep': 60},                      # the place loads and the player is set down
+        # the all-US data if installed, else the mod loads the I-405 pack by itself (autoLoad). The Bellevue
+        # point is beside the freeway, not on it (probe 2026-12-02: corridor loaded, onCorridor false), so
+        # snap onto the corridor's shoulder before waiting for ready
+        {'do': 'loadUS', 'may_fail': True},
+        {'wait': 'corridor', 'timeout': 300},
+    ] + clock + [
+        park,
+        {'do': 'freeze', 'on': True},
+        {'wait': 'ready', 'timeout': 180},
+    ]
+
+
+EARTH_START = earth_start()
+
+# A busy I-405 spot for swap counts: southbound s 21800 m (47.6499, -122.1872, by NE 40th St), 4 lanes, 1.6 km
+# from the nearest ramps either side, HPMS AADT 106k (the NB pack is 6 km of 2 lanes at 27k), weekday 17:00 peak
+I405_BUSY = {'lat': 47.6499, 'lon': -122.1872, 's': 21800, 'cw': 'SB', 'hour': 17.0}
 
 SUITES = {
     # only the setup (level, freeway, corridor, shoulder, freeze): use with --keep-game to look around by hand
@@ -167,6 +184,17 @@ SUITES = {
             {'do': 'record', 'on': True, 'near_m': 300, 'nearHz': 10, 'farHz': 1},
             {'mark': 'bellevue'},
             {'sleep': 180},
+            {'do': 'record', 'on': False},
+        ],
+    },
+    # BeamNG.Earth at a busy spot (I405_BUSY, PM peak): enough swaps (30+) to read swap_drop_in / swap_spin
+    'i405-busy': {
+        'earth': True,
+        'steps': earth_start(**I405_BUSY) + [
+            {'sleep': 30},
+            {'do': 'record', 'on': True, 'near_m': 300, 'nearHz': 10, 'farHz': 1},
+            {'mark': 'i405_sb_21800_17h'},
+            {'sleep': 240},
             {'do': 'record', 'on': False},
         ],
     },

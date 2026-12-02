@@ -118,6 +118,19 @@ function S.telemetry_and_reload_on_fake_engine()
   local hb = readJson(hd .. 'heartbeat.json')
   T.ok(hb and hb.run == 'runT' and hb.cars.pool > 0, 'heartbeat written: ' .. tostring(hb and hb.status))
   T.ok(hb.ready.corridor and hb.ready.onCorridor, 'readiness reported')
+  do
+    -- a road in a cutting: 30 m to one side the ground is 5 m above the car; the ground is there, so ready
+    local pz = E.player.pos.z
+    local px = E.player.pos.x
+    local savedBelow = be.getSurfaceHeightBelow
+    be.getSurfaceHeightBelow = function(_, p)
+      if p.x < px - 20 then return (p.z >= pz + 5) and (pz + 5) or -1e10 end
+      return pz
+    end
+    local r = H.readiness(rawget(_G, 'hwTraffic_main').S)
+    be.getSurfaceHeightBelow = savedBelow
+    T.ok(r.groundHit, 'ground higher than the car beside the road still counts as ground')
+  end
   local objs0 = hb.objects
   -- reload with the cars and puppets in place
   local rr = cmd({ cmd = 'reload' })

@@ -178,6 +178,26 @@ wrote heights in 0.1 m steps) and skipping road rays that hit an overpass (> 1.5
   (`20261202_150314_smoke`): bounce 4.79 / 4.70, off_road 1.22 / 1.33, no_ground 2.7 / 3.4 %, drop-in 2.0 / 1.6 %.
   An earlier run with the fix (`20261202_144859_smoke`) read off_road 1.75 and failed against 1.08: run-to-run
   noise, the reason off_road is only provisional. parked_cars_moving swings 12-17 between runs (not trusted).
+- **Busy I-405 spot (`i405-busy`, 2026-12-02)**: southbound s 21800 m (47.6499, -122.1872, by NE 40th St), 4 lanes,
+  1.6 km from the nearest ramps, HPMS AADT 106k, game clock 17:00 set before the corridor loads (the model takes its
+  clock once, at corridor start; log: `model clock 17:00`), weekday. 240 s of recording.
+  - First try never got ready: the readiness rays started at the player's height, and 30 m west of the shoulder the
+    ground is a bank 5.4 m above the road (ray found nothing). Readiness rays now start 30 m above the player
+    (`harness.GROUND_RAY_UP`); Lua test in `test_harness.lua`.
+  - Run 2 first read swap_spin 5.9 % and drop-in 2.9 %: every event was the swap frame itself (the engine still
+    reports the parked pool spot: z 619, yaw 0, vz -8651 m/s; next frame a yaw rate of 3900-6900 deg/s; the car
+    drives on at the same heading). The swap checkers now drop such samples (`checkers._physical`: |vz| <= 80 m/s,
+    |yaw rate| <= 720 deg/s); test `test_teleport_frame_is_not_a_spin_or_a_drop_in`. The West Coast USA gate is
+    unchanged by it (drop-in 75.4 / 78.4 vs 3.0 / 2.3 %).
+  - Result, height fix confirmed with enough swaps:
+
+    | run | swaps | swap_drop_in | swap_spin | swap_mismatch | lod1_bounce | lod1_off_road | lod1_no_ground | fps p50 |
+    | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+    | `20261202_153050_i405busy` | 164 | 3.7 % (6, all 0.14-0.16 m, vz -1.2 to -1.6) | 0 % | 0 % | 0 | 0 | 0 % | 72 |
+    | `20261202_153717_i405busy` | 170 | 0 % | 0 % | 0 % | 0 | 0 | 0 % | 77 |
+
+    Seen, not fixed: two real cars (vids 21295, 21604) are swapped in and out every 1-10 s for the whole run, and some
+    pairs flip within 0.1 s (cars 58 / 106 at 184-185 s): swap thrash near a slow queue, worth a look in tiers.lua.
 
 ## The loop
 
@@ -188,5 +208,5 @@ edit code -> python tools/run_tests.py -> python tools/harness/run.py --suite sm
 ```
 
 `python tools/harness/run.py --check runs/<run>` re-checks a finished run (after a checker change, or in the cloud).
-Suites: `smoke` (about 5 min), `reload`, `swap-stress` (player drives itself), `probes`, `materials` (one
+Suites: `smoke` (about 5 min), `i405-busy` (BeamNG.Earth, about 7 min), `reload`, `swap-stress` (player drives itself), `probes`, `materials` (one
 screenshot), `i405-nightly` (BeamNG.Earth, about 45 min, nightly).
