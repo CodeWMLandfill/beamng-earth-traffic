@@ -21,6 +21,7 @@ local capture = require('hwTraffic/capture')
 local motion = require('hwTraffic/motion')
 local fleet = require('hwTraffic/fleet')
 local pausetab = require('hwTraffic/pausetab')
+local stream = require('hwTraffic/stream')
 
 local M = {}
 M.dependencies = { 'ui_imgui' }
@@ -55,16 +56,18 @@ local function startModel(cor)
   S.groundSeed = {}
   local hour = world.todHour()
   S.W = model.new(cor, { hour = hour, dayType = world.dayType(), seed = os.time() % 100000 })
-  model.warmStart(S.W, config.v.warmStart_h)
+  local wm = model.warmStart(S.W)
   S.T = tiers.new()
   S.player = cars.newPinned('player', 4.6)
+  S.streamJob = nil
   S.playerCw = nil
   recorder.clear()
   local km = 0
   for _, id in ipairs(cor.order) do km = km + cor.cways[id].line.length / 1000 end
-  msg(string.format('corridor "%s": %d carriageways, %.1f km, model clock %02d:%02d', cor.name or '?', #cor.order, km,
-    math.floor(hour), math.floor((hour % 1) * 60)))
-  diag.event('corridor', { name = cor.name, source = cor.source, km = km, carriageways = #cor.order })
+  msg(string.format('corridor "%s": %d carriageways, %.1f km, model clock %02d:%02d, warmed %.1f h in %.0f ms',
+    cor.name or '?', #cor.order, km, math.floor(hour), math.floor((hour % 1) * 60), wm.hours, wm.ms))
+  diag.event('corridor', { name = cor.name, source = cor.source, km = km, carriageways = #cor.order,
+    warm_h = wm.hours, warm_ms = wm.ms })
 end
 
 function M.loadPack(path)
@@ -92,18 +95,84 @@ function M.loadUS(quiet)
   return true
 end
 
--- Keeps a US-data corridor under the player: moves it on when the player nears its end (and the road goes on), and
--- loads the road the player is on after leaving the corridor (another motorway) for 8 s.
+-- Moves the corridor on by one chunk (stream.lua) with everything on it carried over. The outside fix-ups for each
+-- carriageway: the road height profile, the bound real cars' route bookkeeping (their s), the impostor phases.
+local function moveCorridor(job)
+  local ncor, npack = corridorLoad.usWindow(S.cor, job.s0, job.s1)
+  if not ncor then return false, npack end
+  local ok, info = stream.apply(S.cor, S.W, job, ncor, npack, { onRemove = onRemove,
+    onMoved = function(id, off, cw, oldLine)
+      ground.shift(cw, oldLine, off)
+      if S.groundSeed then S.groundSeed[id] = nil end
+      for _, e in ipairs(real.pool) do
+        if e.car and e.car.cwId == id and e.wpS then
+          e.wpS, e.wpEnd = e.wpS - off, e.wpEnd and e.wpEnd - off
+          for _, w in ipairs(e.wpPos or {}) do w[4] = w[4] - off end
+        end
+      end
+      local st = S.W.mac[id]
+      local ph = impostors.phase[st]
+      if ph then
+        local dc = math.floor(off / cw.cells.len + 0.5)
+        local n2 = {}
+        for i, x in pairs(ph) do n2[i - dc] = x end
+        impostors.phase[st] = n2
+      end
+    end })
+  if not ok then return false, info end
+  diag.event('corridorMove', { s0 = job.s0, s1 = job.s1, ms = info.ms, warm_ms = info.warmMs, carried = info.carried,
+    dropped = info.dropped })
+  diag.log('I', 'corridor', 'moved on to %.1f-%.1f km of the chain: %d cars carried, %.1f ms (+%.1f ms warming)',
+    job.s0 / 1000, job.s1 / 1000, info.carried, info.ms, info.warmMs)
+  return true
+end
+
+-- Keeps a US-data corridor under the player. Every frame on the corridor: once the player has driven usChunk_m the
+-- window moves on by a chunk (the next chunk is warmed over the frames before, usPrewarmLead_m ahead of the move).
+-- A jump further than usStreamMax_m, or a move that fails, reloads the whole corridor as before. Off the corridor
+-- for 8 s (another motorway): loads the road the player is on.
 local function followUS(now)
-  if not (config.t.usFollow and S.cor and S.cor.us) or now - (S.usFollowT or 0) < 2 then return end
-  S.usFollowT = now
+  if not (config.t.usFollow and S.cor and S.cor.us and S.W) then return end
+  local v = config.v
   if S.onCorridor and S.playerCw then
     S.usOffT = nil
+    local job = S.streamJob
+    if job and not job.done then stream.step(job, v.usPrewarmBudget_ms) end
+    if now - (S.usFollowT or 0) < 0.5 or world.rebasing() then return end
+    S.usFollowT = now
+    local cP, dir = stream.chainPos(S.cor, S.playerCw, S.player.s)
+    if not cP then return end
+    local s0, s1 = stream.target(S.cor.us, cP, dir)
+    if s0 then
+      S.streamJob = nil
+      if math.abs(s0 - S.cor.us.s0) > v.usStreamMax_m then stream.stats.reloads = stream.stats.reloads + 1; M.loadUS(true); return end
+      if not (job and job.s0 == s0 and job.s1 == s1) then job = stream.prepare(S.cor, S.W, s0, s1) end
+      local ok, why = false, 'no plan'
+      if job then ok, why = moveCorridor(job) end
+      if not ok then
+        diag.log('W', 'corridor', 'could not move the corridor on (%s): reloading it', tostring(why))
+        stream.stats.reloads = stream.stats.reloads + 1
+        M.loadUS(true)
+      end
+      return
+    end
+    -- warm the next chunk while the player drives up to the move
+    local n0, n1 = stream.target(S.cor.us, cP + dir * v.usPrewarmLead_m, dir)
+    if n0 and math.abs(n0 - S.cor.us.s0) <= v.usStreamMax_m then
+      if not (job and job.s0 == n0 and job.s1 == n1) then S.streamJob = stream.prepare(S.cor, S.W, n0, n1) end
+    else
+      S.streamJob = nil
+    end
+    -- fallback (a move failed and left the window short): the old reload near the end
     local cw = S.cor.cways[S.playerCw]
-    local left = cw.line.length - S.player.s
     local spec = cw.spec and cw.spec.chain
-    if left < config.v.usFollowMargin_m and spec and spec.s1 < spec.length - 200 then M.loadUS(true) end
+    if cw.line.length - S.player.s < v.usFollowMargin_m and spec and spec.s1 < spec.length - 200 and spec.id == S.cor.us.chain then
+      M.loadUS(true)
+    end
   else
+    S.streamJob = nil
+    if now - (S.usFollowT or 0) < 2 then return end
+    S.usFollowT = now
     S.usOffT = S.usOffT or now
     if now - S.usOffT > 8 then S.usOffT = now; M.loadUS(true) end
   end

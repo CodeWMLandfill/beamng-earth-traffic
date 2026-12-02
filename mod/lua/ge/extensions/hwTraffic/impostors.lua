@@ -79,8 +79,9 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
   local cap = config.impostorBudget()
   if M.stats.softCap then cap = math.min(cap, M.stats.softCap) end
   -- the range adapts to the count (0.6): the slider is the farthest LOD 2 may go; in heavy traffic the cap fills
-  -- close by and the range pulls in, in light traffic it reaches out to the max (Aidan: rural 10 km, city a few)
-  local maxRange = night and v.impostorRangeNight_m or v.impostorRangeDay_m
+  -- close by and the range pulls in, in light traffic it reaches out to the max (Aidan: rural 10 km, city a few).
+  -- On slow frames the max itself shrinks with config.rangeScale() (the near-player density cap is gone).
+  local maxRange = (night and v.impostorRangeNight_m or v.impostorRangeDay_m) * config.rangeScale()
   local range = maxRange
   if config.t.adaptiveRange then range = math.min(maxRange, M.effRange or maxRange) end
   local t0 = world.now()

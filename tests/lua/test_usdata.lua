@@ -148,12 +148,213 @@ function S.main_loads_us_data_on_fake_engine()
   T.ok(first.us.s1 < first.us.length - 200, 'first window stops short of the chain end')
   E.player.pos = vec3(1.8, first.us.s1 - 1500, 0.5)
   for _ = 1, 60 * 5 do E.frame = E.frame + 1; E.player.pos = E.player.pos + E.player.vel * E.dt; main.onUpdate(E.dt, E.dt, E.dt) end
-  T.ok(S2.cor ~= first, 'corridor moved on')
-  T.near(S2.cor.us.s1, S2.cor.us.length, 1, 'new window reaches the end of the road')
+  T.ok(S2.cor ~= first, 'a jump past usStreamMax_m reloads the corridor')
+  T.near(S2.cor.us.s1, math.floor(S2.cor.us.length / 200) * 200, 1, 'new window reaches the end of the road (grid)')
   local second = S2.cor
   for _ = 1, 60 * 5 do E.frame = E.frame + 1; main.onUpdate(E.dt, E.dt, E.dt) end
   T.ok(S2.cor == second, 'no reload at the end of the road')
   T.ok(S2.onCorridor, 'player still on it')
+  rawset(_G, 'beamngEarth_api', nil)
+end
+
+-- ------------------------------------------------------------------ 1 km chunks (stream.lua)
+local function localCor(pack)
+  local corridor = require('hwTraffic/corridor')
+  local geo = require('hwTraffic/geo')
+  return assert(corridor.fromPack(pack, function(lat, lon, h)
+    local x, y = geo.llToLocal(lat, lon, LAT0, LON)
+    return x, y, h
+  end))
+end
+
+-- vehicles in the model between chain positions a and b (whole cells) on carriageway id
+local function vehIn(W, cor, id, a, b)
+  local cw, st = cor.cways[id], W.mac[id]
+  local ch, c = cw.spec.chain, cw.cells
+  local n = 0
+  for i = 1, c.n do
+    local cm = ch.s0 + (i - 0.5) * c.len / cw.line.length * (ch.s1 - ch.s0)
+    if cm > a and cm < b then n = n + st.k[i] * c.len end
+  end
+  return n
+end
+
+function S.stream_moves_the_window_and_keeps_the_traffic()
+  local usdata = setup()
+  local config = require('hwTraffic/config')
+  local model = require('hwTraffic/model')
+  local micro = require('hwTraffic/micro')
+  local stream = require('hwTraffic/stream')
+  local v = config.v
+  local saved = { v.usAhead_m, v.usBehind_m }
+  v.usAhead_m, v.usBehind_m = 8000, 3000
+  local lat = LAT0 + (LAT1 - LAT0) * 0.3
+  local pack = assert(usdata.buildPack(lat, LON, 0, { ahead = v.usAhead_m, behind = v.usBehind_m, grid = v.cell_m }))
+  T.eq(pack.us.s0 % 200, 0, 'window start on the grid')
+  T.eq((pack.us.s1 - pack.us.s0) % 200, 0, 'window length on the grid')
+  local cor = localCor(pack)
+  cor.pack, cor.us = pack, pack.us
+  T.near(cor.cways.A.cells.len, 200, 0.5, '200 m cells')
+  local W = model.new(cor, { hour = 17, seed = 3 })
+  model.warmStart(W)
+  -- a micro window round the player on A (and the projection on B)
+  local A, B = cor.cways.A, cor.cways.B
+  local sP = 3400
+  local function centres(sA)
+    local x, y = require('hwTraffic/geo').sample(A.line, sA, 0)
+    local sB = require('hwTraffic/geo').project(B.line, x, y)
+    return { A = sA, B = sB }
+  end
+  for _ = 1, 150 do model.update(W, 0.2, { centre = centres(sP), playerS = {} }) end
+  local ms = W.mic.A
+  T.ok(#ms.cars > 8, 'cars round the player: ' .. #ms.cars)
+  -- where every micro car is in the world, and the traffic on the road that stays
+  local poses = {}
+  for _, id in ipairs(cor.order) do
+    for _, c in ipairs(W.mic[id].cars) do
+      local x, y = micro.pose(W.mic[id], c, 1)
+      poses[c] = { x, y, id }
+    end
+  end
+  -- a queue held at B's entry (its upstream end is where the new road joins B)
+  W.mac.B.upQ = 120
+  local beforeA
+  local cP, dir = stream.chainPos(cor, 'A', sP)
+  T.near(cP, pack.us.s0 + sP * (pack.us.s1 - pack.us.s0) / A.line.length, 1, 'player chain position')
+  T.eq(dir, 1, 'driving along the chain')
+  T.ok(not stream.target(cor.us, cP, dir), 'no move while the window fits')
+  local s0, s1 = stream.target(cor.us, cP + 1000, dir)
+  T.eq(s0, pack.us.s0 + 1000, 'one chunk on')
+  T.eq(s1, s0 + v.usAhead_m + v.usBehind_m, 'same length')
+  local job = assert(stream.prepare(cor, W, s0, s1))
+  T.eq(#job.temps, 2, 'new road warmed on both carriageways (A ahead, B upstream)')
+  local slices = 0
+  while not stream.step(job, 0.5) do slices = slices + 1 end
+  T.ok(not job.err, tostring(job.err))
+  T.ok(slices >= 1, 'warming ran in slices: ' .. slices)
+  for _ = 1, 20 do model.update(W, 0.2, { centre = centres(sP), playerS = {} }) end   -- time goes by meanwhile
+  local carsBefore = {}
+  for _, c in ipairs(W.mic.A.cars) do carsBefore[c] = true end
+  for _, id in ipairs(cor.order) do
+    for _, c in ipairs(W.mic[id].cars) do
+      local x, y = micro.pose(W.mic[id], c, 1)
+      poses[c] = { x, y, id }
+    end
+  end
+  -- cars that crossed the window edges since the last macro step are booked into the cells first (the move does it)
+  for _, id in ipairs(cor.order) do micro.settleFlux(W.mic[id], W.mac[id]) end
+  beforeA = vehIn(W, cor, 'A', s0, pack.us.s1)
+  local bA = model.balance(W, 'A')
+  local ncor = localCor(job.pack)
+  local ok, info = stream.apply(cor, W, job, ncor, job.pack, { onRemove = function(c) c.removed = true end })
+  T.ok(ok, 'moved: ' .. tostring(info))
+  T.eq(cor.us.s0, s0, 'corridor window moved')
+  T.eq(info.cells.A, 5, 'A moved by five 200 m cells')
+  T.ok(info.cells.B <= -4 and info.cells.B >= -6, 'B grew upstream by about five cells: ' .. info.cells.B)
+  -- every car is where it was in the world, the same object
+  local moved = 0
+  for _, id in ipairs(cor.order) do
+    for _, c in ipairs(W.mic[id].cars) do
+      local p = poses[c]
+      if p then
+        local x, y = micro.pose(W.mic[id], c, 1)
+        T.near(x, p[1], 0.3, 'car x unchanged')
+        T.near(y, p[2], 0.3, 'car y unchanged')
+        moved = moved + 1
+      end
+    end
+  end
+  T.ok(moved > 8, 'cars carried: ' .. moved)
+  for c in pairs(carsBefore) do T.ok(not c.removed, 'no car round the player removed') end
+  -- the road that stayed holds the same traffic; the new road is warm; the books balance
+  T.near(vehIn(W, cor, 'A', s0, pack.us.s1), beforeA, 0.01, 'traffic on the road that stayed')
+  local newA = vehIn(W, cor, 'A', pack.us.s1, s1)
+  -- against a fresh load of the new window (warmed whole from 03:00): same traffic on that kilometre
+  local ref = localCor(job.pack)
+  local WR = model.new(ref, { hour = model.hour(W), seed = 3 })
+  model.warmStart(WR)
+  local refA = vehIn(WR, ref, 'A', pack.us.s1, s1)
+  T.ok(newA > 0.7 * refA and newA < 1.3 * refA, string.format('new road ahead arrives warm: %.1f veh (fresh load %.1f)', newA, refA))
+  T.near(model.balance(W, 'A'), bA, 1e-6, 'A balance unchanged by the move')
+  -- B: the old entry queue stands on the new road just upstream of where it joins
+  local stB, cB = W.mac.B, cor.cways.B.cells
+  local q = 0
+  for i = 1, cB.n do if stB.cong[i] and stB.k[i] / cB.lanes[i] >= 0.029 then q = q + 1 end end
+  T.ok(q >= 1, 'queue laid onto the new upstream road')
+  -- and it keeps running
+  for _ = 1, 100 do model.update(W, 0.2, { centre = centres(sP - info.offs.A), playerS = {} }) end
+  for _, id in ipairs(cor.order) do T.near(model.balance(W, id), id == 'A' and bA or model.balance(W, id), 2, id .. ' balance after') end
+  T.ok(#W.mic.A.cars > 8, 'micro window still full')
+  v.usAhead_m, v.usBehind_m = saved[1], saved[2]
+end
+
+function S.stream_follows_the_player_on_fake_engine()
+  local E = require('engine_stub')
+  local config = require('hwTraffic/config')
+  local diag = require('hwTraffic/diag')
+  local geo = require('hwTraffic/geo')
+  local usdata = setup()
+  local main = require('hwTraffic/main')
+  local corridorLoad = require('hwTraffic/corridorLoad')
+  local stream = require('hwTraffic/stream')
+  for _, m in ipairs({ 'overlays', 'debugui', 'probes' }) do require('hwTraffic/' .. m) end
+  jsonReadFile = function(path) return reader(path) end
+  corridorLoad.usReload()
+  usdata.DIRS = { DIR }
+  local v = config.v
+  local saved = { v.usAhead_m, v.usBehind_m }
+  v.usAhead_m, v.usBehind_m = 8000, 2000
+  local function toLL(x, y)
+    local lat = LAT0 + math.deg(y / 6378137)
+    return lat, LON + math.deg(x / (6378137 * math.cos(math.rad(LAT0))))
+  end
+  rawset(_G, 'beamngEarth_api', {
+    version = function() return 1 end, ready = function() return true end,
+    toGame = function(lat, lon, h) local x, y = geo.llToLocal(lat, lon, LAT0, LON); return x, y, (h or 0) end,
+    pose = function()
+      local p = E.player.pos
+      local lat, lon = toLL(p.x, p.y)
+      return { lat = lat, lon = lon, alt = p.z, heading = 0, camera = false }
+    end,
+  })
+  main.onExtensionLoaded()
+  E.player = E.newVehicle(vec3(1.8, 3000, 0.5), vec3(0, 1, 0), 60)
+  local S2 = main.S
+  if S2.W then main.unloadCorridor() end
+  S2.autoTried = -1e9
+  local moves0, reloads0 = stream.stats.moves, stream.stats.reloads
+  local first, s00
+  local ids = {}
+  for f = 1, 60 * 50 do
+    E.frame = f
+    E.player.pos = E.player.pos + E.player.vel * E.dt
+    main.onUpdate(E.dt, E.dt, E.dt)
+    if S2.cor and not first then first, s00 = S2.cor, S2.cor.us.s0 end
+    if f == 60 * 20 then for _, c in ipairs(S2.W.mic.A.cars) do if not c.pinned then ids[c] = true end end end
+  end
+  for name, t in pairs(diag.timers) do
+    if (t.errors or 0) > 0 then
+      local last
+      for _, l in ipairs(diag.recentLog(200)) do if l and l.lvl == 'E' then last = l.mod .. ': ' .. l.msg end end
+      error(string.format('module %s had %d errors; last: %s', name, t.errors, tostring(last)))
+    end
+  end
+  T.ok(first, 'corridor loaded')
+  T.ok(S2.cor == first, 'never reloaded: the same corridor moved on')
+  T.ok(stream.stats.moves - moves0 >= 2, 'moved on in chunks: ' .. stream.stats.moves - moves0)
+  T.eq(stream.stats.reloads - reloads0, 0, 'no reloads')
+  T.eq((S2.cor.us.s0 - s00) % 1000, 0, 'by whole chunks')
+  T.ok(S2.cor.us.s0 - s00 >= 2000, 'window advanced: ' .. (S2.cor.us.s0 - s00))
+  T.ok(S2.onCorridor and S2.playerCw == 'A', 'player still on the corridor')
+  local _, y = geo.sample(S2.cor.cways.A.line, S2.player.s - S2.player.len / 2, 0)
+  T.near(y, E.player.pos.y, 5, 'player s matches the world after the moves')
+  local kept = 0
+  for _, c in ipairs(S2.W.mic.A.cars) do if ids[c] then kept = kept + 1 end end
+  T.ok(kept > 0, 'cars seen before the moves are still driving: ' .. kept)
+  for _, id in ipairs(S2.cor.order) do
+    T.ok(math.abs(require('hwTraffic/model').balance(S2.W, id)) < 3, id .. ' balance: ' .. require('hwTraffic/model').balance(S2.W, id))
+  end
+  v.usAhead_m, v.usBehind_m = saved[1], saved[2]
   rawset(_G, 'beamngEarth_api', nil)
 end
 

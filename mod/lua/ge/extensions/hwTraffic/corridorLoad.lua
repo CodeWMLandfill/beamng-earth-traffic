@@ -60,13 +60,33 @@ function M.loadUS()
   local p = world.pose()
   if not p then return nil, 'BeamNG.Earth gave no position' end
   local pack, err = u.buildPack(p.lat, p.lon, (not p.camera) and p.heading or nil,
-    { ahead = config.v.usAhead_m, behind = config.v.usBehind_m, h = p.alt and (p.alt - 1) or 0 })
+    { ahead = config.v.usAhead_m, behind = config.v.usBehind_m, h = p.alt and (p.alt - 1) or 0, grid = config.v.cell_m })
   if not pack then return nil, err end
   local cor, e2 = corridor.fromPack(pack, function(lat, lon, h) return world.toGame(lat, lon, h) end)
   if not cor then return nil, e2 end
   cor.path, cor.pack, cor.us, cor.zOffset = string.format('US data %s %s', pack.us.state or '?', pack.us.chain or '?'),
     pack, pack.us, 0
+  cor.us.h = p.alt and (p.alt - 1) or 0
   return cor
+end
+
+-- The window [s0, s1] of the US corridor's own chain (and its opposite), in game coordinates, for stream.lua.
+-- Returns a new corridor (not loaded: stream.lua moves its carriageways into the running one) and its pack.
+function M.usWindow(cor, s0, s1)
+  local u, us0 = us(), cor.us
+  local ch = u.chainById(us0.chain, us0.state)
+  if not ch then return nil, 'chain ' .. tostring(us0.chain) .. ' not found' end
+  local opp = us0.opposite and u.chainById(us0.opposite, us0.state) or nil
+  local pack, err = u.packFor(ch, s0, s1, opp, { h = us0.h or 0, grid = config.v.cell_m })
+  if not pack then return nil, err end
+  local zo = cor.zOffset or 0
+  local ncor, e2 = corridor.fromPack(pack, function(lat, lon, h)
+    local x, y, z = world.toGame(lat, lon, h)
+    return x, y, z and z + zo
+  end)
+  if not ncor then return nil, e2 end
+  pack.us.h = us0.h
+  return ncor, pack
 end
 
 -- After a rebase: same carriageways, new game coordinates. The model state (cells, cars by s) is kept.

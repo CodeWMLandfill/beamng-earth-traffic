@@ -23,7 +23,8 @@ function S.fixture_pack_runs()
   T.eq(nb.cells.lanes[nb.cells.n], 3, 'lanes at end (a lane drop)')
   local d = model.demand({ dayType = 'weekday' }, nb, 8)
   T.eq(d.tier, 3, 'tier 3 from --aadt')
-  T.near(d.entry * 3600, 90000 * corridor.profileAt(corridor.DEFAULT_PROFILE.weekday, 8, 1), 1, 'entry flow at 08:00')
+  T.near(d.entry * 3600, 90000 * corridor.DAY_FACTOR.weekday * corridor.profileAt(corridor.DEFAULT_PROFILE.weekday, 8, 1), 1,
+    'entry flow at 08:00 (the default shares are of one day: weekday factor applies)')
   local W = model.new(cor, { hour = 8 })
   model.warmStart(W, 1.0)
   for k = 1, 300 do model.update(W, 0.2, { centre = { NB = 5000 }, playerS = {} }) end

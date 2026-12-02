@@ -2,6 +2,7 @@
 -- its tier ('micro' = no visual, 'puppet', 'real') only decides how it is shown and who moves it. Pure Lua.
 local config = require('hwTraffic/config')
 local shapes = require('hwTraffic/shapes')
+local pool = require('hwTraffic/driverpool')
 
 local M = {}
 
@@ -76,6 +77,15 @@ function M.newCar(r, truck)
     c.variant, c.len, c.width = vr, vr.len + (r() - 0.5) * 0.4, vr.width
     c.v0f = math.max(0.75, 1 + 0.6 * h * r.normal()) * (v.v0_ms / 30)
     c.T, c.s0, c.a, c.b = v.T_s * f(), v.s0_m * (0.8 + 0.4 * r()), v.a_ms2 * f(), v.b_ms2 * f()
+    -- a real driver's own settings (NGSIM pool, as traffic-lab's sim.js does), floored so no model car tailgates
+    -- the player closer than ~1 m or 0.6 s
+    if v.driverPool then
+      local q = pool.rows[math.floor(r() * #pool.rows) + 1]
+      c.T = math.max(0.6, q[1] * v.T_s / pool.MEAN_T)
+      c.s0 = math.max(1.0, q[2])
+      c.a = math.max(0.5, q[3])
+      c.b = math.max(1.0, math.min(4, q[4]))
+    end
   end
   c.color = M.COLORS[math.floor(r() * #M.COLORS) + 1]
   return c

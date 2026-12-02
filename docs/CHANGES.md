@@ -1,6 +1,14 @@
 # Changes
 
-## 0.6.0 (the right kind of car on every swap, our own pool with semis, Traffic tab in the ESC menu, 2026-12-01)
+## 0.7.0-test (combined test build: PR 8 + PR 9 + PR 10, 2026-12-01)
+
+- One build with everything from 0.5.2 (PR 8), 0.6.0 swaps / pool / ESC tab (PR 9) and 0.6.0 calibrated macro,
+  chunk streaming and stop-and-go (PR 10). Both PR 9 and PR 10 were numbered 0.6.0; their notes follow below.
+- Where they overlapped: the LOD 2 (impostor) range keeps PR 9's adaptive range (the slider is the max, the range
+  pulls in when the cap fills) and PR 10's slow-PC shrink (`config.rangeScale()`, down to 40 %) scales that max.
+  The near-player density cap stays off (PR 10); PR 9's pool size and LOD 1 / LOD 2 caps are unchanged.
+
+## 0.6.0 / PR 9 (the right kind of car on every swap, our own pool with semis, Traffic tab in the ESC menu, 2026-12-01)
 
 - **Swaps keep the kind of car.** A swap used to take the first free real car, so a semi could turn into a sedan
   and a sedan into a pickup. `match.lua` now scores every free car against the model car: body first (same look 0,
@@ -42,6 +50,47 @@
 
 Not tested in the game yet: the stock model names in `config.POOL`, the body style key names, reading paint
 colour, the trailer hitch function names and hitch spacing (`semiOverlap_m`), and the Vue cards.
+
+## 0.6.0 / PR 10 (macro model calibrated on PeMS, warm traffic from the start, 2026-12-01)
+
+The macro model was checked against real detector data (PeMS District 8, 170 stations, 62 days); details and
+numbers in docs/CALIBRATION.md.
+
+- **Rush hours that look like real ones.** At ordinary volumes the old model almost never jammed (0.9% of the time
+  slow vs 3.4% real), and the busiest roads jammed from the morning peak to midnight. Now: AM and PM peaks at about the
+  right hours, jams clear in the evening; hourly error vs PeMS down from 4.0 to 0.9 points.
+  Changes: demand scatter (daily level and 5-minute Poisson blocks), merges at 0.83 of capacity, wave speed 20 km/h,
+  entry queue capped at 2 km, capacity raised where a road's own data says it carries more, measured default day
+  shapes and volumes, free-flow speed posted x 1.04.
+- **Always warm traffic.** The warm start now runs from the last 03:00 (at least 45 min, at most 16 h) instead of a
+  fixed 1.5 h, which missed every jam that began earlier. The load message shows how long it warmed and the time
+  it took.
+- **Jams clear as fast as real ones.** Queues were twice too slow to clear because the closed triangular diagram
+  packed them at 44 veh/km/lane and 39 km/h; PeMS queues run at 30 and 56 km/h. A congested cell now follows the
+  measured congested branch (two-regime diagram): median jam 55 min (PeMS 55-80, was 145).
+- Warm starts begin from the 03:00 free-flow state instead of an empty road.
+- **Busy roads and weekends.** Each road gets its own capacity headroom (busy roads were all set exactly at
+  capacity and flicked in and out of jams), breakdowns hold until the queue has drained (hysteresis), and the
+  built-in day shapes scale by day of week (a Sunday carried as many cars as a Tuesday). Over the district's real
+  mix of roads the hourly error is now 0.9 points and the total slow share 3.5% (real 3.4%); weekends 1.29% (1.26%).
+
+- **The corridor streams in 1 km chunks.** A US-data corridor used to reload whole (new model, new warm start,
+  every car round you respawned) when you came within 3 km of its end. Now every kilometre you drive, the kilometre
+  furthest behind is dropped and one is added ahead; everything on the road that stays keeps its state, and the new
+  kilometre arrives warmed (from 03:00 like a fresh load, fed with the flow the model sends down the road, with any
+  queue its bottlenecks push back). Offline: ~0.2 ms per move plus 10-25 ms of warming spread at 1 ms per frame.
+  A jump of more than 4 km still reloads. Windows snap to 200 m along the chain. Settings: `usChunk_m`,
+  `usStreamMax_m`, `usPrewarmLead_m`, `usPrewarmPad_m`, `usPrewarmBudget_ms`.
+
+- **Stop-and-go waves.** The micro model is now the full traffic-lab sim: on top of the IDM + MOBIL it already
+  shared, every driver has a 0.7 s reaction delay made up for by looking ahead (Human Driver Model), a hard brake
+  goes through at once, and each car drives like one of 138 real NGSIM US-101 drivers (`driverpool.lua`). A queue
+  now pulses: waves run upstream at 18-27 km/h (NGSIM 21), slow phases ~11-14 km/h, go phases 45-60 km/h, period
+  about 4-11 min. Without the delay the same queue was one steady crawl (no slow phase under 30 km/h).
+  The micro window's front cars now follow a slow macro road ahead of the window (before, they drove off at 80 km/h
+  into a 2 km/h macro queue). The density cap next to the player is off; slow PCs shrink the micro window and the
+  impostor range (down to 40 %) instead. Real (soft-body) cars stay at 10. The macro model is unchanged, so the
+  calibrated jam lengths and durations hold.
 
 ## 0.5.2 (cars you can see go soft-body first, near-tier probe, 2026-12-01)
 

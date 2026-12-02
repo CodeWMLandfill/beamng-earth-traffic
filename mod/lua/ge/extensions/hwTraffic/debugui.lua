@@ -157,7 +157,7 @@ local function overview(S, main)
     if im.Button('Take over the game traffic') then main.takeover() end
   end
   im.SameLine()
-  if S.W and im.Button('Warm start (1.5 h)') then model.warmStart(S.W, config.v.warmStart_h) end
+  if S.W and im.Button('Warm start (from 03:00)') then model.warmStart(S.W, nil, true) end
   im.Separator()
   if table_('budgets', 6, { 'module', 'now ms', 'avg 1s', 'max 1s', 'avg 10s', 'errors' }) then
     local names = {}
@@ -328,6 +328,12 @@ local function dataTab(S, main)
   check('quality overlay', config.o, 'quality')
   if S.usWhy then ctxt(GREY, 'Last try: ' .. tostring(S.usWhy)) end
   if not S.W then txt('No corridor.'); return end
+  local us, ss = S.cor and S.cor.us, require('hwTraffic/stream').stats
+  if us then
+    ctxt(GREY, string.format('Window %.1f-%.1f km of %s; moved on %d times in 1 km chunks (last %.1f ms, warming %.1f ms), %d reloads%s',
+      us.s0 / 1000, us.s1 / 1000, tostring(us.chain), ss.moves, ss.lastMs, ss.lastWarmMs, ss.reloads,
+      S.streamJob and (S.streamJob.done and '; next chunk warm' or '; warming the next chunk') or ''))
+  end
   im.Separator()
   local info, cw, s = M.dataHere(S)
   if not info then txt('No data for this road.'); return end

@@ -2,7 +2,7 @@
 -- change all of them. Values follow the v1 plan (Traffic mod v1: programming plan, 2026-12-01).
 local M = {}
 
-M.VERSION = '0.6.0'
+M.VERSION = '0.7.0-test'
 
 -- Master switch. false = the mod does nothing at all: no corridor, no model, no swaps, no puppets or impostors, no
 -- debug window or overlays, and the game's own traffic is left alone. Saved in config.json, so it stays off across
@@ -106,6 +106,10 @@ M.v = {
   opposingWindow_m = 450,
   v0_ms = 30, T_s = 1.2, s0_m = 2.9, a_ms2 = 1.3, b_ms2 = 1.6, delta = 4,
   heterogeneity = 0.15,
+  driverPool = true,              -- each car drives like one real NGSIM driver (driverpool.lua), as traffic-lab does
+  reaction_s = 0.7,               -- reaction delay on acceleration (traffic-lab fit to the NGSIM wave speed: -22.7 km/h)
+  edgeSlow = 0.8,                 -- the micro window's first cars follow the macro road ahead when it is under this x vf
+  anticipation = 1.0,             -- 0..1: drivers make up for the delay by looking ahead (Human Driver Model)
   politeness = 0.3, lcThreshold = 0.25, passThreshold = 0.6, bSafe_ms2 = 4.0, keepRight = 0.1,
   courtesy = 0.6,                 -- share of drivers who open a gap for a merging car
   zipperRange_m = 250,            -- forced merges start this far before a blockage
@@ -121,12 +125,36 @@ M.v = {
   link_m = 10000,
   loadRadius_m = 100000,
   macroStep_s = 2.0,              -- model seconds per macro step (CFL: 200 m / 30 m/s = 6.7 s max)
-  vf_kmh = 108, capacity_vhl = 2160, waveSpeed_kmh = 15, jamDensity_vkl = 133, capacityDrop = 0.09,
+  entryQueueMax_m = 2000,         -- the hidden queue before the corridor start holds at most this much road (2 km)
+  capFitTarget = 0.95,            -- a road whose data peak exceeds its merge capacity gets capacity up to peak / this
+  capFitMax = 1.3,                -- ... raised by at most this factor
+  capFitSpread = 0.08,            -- ... with a per-road headroom spread (sd)
+  mergeCapFactor = 0.83,          -- an on-ramp merge cell keeps this share of the capacity (fit to PeMS, was 0.95)
+  laneDropCapFactor = 0.90,       -- ... and a lane drop's cell this share
+  vf_kmh = 108, capacity_vhl = 2160, jamDensity_vkl = 133, capacityDrop = 0.09,
+  waveSpeed_kmh = 20,             -- was 15: with 2160 veh/h/lane that put jam density at 164 veh/km/lane, not 133
+  congestedBranch = 'measured',   -- 'measured': two-regime diagram fitted to PeMS queues; 'triangle': closed triangle
+  congestedAt = 1.05,             -- a cell breaks down above this x critical density ...
+  recoverAt = 0.90,               -- ... and recovers below this (hysteresis band; = congestedAt: none)
+  queueWave_kmh = 15,             -- measured branch: q = w (kj - k) inside queues (PeMS D8 fit: w 15, kj 133)
+  overPosted = 1.04,              -- free-flow speed / posted limit (PeMS D8: 108 km/h on 65 mph roads; was 1.10)
   macroSliceCells = 400,          -- cells updated per frame at most (time slicing)
-  warmStart_h = 1.5,              -- fast-forward this much model time on load
+  warmStart_h = 0,                -- > 0: fast-forward exactly this much model time on load; 0 = auto (below)
+  warmFrom_h = 3.0,               -- auto: warm from the last 03:00 (quietest hour) up to now ...
+  warmMin_h = 0.75,               -- ... at least this long (fills the corridor) ...
+  warmMax_h = 16,                 -- ... at most this long (after 19:00 it starts 16 h back: still before the AM peak)
+  warmStep_s = 5.0,               -- macro step for the older part of a warm start (CFL-limited per corridor)
+  warmCoarseAfter_h = 1.0,        -- the last hour runs at the live macroStep_s
+  demandDaySd = 0.05,             -- day-to-day spread of the demand level (PeMS D8 weekdays: 4-6% per hour)
+  demandPoisson = true,           -- entry and on-ramp flows scatter like Poisson arrivals (PeMS D8: 5-min CV 6%)
   usAhead_m = 15000,              -- US data: corridor length ahead of the player ...
   usBehind_m = 5000,              -- ... and behind
-  usFollowMargin_m = 3000,        -- move the corridor when the player is this close to its end (and the road goes on)
+  usFollowMargin_m = 3000,        -- reload the corridor when the player is this close to its end (only if a move failed)
+  usChunk_m = 1000,               -- the corridor moves on in chunks this long (stream.lua): one added ahead, one dropped
+  usStreamMax_m = 4000,           -- a jump further than this (a teleport) reloads the corridor instead
+  usPrewarmLead_m = 400,          -- start warming the next chunk this far before the move ...
+  usPrewarmPad_m = 2000,          -- ... together with this much known road next to it (its inflow / queue spill-back)
+  usPrewarmBudget_ms = 1.0,       -- ... at most this much time per frame
   timeScale = 1.0,                -- model time per game time (debug)
 
   -- budgets (ms per frame of our GE Lua)
@@ -183,7 +211,7 @@ M.t = {
   noPromotions = false, noDemotions = false, freezeRoutes = false, freezeImpostors = false,
   isolate = 'none',              -- 'none' | 'real' | 'puppets' | 'impostors' | 'macro'
   forceDataTier = 0,             -- 0 = as built, 1..4 = force every link to that fallback tier
-  densityCap = true,
+  densityCap = false,             -- off (Aidan): queues next to the player keep every car; slow PCs shrink range instead
   swapSpinUp = true, swapBrakeRelease = true, swapGearMatch = true, swapFlipSpin = false,
   stepOnce = false,
   showOverlays = true,
@@ -191,7 +219,7 @@ M.t = {
   puppetLodShapes = false,       -- puppets use <name>_lod.dae (near + far detail level) instead of <name>.dae
   impostorShapes = true,         -- day impostors in their car's paint and size, with a cabin when near
   -- all-US highway data (us/ folder, tools/build_us.py): load the road under the player when BeamNG.Earth is ready,
-  -- and move the corridor along with the player (the traffic round the player restarts at each move)
+  -- and move the corridor along with the player in 1 km chunks (stream.lua: the traffic is carried over)
   autoLoadUS = true,
   usFollow = true,
 }
@@ -252,6 +280,9 @@ end
 
 function M.puppetBudget() return math.floor(M.v.puppetCap * M.auto.scale + 0.5) end
 function M.impostorBudget() return math.floor(M.v.impostorCap * M.auto.scale + 0.5) end
+-- Range scale for slow frames: the micro window (the full car-following sim) and the impostor drawing range shrink
+-- with the adaptive scale, down to 40 %, instead of capping how many cars stand next to the player.
+function M.rangeScale() return math.max(0.4, M.auto.scale) end
 
 M.applyPreset('High')
 

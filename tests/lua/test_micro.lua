@@ -74,7 +74,8 @@ function S.window_conservation_and_flow()
   T.ok(worstGap > -1.5, 'cars overlap in a lane: worst gap ' .. worstGap .. ' ' .. tostring(worstInfo))
   T.ok(ms.stats.inserted > 100, 'cars entered the window: ' .. ms.stats.inserted)
   T.ok(ms.stats.spawned > 50, 'cars spawned from density: ' .. ms.stats.spawned)
-  T.ok(#ms.cars > 40, 'window holds cars: ' .. #ms.cars)
+  -- (> 40 before 0.6.0; the measured PeMS day shape puts ~20% less traffic in the 08:00 hour than the old one)
+  T.ok(#ms.cars > 30, 'window holds cars: ' .. #ms.cars)
   print(string.format('      stats: %d cars, inserted %d rampIn %d exited %d left %d spawned %d returned %d lc %d fail %d'
     .. ' forced %d, worst gap %.2f, balance %.2f',
     #ms.cars, ms.stats.inserted, ms.stats.rampIn, ms.stats.exited, ms.stats.leftWindow, ms.stats.spawned,

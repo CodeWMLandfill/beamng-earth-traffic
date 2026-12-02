@@ -12,7 +12,7 @@ local min, max, floor = math.min, math.max, math.floor
 function M.newState(cw, seed)
   local c = cw.cells
   local st = { cw = cw, n = c.n, k = {}, q = {}, v = {}, upQ = 0, rampQ = {}, offQ = {}, t = 0,
-    dayCap = {}, block = {}, windowA = nil, windowB = nil, inflowToWindow = 0, outflowFromWindow = 0,
+    dayCap = {}, block = {}, cong = {}, windowA = nil, windowB = nil, inflowToWindow = 0, outflowFromWindow = 0,
     pendingIn = 0, served = { entry = 0, exit = 0, ramps = 0, offs = 0 }, totalIn = 0, totalOut = 0 }
   for i = 1, c.n do st.k[i], st.q[i], st.v[i], st.dayCap[i], st.block[i] = 0, 0, c.vf[i], 1.0, 0 end
   for j = 1, #cw.ramps do st.rampQ[j], st.offQ[j] = 0, 0 end
@@ -44,11 +44,21 @@ end
 -- critical density per lane (veh/m/lane) for cell i
 local function kc(c, i) return c.cap[i] / c.vf[i] end
 
+-- Congested state of cell i, with hysteresis: a cell breaks down above congestedAt x critical density and recovers
+-- only below recoverAt x critical density. Without the band, 5-minute demand bursts on roads running at capacity
+-- flicked cells in and out of breakdown (many 20-30 min jams); real breakdowns persist until the queue has drained.
+local function isCong(st, c, i, L)
+  local r = st.k[i] / L / kc(c, i)
+  if st.cong[i] then return r > config.v.recoverAt end
+  return r > config.v.congestedAt
+end
+M.isCong = isCong
+
 function M.send(st, i)
   local c = st.cw.cells
   local L, Le = c.lanes[i], lanesEff(st, i)
   local cap = c.cap[i] * c.bneck[i] * st.dayCap[i]
-  local congested = st.k[i] / L > kc(c, i) * 1.05
+  local congested = isCong(st, c, i, L)
   return min(c.vf[i] * st.k[i], cap * Le * (congested and (1 - config.v.capacityDrop) or 1))
 end
 
@@ -56,6 +66,15 @@ function M.recv(st, i)
   local c = st.cw.cells
   local L, Le = c.lanes[i], lanesEff(st, i)
   local cap = c.cap[i] * c.bneck[i] * st.dayCap[i]
+  if config.v.congestedBranch == 'measured' then
+    -- Two-regime ("inverse lambda") diagram, as the detectors show it: a cell flowing freely takes up to its
+    -- capacity; a congested cell takes w * (kj - k) with the congested branch fitted to PeMS D8 (w and kj from
+    -- config). That branch does not meet the free-flow one at capacity: queues sit at ~30 veh/km/lane and ~55 km/h,
+    -- not the ~44 and ~39 km/h a closed triangle forces (docs/CALIBRATION.md, "Why jams lasted too long").
+    if not isCong(st, c, i, L) then return cap * Le end
+    local kj = config.v.jamDensity_vkl / 1000
+    return max(0, min(cap * Le, config.v.queueWave_kmh / 3.6 * (kj * L - st.k[i])))
+  end
   local kj = kc(c, i) + c.cap[i] / c.w[i]          -- triangular FD: kj = kc + cap / w (per lane)
   return max(0, min(cap * Le, c.w[i] * (kj * L - st.k[i])))
 end
@@ -76,6 +95,15 @@ function M.step(st, dt, demand)
   if wa and wa <= 1 then r0 = math.huge end
   fl[1] = min(st.upQ / dt, r0)
   st.upQ = st.upQ - fl[1] * dt
+  -- a queue that would reach far upstream of the corridor start: the excess drivers take another road (and are
+  -- booked as diverted, so the conservation check still balances). Without this the hidden entry queue grows by
+  -- thousands of cars in a long jam and keeps the corridor jammed for hours after demand has fallen.
+  local qmax = config.v.entryQueueMax_m * c.lanes[1] * config.v.jamDensity_vkl / 1000
+  if st.upQ > qmax then
+    st.diverted = (st.diverted or 0) + st.upQ - qmax
+    st.totalOut = st.totalOut + st.upQ - qmax
+    st.upQ = qmax
+  end
   if wa and wa <= 1 then st.pendingIn = st.pendingIn + fl[1] * dt end
   -- ramp lookup per cell
   local onAt, offAt = st._onAt, st._offAt
@@ -174,6 +202,7 @@ function M.step(st, dt, demand)
   end
   st.totalOut = st.totalOut + fl[n + 1] * dt
   for jo in pairs(offOut) do st.totalOut = st.totalOut + (offOut[jo] or 0) * dt; offOut[jo] = 0 end
+  for i = 1, n do st.cong[i] = isCong(st, c, i, c.lanes[i]) end
   st.t = st.t + dt
 end
 
@@ -212,9 +241,30 @@ end
 -- load after a jump in time (capture: a jam from one time of day must not carry into the next).
 function M.empty(st)
   local c = st.cw.cells
-  for i = 1, st.n do st.k[i], st.q[i], st.v[i] = 0, 0, c.vf[i] end
+  for i = 1, st.n do st.k[i], st.q[i], st.v[i], st.cong[i] = 0, 0, c.vf[i], false end
   for j = 1, #st.cw.ramps do st.rampQ[j], st.offQ[j] = 0, 0 end
   st.upQ, st.pendingIn, st.inflowToWindow, st.outflowFromWindow = 0, 0, 0, 0
+end
+
+-- Free-flow state for a demand: each cell gets the density that carries the flow reaching it at free-flow speed
+-- (entry flow, plus on-ramps, minus off-ramp splits along the way). Warm starts begin from this at 03:00 instead of
+-- an empty road: near capacity the model has two stable states (flowing / broken down), so an empty start can tip a
+-- merge the other way from where a full day of history leaves it.
+function M.fillFree(st, demand)
+  local cw, c = st.cw, st.cw.cells
+  local f = demand.entry or 0
+  local onAt, offAt = {}, {}
+  for j, r in ipairs(cw.ramps) do
+    if r.kind == 'on' then onAt[r.cell] = j else offAt[r.cell] = j end
+  end
+  for i = 1, st.n do
+    if onAt[i] then f = f + (demand.ramps and demand.ramps[onAt[i]] or 0) end
+    local cap = c.cap[i] * c.bneck[i] * st.dayCap[i] * c.lanes[i]
+    local fi = min(f, cap * 0.95)
+    st.k[i] = fi / c.vf[i]
+    st.v[i], st.q[i] = c.vf[i], fi
+    if offAt[i] then f = f * (1 - (cw.ramps[offAt[i]].split or 0.08)) end
+  end
 end
 
 function M.warmStart(st, hourNow, hours, demandAt, dt)

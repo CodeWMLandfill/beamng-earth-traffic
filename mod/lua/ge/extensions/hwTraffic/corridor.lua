@@ -9,17 +9,28 @@ local M = {}
 M.DAYTYPES = { 'weekday', 'saturday', 'sunday' }
 
 -- Default hourly shares (fraction of daily volume per hour) for an urban interstate, by day type. These are the
--- tier 4 fallback when a pack gives no profile; shape from the Freeway Traffic Lab's PeMS weekday/weekend fits.
+-- tier 4 fallback when a pack gives no profile. Measured: PeMS D8 detectors that never congest (75 stations,
+-- Jul-Aug 2016, both directions pooled), see docs/CALIBRATION.md. The old built-in shape had a 7.3% peak hour and a
+-- 0.6% night hour; the detectors show 6.0% and 1.1% (a single direction's peak runs ~6.4%, up to 7.3% at the busiest).
 M.DEFAULT_PROFILE = {
-  weekday = { .010, .007, .006, .006, .010, .025, .052, .068, .066, .056, .051, .052,
-              .054, .055, .059, .066, .072, .073, .061, .047, .039, .034, .025, .016 },
-  saturday = { .018, .012, .009, .008, .009, .014, .022, .032, .043, .053, .060, .064,
-               .066, .066, .065, .064, .063, .061, .056, .050, .044, .039, .033, .025 },
-  sunday = { .021, .015, .011, .008, .008, .010, .015, .022, .031, .044, .055, .062,
-             .066, .068, .068, .068, .067, .065, .060, .053, .046, .038, .028, .020 },
+  weekday = { .0151, .0120, .0113, .0140, .0247, .0399, .0497, .0554, .0532, .0502, .0500, .0514,
+              .0530, .0546, .0579, .0608, .0598, .0600, .0534, .0454, .0405, .0362, .0293, .0222 },
+  saturday = { .0215, .0165, .0140, .0134, .0152, .0220, .0326, .0418, .0477, .0520, .0557, .0584,
+               .0595, .0598, .0591, .0589, .0583, .0564, .0525, .0475, .0443, .0425, .0389, .0315 },
+  sunday = { .0257, .0186, .0148, .0122, .0120, .0149, .0210, .0283, .0367, .0469, .0554, .0608,
+             .0647, .0655, .0642, .0633, .0623, .0598, .0574, .0545, .0523, .0464, .0366, .0257 },
 }
--- Tier 4 AADT per lane for OSM motorway by setting (veh/day/lane, both directions counted per carriageway lane).
-M.DEFAULT_AADT_PER_LANE = { urban = 22000, rural = 8000 }
+-- Tier 4 AADT per lane for OSM motorway by setting (two-way AADT per one-direction lane; halved per direction).
+-- Urban 40000 = 20000 veh/day per lane each way: PeMS D8 detectors carry a median 25000 (p25 20000, p10 17000); the
+-- old 22000 (11000 each way) was below every PeMS station but the quietest and could never form a jam.
+-- Rural 12500 = 6250 each way (a rural 4-lane interstate at ~25000 AADT).
+M.DEFAULT_AADT_PER_LANE = { urban = 40000, rural = 12500 }
+
+-- Daily volume by day type relative to AADT, for day shapes that are shares of one day (sum 1). PeMS D8 weekdays
+-- 1.00, Saturday 0.965, Sunday 0.865 of a weekday; normalised so the week averages 1. Profiles built from counts
+-- (TMAS, detectors) are already volume / AADT per day type and are used as they are.
+M.DAY_FACTOR = { weekday = 1.024, saturday = 0.988, sunday = 0.886 }
+local profSum = setmetatable({}, { __mode = 'k' })   -- profile table -> sum of its 24 shares
 
 local function clamp(x, a, b) if x < a then return a elseif x > b then return b end return x end
 
@@ -71,7 +82,7 @@ function M.buildCarriageway(spec)
     local lmin = math.huge
     for k = 0, 4 do lmin = math.min(lmin, lanesAt(s0 + (s1 - s0) * k / 4)) end
     c.lanes[i] = math.max(1, lmin)
-    c.vf[i] = math.min(speedAt((s0 + s1) / 2) * 1.1, v.vf_kmh * 1.15) / 3.6   -- m/s; drivers run ~10% over posted
+    c.vf[i] = math.min(speedAt((s0 + s1) / 2) * v.overPosted, v.vf_kmh * 1.15) / 3.6   -- m/s; drivers run over posted
     c.cap[i] = v.capacity_vhl / 3600                                                -- veh/s/lane
     c.kj[i] = v.jamDensity_vkl / 1000                                               -- veh/m/lane
     c.w[i] = v.waveSpeed_kmh / 3.6
@@ -88,10 +99,10 @@ function M.buildCarriageway(spec)
   table.sort(cw.ramps, function(a, b) return a.s < b.s end)
   -- weaving / merge capacity adjustment (HCM style, simplified): merge cells lose 5%, a lane drop's cell 10%
   for _, r in ipairs(cw.ramps) do
-    if r.kind == 'on' then c.bneck[r.cell] = math.min(c.bneck[r.cell], 0.95) end
+    if r.kind == 'on' then c.bneck[r.cell] = math.min(c.bneck[r.cell], v.mergeCapFactor) end
   end
   for i = 2, nCells do
-    if c.lanes[i] < c.lanes[i - 1] then c.bneck[i] = math.min(c.bneck[i], 0.90) end
+    if c.lanes[i] < c.lanes[i - 1] then c.bneck[i] = math.min(c.bneck[i], v.laneDropCapFactor) end
   end
   for _, b in ipairs(spec.bottlenecks or {}) do
     local i = clamp(math.floor((b.s_m or 0) / cl) + 1, 1, nCells)
@@ -124,6 +135,13 @@ function M.entryFlow(cw, hour, dayType, forceTier)
   end
   -- AADT counts both directions on many sources; packs store one-direction AADT (dirAadt) when they know it
   local daily = src.dirAadt or aadt * (src.directionalSplit or 0.5)
+  local sum = profSum[prof]
+  if not sum then
+    sum = 0
+    for h = 1, 24 do sum = sum + (prof[h] or 0) end
+    profSum[prof] = sum
+  end
+  if math.abs(sum - 1) < 0.03 then daily = daily * (M.DAY_FACTOR[dayType] or 1) end
   return M.profileAt(prof, hour, daily) / 3600, tier
 end
 

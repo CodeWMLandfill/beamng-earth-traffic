@@ -345,9 +345,66 @@ function M.opposite(main, p, b)
   return best, bestS
 end
 
+-- Windows are snapped to a grid along the chain (config cell_m, 200 m): the start on a multiple of the grid, the
+-- length a whole number of grid steps (the last < 200 m of a chain is left out). Then every macro cell is the same
+-- 200 m of road in every window, and stream.lua can move the window on by whole cells, carrying the traffic over.
+function M.snap(L, s0, s1, grid)
+  if not grid or grid <= 0 then return math.max(0, s0), math.min(L, s1) end
+  local top = math.floor(L / grid) * grid
+  s0 = clamp(math.floor(s0 / grid) * grid, 0, top)
+  s1 = clamp(s0 + math.floor((math.min(s1, top) - s0) / grid + 0.5) * grid, s0, top)
+  return s0, s1
+end
+
+-- A corridor pack for the window [s0, s1] of chain ch, plus the opposite chain opp (or nil) over the same stretch:
+-- its window is the projection of ch's window ends, snapped outward to the grid. s: the player's position on ch.
+function M.packFor(ch, s0, s1, opp, opts)
+  opts = opts or {}
+  local L = ch.s[#ch.s]
+  local main, err = M.cut(ch, s0, s1, 'A', opts.h)
+  if not main then return nil, err end
+  local cws = { main }
+  if opp then
+    local Lo = opp.s[#opp.s]
+    local pa, pb = M.pointAt(ch, s0), M.pointAt(ch, s1)
+    local so = opts.so or 0
+    local oa = M.project(opp, pa[1], pa[2]) or (so + ((opts.s or s0) - s0))
+    local ob = M.project(opp, pb[1], pb[2]) or (so - (s1 - (opts.s or s0)))
+    local a, b = math.min(oa, ob), math.max(oa, ob)
+    if opts.grid then
+      local g = opts.grid
+      a, b = math.floor(a / g) * g, math.ceil(b / g) * g
+      b = math.min(b, math.floor(Lo / g) * g)
+      a = math.max(0, math.min(a, b))
+    end
+    local cwB = M.cut(opp, a, b, 'B', opts.h)
+    if cwB then main.opposite, cwB.opposite = 'B', 'A'; cws[2] = cwB end
+  end
+  local name = string.format('%s %s (%s)', ch.ref ~= '' and ch.ref or 'motorway', ch.direction or '', ch.state or '?')
+  return { version = 1, name = name, created = ch.built, us = { chain = ch.id, state = ch.state, s = opts.s, s0 = s0,
+    s1 = s1, length = L, opposite = cws[2] and opp.id or nil },
+    provenance = { main.demand.provenance, cws[2] and cws[2].demand.provenance or nil },
+    sources = ch.attribution or { 'OpenStreetMap contributors (ODbL 1.0)', 'FHWA HPMS', 'FHWA TMAS' },
+    carriageways = cws }
+end
+
+-- A chain by its id (from the cache, else read again through its state's index).
+function M.chainById(id, st)
+  if not id then return nil end
+  for _, ch in pairs(cache.chains) do
+    if ch and ch.id == id then return ch end
+  end
+  local idx = st and M.stateIndex(st)
+  for _, e in ipairs(idx and idx.chains or {}) do
+    if e.id == id then return M.chain(st, e) end
+  end
+  return nil
+end
+
 -- A corridor pack (corridor.fromPack format) round the player: `behind` m back and `ahead` m on along the chain the
 -- player is on, plus the opposite carriageway over the same stretch. h: the height (m over the ellipsoid) to give
--- the points (the player's: the mod calibrates the height against the ground as it goes).
+-- the points (the player's: the mod calibrates the height against the ground as it goes). opts.grid: snap the
+-- window (see M.snap).
 function M.buildPack(lat, lon, heading, opts)
   opts = opts or {}
   local ok = M.available()
@@ -355,27 +412,10 @@ function M.buildPack(lat, lon, heading, opts)
   local ch, s = M.pick(lat, lon, heading, opts.maxDist)
   if not ch then return nil, 'no motorway in the US data under the player' end
   local L = ch.s[#ch.s]
-  local s0 = math.max(0, s - (opts.behind or 5000))
-  local s1 = math.min(L, s + (opts.ahead or 15000))
-  local main, err = M.cut(ch, s0, s1, 'A', opts.h)
-  if not main then return nil, err end
-  local cws = { main }
+  local s0, s1 = M.snap(L, s - (opts.behind or 5000), s + (opts.ahead or 15000), opts.grid)
   local pm = M.pointAt(ch, s)
   local opp, so = M.opposite(ch, pm, M.bearing(M.pointAt(ch, math.max(0, s - 20)), M.pointAt(ch, math.min(L, s + 20))))
-  if opp then
-    -- the opposite window covers the same stretch: project the main window's ends
-    local pa, pb = M.pointAt(ch, s0), M.pointAt(ch, s1)
-    local oa = M.project(opp, pa[1], pa[2]) or (so + (s - s0))
-    local ob = M.project(opp, pb[1], pb[2]) or (so - (s1 - s))
-    local cwB = M.cut(opp, math.min(oa, ob), math.max(oa, ob), 'B', opts.h)
-    if cwB then main.opposite, cwB.opposite = 'B', 'A'; cws[2] = cwB end
-  end
-  local name = string.format('%s %s (%s)', ch.ref ~= '' and ch.ref or 'motorway', ch.direction or '', ch.state or '?')
-  return { version = 1, name = name, created = ch.built, us = { chain = ch.id, state = ch.state, s = s, s0 = s0, s1 = s1,
-    length = L, opposite = opp and opp.id or nil },
-    provenance = { main.demand.provenance, cws[2] and cws[2].demand.provenance or nil },
-    sources = ch.attribution or { 'OpenStreetMap contributors (ODbL 1.0)', 'FHWA HPMS', 'FHWA TMAS' },
-    carriageways = cws }
+  return M.packFor(ch, s0, s1, opp, { h = opts.h, s = s, so = so, grid = opts.grid })
 end
 
 -- km of road per grade on a carriageway (from its runs)

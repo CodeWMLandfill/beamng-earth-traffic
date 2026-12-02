@@ -140,6 +140,7 @@ engine calls. A fix for an in-game bug should add a test that fails without the 
 | `ground.lua` | road height profile along the road | puppets in the sky or under the road |
 | `impostors.lua` | far traffic drawn with the debug drawer | far traffic, frame cost |
 | `corridor.lua`, `corridorLoad.lua`, `geo.lua` | the road geometry, pack loading, rebase, lane offsets | cars off the road sideways, wrong lanes, after a BeamNG.Earth rebase |
+| `stream.lua` | moves a US-data corridor on in 1 km chunks with the traffic carried over, warms the new chunk | traffic jumps, vanishes or appears every kilometre, hitches while driving |
 | `capture.lua` | the top-down GIF capture | Capture tab problems |
 | `world.lua` | every engine call that is not tier-specific (camera, ground ray, files, drawing) | an "Engine API checks" entry is red |
 | `debugui.lua`, `overlays.lua` | the debug window and in-world overlays | showing a new number while debugging |
