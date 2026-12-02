@@ -69,6 +69,9 @@ def stock_start(level=LEVEL_WCUSA):
 
 
 SUITES = {
+    # only the setup (level, freeway, corridor, shoulder, freeze): use with --keep-game to look around by hand
+    'setup': {'steps': stock_start()},
+
     # every change: the mod loads, traffic flows past the parked player, swaps happen, no regressions (about 5 min)
     'smoke': {
         'steps': stock_start() + [

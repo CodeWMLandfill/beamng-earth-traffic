@@ -161,9 +161,48 @@ local function linkLanes(link, fromNode, radius)
   return math.max(1, math.floor(total / 2)), math.max(1, math.floor(total / 2))
 end
 
+-- BeamNG's road graph (map.getMap(), West Coast USA 0.40, probe 2026-12-02) stores a one-way link only under its
+-- outNode: nodes[out].links[in], never nodes[in].links[out]; traffic runs inNode -> outNode. So a node's own links
+-- miss every one-way road leaving it. The reverse index adds those (built once per graph table).
+local outIndex = setmetatable({}, { __mode = 'k' })
+local function outgoing(m)
+  local idx = outIndex[m]
+  if idx then return idx end
+  idx = {}
+  for a, nd in pairs(m.nodes) do
+    for b, l in pairs(nd.links or {}) do
+      -- l stored at a, leads to b; also reachable from b when b's own list lacks it
+      if not (m.nodes[b] and m.nodes[b].links and m.nodes[b].links[a]) then
+        idx[b] = idx[b] or {}
+        idx[b][a] = l
+      end
+    end
+  end
+  outIndex[m] = idx
+  return idx
+end
+
+-- the link between a and b, whichever node stores it
+local function getLink(m, a, b)
+  local na = m.nodes[a]
+  local l = na and na.links and na.links[b]
+  if l then return l end
+  local nb = m.nodes[b]
+  return nb and nb.links and nb.links[a] or nil
+end
+
+-- every neighbour of n with its link (own links plus the ones only the neighbour stores)
+local function neighbours(m, n)
+  local out = {}
+  for nb, l in pairs(m.nodes[n].links or {}) do out[nb] = l end
+  for nb, l in pairs(outgoing(m)[n] or {}) do if not out[nb] then out[nb] = l end end
+  return out
+end
+
 -- Follow the road from edge (a -> b) along direction, choosing the straightest continuation, for `len` metres.
+-- reverse: walking against the traffic (the part behind the player), so one-way links are followed backwards.
 -- Returns list of { node, pos, lanes, speed, branches } in travel order.
-local function walk(m, a, b, len)
+local function walk(m, a, b, len, reverse)
   local out = {}
   local prev, cur = a, b
   local dist = 0
@@ -178,7 +217,7 @@ local function walk(m, a, b, len)
     local dx, dy = pc.x - pp.x, pc.y - pp.y
     local dl = math.sqrt(dx * dx + dy * dy)
     dist = dist + dl
-    local link = m.nodes[prev].links and m.nodes[prev].links[cur] or {}
+    local link = getLink(m, prev, cur) or {}
     local lanes, back = linkLanes(link, prev, m.nodes[cur].radius)
     local e = { node = cur, pos = pc, lanes = lanes, back = back, oneWay = link.oneWay,
       speed = (link.speedLimit and link.speedLimit > 0) and link.speedLimit * 3.6 or nil, branches = {} }
@@ -186,15 +225,17 @@ local function walk(m, a, b, len)
     -- choose the next node
     local best, bestDot = nil, 0.7
     local hx, hy = dx / math.max(dl, 1e-6), dy / math.max(dl, 1e-6)
-    for nb, l in pairs(m.nodes[cur].links or {}) do
+    for nb, l in pairs(neighbours(m, cur)) do
       if nb ~= prev then
         local pn = nodePos(m, nb)
         local ex, ey = pn.x - pc.x, pn.y - pc.y
         local el = math.sqrt(ex * ex + ey * ey)
         local dot = (ex * hx + ey * hy) / math.max(el, 1e-6)
-        -- a one-way link against us is not a way on
-        local against = l.oneWay and l.inNode and l.inNode ~= cur
-        local cand = { node = nb, dot = dot, oneWay = l.oneWay, inbound = against, drivability = l.drivability }
+        -- inbound: a one-way link whose traffic flows into cur. Walking with the traffic it is no way on; walking
+        -- backwards (reverse) only inbound one-way links are
+        local inbound = l.oneWay and l.inNode and l.inNode ~= cur
+        local against = l.oneWay and l.inNode and (reverse and not inbound or not reverse and inbound)
+        local cand = { node = nb, dot = dot, oneWay = l.oneWay, inbound = inbound, drivability = l.drivability }
         e.branches[#e.branches + 1] = cand
         if not against and dot > bestDot and (l.drivability or 1) >= 0.25 then best, bestDot = nb, dot end
       end
@@ -249,7 +290,7 @@ function M.buildHere(ahead, behind)
   local p1, p2 = nodePos(m, n1), nodePos(m, n2)
   if (p2.x - p1.x) * d.x + (p2.y - p1.y) * d.y < 0 then n1, n2 = n2, n1 end
   local fwd = walk(m, n1, n2, ahead)
-  local back = walk(m, n2, n1, behind)
+  local back = walk(m, n2, n1, behind, true)
   -- join: reversed back walk (without its first node, n2) then forward walk
   local nodes = {}
   for i = #back, 2, -1 do
@@ -261,7 +302,7 @@ function M.buildHere(ahead, behind)
   -- per-edge lanes along the backward part were computed for the reverse direction: recompute from the link
   for i = 2, #nodes do
     local a, b = nodes[i - 1].node, nodes[i].node
-    local l = m.nodes[a] and m.nodes[a].links and m.nodes[a].links[b]
+    local l = getLink(m, a, b)
     if l then nodes[i].lanes, nodes[i].back = linkLanes(l, a, m.nodes[b].radius); nodes[i].oneWay = l.oneWay end
   end
   if #nodes < 2 then return nil, 'road too short' end
@@ -300,13 +341,13 @@ function M.buildHere(ahead, behind)
         if dot < -0.8 or dot > 0.8 then
           if dot > 0 then m1, m2 = m2, m1 end
           local f2 = walk(m, m1, m2, behind + 500)
-          local b2 = walk(m, m2, m1, ahead + 500)
+          local b2 = walk(m, m2, m1, ahead + 500, true)
           local nodes2 = {}
           for i = #b2, 2, -1 do nodes2[#nodes2 + 1] = b2[i] end
           for i = 1, #f2 do nodes2[#nodes2 + 1] = f2[i] end
           for i = 2, #nodes2 do
             local a, b = nodes2[i - 1].node, nodes2[i].node
-            local l = m.nodes[a] and m.nodes[a].links and m.nodes[a].links[b]
+            local l = getLink(m, a, b)
             if l then nodes2[i].lanes = linkLanes(l, a, m.nodes[b].radius) end
           end
           if #nodes2 >= 2 then specB = toSpec('B', 'other way', nodes2, true) end
