@@ -24,13 +24,15 @@ return ok
 FREEWAY = """
 local m = map.getMap()
 local best, bestScore
-for a, n in pairs(m.nodes) do
-  for b, l in pairs(n.links or {}) do
-    local nb = m.nodes[b]
-    if nb and l.oneWay and l.inNode == a then
-      local d = n.pos:distance(nb.pos)
+-- (probe M0, West Coast USA: a one-way link runs inNode -> outNode, and the link stored under node a never has
+-- inNode == a; the best pick is a 120 km/h, 4-lane ("++++") segment of 472 m)
+for _, n in pairs(m.nodes) do
+  for _, l in pairs(n.links or {}) do
+    local na, nb = m.nodes[l.inNode], m.nodes[l.outNode]
+    if na and nb and l.oneWay then
+      local d = na.pos:distance(nb.pos)
       local score = (l.speedLimit or 0) * 100 + math.min(d, 500)
-      if d > 150 and (not bestScore or score > bestScore) then best, bestScore = { a = n.pos, b = nb.pos, v = l.speedLimit }, score end
+      if d > 40 and (not bestScore or score > bestScore) then best, bestScore = { a = na.pos, b = nb.pos, v = l.speedLimit }, score end
     end
   end
 end
@@ -43,6 +45,10 @@ return { x = mid.x, y = mid.y, z = mid.z, dx = dir.x, dy = dir.y, speedLimit = b
 COMMON_SETUP = [
     # in memory only: auto mode off (the caps must not move during a run), no debug window, fixed traffic seed
     {'do': 'config', 'v': {'autoEnabled': False}, 't': {'showUI': False, 'showOverlays': False}, 'seed': 4242},
+    # the game caps an unfocused window at 30 fps (fpsLimitBackground); off, it runs at about 100 (probe M0). This
+    # writes the TEST user folder's settings.json only (the game runs with -userpath)
+    {'do': 'lua', 'code': "settings.setValue('fpsLimitBackgroundEnabled', false); "
+                          "return settings.getValue('fpsLimitBackgroundEnabled')"},
 ]
 
 

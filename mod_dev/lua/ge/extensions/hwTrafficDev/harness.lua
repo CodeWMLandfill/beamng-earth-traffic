@@ -57,8 +57,33 @@ local function mkdirs(rel)
   pcall(function() FS:directoryCreate('/' .. M.DIR .. rel, true) end)
 end
 
+-- The game's io.open may refuse a real path (probe M0, 2026-12-02: no file appeared under -userpath C:\BeamNGTest):
+-- then the same file is tried by its virtual path (/settings/... = the user folder), and FS does rename / remove.
+local function virtual(p)
+  local r = st.root
+  if r and p:sub(1, #r) == r then return '/' .. p:sub(#r + 1) end
+  return nil
+end
+M.virtual = virtual
+
+local function openAny(p, mode)
+  local f = io.open(p, mode)
+  if f then return f end
+  local v = virtual(p)
+  return v and io.open(v, mode) or nil
+end
+M.openAny = openAny
+tele.openAny = openAny
+
+local function removeAny(p)
+  if os.remove(p) then return true end
+  local v = virtual(p)
+  local fs = rawget(_G, 'FS')
+  return v and fs and fs.removeFile and pcall(fs.removeFile, fs, v) or false
+end
+
 local function readAll(p)
-  local f = io.open(p, 'r')
+  local f = openAny(p, 'r')
   if not f then return nil end
   local s = f:read('*a')
   f:close()
@@ -66,16 +91,15 @@ local function readAll(p)
 end
 M.readAll = readAll
 
--- write to <p>.tmp then rename, so the reader never sees half a file
+-- One write of the whole text. Not a temp file plus rename: the game's sandbox refuses os.rename but still returns
+-- success (probe M0, beamng.log "lua_rename_sandboxed"), so the file never appeared. The host side retries a read
+-- that is not whole JSON yet.
 local function writeAtomic(p, s)
-  local tmp = p .. '.tmp'
-  local f = io.open(tmp, 'w')
+  local f = openAny(p, 'w')
   if not f then return false end
   f:write(s)
   f:close()
-  os.remove(p)
-  local ok = os.rename(tmp, p)
-  return ok and true or false
+  return true
 end
 M.writeAtomic = writeAtomic
 
@@ -402,7 +426,7 @@ function M.poll()
     local p = M.path('inbox/' .. st.nextSeq .. '.json')
     local raw = readAll(p)
     if not raw then break end
-    os.remove(p)
+    removeAny(p)
     local seq = st.nextSeq
     st.nextSeq = seq + 1
     local reply = M.handle(raw, seq)
@@ -441,7 +465,10 @@ end
 function M.onExtensionLoaded()
   st.started = os.time()
   mkdirs('inbox'); mkdirs('outbox'); mkdirs('runs')
-  writeAtomic(M.path('hello.json'), encode({ loaded = os.time(), root = userRoot(), dir = M.DIR }))
+  local ok = writeAtomic(M.path('hello.json'), encode({ loaded = os.time(), root = userRoot(), dir = M.DIR }))
+  local lg = rawget(_G, 'log')
+  if lg then lg(ok and 'I' or 'E', 'hwTrafficDev', 'harness loaded, hello.json ' .. (ok and 'written' or 'NOT written')
+    .. ' at ' .. tostring(M.path('hello.json'))) end
   M.checkKey()
 end
 

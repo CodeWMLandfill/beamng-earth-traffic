@@ -76,17 +76,40 @@ count samples while the heartbeat says ready and outside a rebase (+-3 s, 10 s s
    - how to start BeamNG.Earth with the test folder from a script (`earth_cmd`, `{user_root}` is substituted).
 3. `python tools\harness\run.py --suite smoke --asked`, then read `runs\<run>\report.md`.
 
-### Probe M0 results on Station68 (2026-12-02, partial)
+### Probe M0 results on Station68 (2026-12-02)
 
 - **Paths.** Game: `C:\Program Files (x86)\Steam\steamapps\common\BeamNG.drive\BeamNG.drive.exe` (it starts
   `Bin64\BeamNG.drive.x64.exe` plus 5 helper processes of the same name). Test folder: `C:\BeamNGTest`.
+  local.json: `user_root` `C:\BeamNGTest`, `mods_dir` `C:\BeamNGTest\current\mods`, `earth_cmd` / `earth_env` below.
 - **3a -userpath.** Works. `BeamNG.drive.exe -userpath C:\BeamNGTest` makes and uses a version folder:
   `C:\BeamNGTest\current\` (beamng.log: `user path: C:\BeamNGTest\current\ (Command line argument (-userpath))`).
-  Mods: `C:\BeamNGTest\current\mods` (`mods_dir`). The game still rewrites `%LOCALAPPDATA%\BeamNG\BeamNG.drive.ini`
-  (same content, new timestamp); nothing else in the normal folder was written. In a fresh test folder the first
-  start stops 7.4 s in (log ends at `refreshLanguages()`), probably at a first-run screen: not yet seen, so the time to
-  the main menu is not known. Once that screen is passed, note which settings file it writes so it can be pre-seeded.
-- **3b-3e** (smoke, report, reload leaks, unfocused fps): not run yet.
+  Mods: `C:\BeamNGTest\current\mods`. The game still rewrites `%LOCALAPPDATA%\BeamNG\BeamNG.drive.ini` (same
+  content, new timestamp); nothing else in the normal folder is written. Main menu at about 11 s (beamng.log
+  `show main menu`). A fresh folder opens on the "online features" consent screen (`legal.onlineFeatures`); mods and
+  the harness load anyway and the suites load the level through the mailbox, so it needs no click. Level loaded and
+  player ready 28 s after the load command. beamng.log is buffered: killing the game loses its tail.
+- **Game sandbox (fixed in the harness).** `io.open` on the real path works only through the virtual path fallback,
+  and `os.rename` is refused (`engine::lua_rename_sandboxed`) **but returns success**, so temp-file-plus-rename never
+  produced `hello.json`. The harness now writes each file once (`writeAtomic`, `openAny`); the host retries a read that
+  is not whole JSON. Same cause, not fixed (mod code): `settings/hwTraffic/logs/` stays empty in the normal user folder
+  too, so the mod's own log.jsonl / events.jsonl are never written.
+- **3b smoke** (`run.py --suite smoke --asked --keep-game`, run `20261202_131254_smoke`): mailbox round trip 0.1-0.3 s.
+  The freeway pick needed a fix (a one-way link runs `inNode` -> `outNode`; the link under node `a` never has
+  `inNode == a`): it now lands on a 120 km/h, 4-lane segment of West Coast USA. `buildHere`, the shoulder teleport
+  (about 11 m to the side) and `freeze` work; ready after 0 s, ready 176 of 180 s. But `buildHere` built only
+  **0.5 km** (asked 8 km ahead, 3 km behind): to look into. Whole suite about 4 min from launch.
+- **3c report.** Verdict INVALID (fps 30, see 3e). Provisional values (gate M2 not passed): lod1_bounce 1.84/car-km,
+  lod1_off_road 0, swap_drop_in 28.6 % (n 14), swap_spin 14.3 %, swap_mismatch 0, weave 0.28/car-km,
+  parked_cars_moving 13, ours_ms_p95 1.08 ms. Some events are checker artefacts of pool cars being placed (vz -18240,
+  speed 102200, above_m 697): the checkers need to skip a car's first samples after a teleport. tele.jsonl 21 MB:
+  p 122100, r 10786, pk 1745, pl 1512, f 1512, hb 176, e 85, m 2. No log.jsonl / events.jsonl (see above).
+- **3d reload** (`run.py --suite reload --asked`, run `20261202_132141_reload`): PASS. reload 1: puppet objects
+  50 -> 0, vehicles 19 -> 1 (the player); reload 2: 37 -> 0, 19 -> 1. Nothing leaks. The game closed itself after.
+- **3e fps.** The game caps an unfocused window at 30 fps (`fpsLimitBackgroundEnabled` true, `fpsLimitBackground` 30).
+  Minimised is also 30. With the cap off: unfocused about 100 fps, minimised 260-300 (it stops drawing: not a
+  representative load, so leave the window unfocused, not minimised). `SetForegroundWindow` is refused while Aidan
+  uses the PC, so focus cannot be forced. `COMMON_SETUP` now turns the cap off (written to the TEST folder's
+  settings.json only); the reload run measured fps p50 102, p5 86.
 - **3f BeamNG.Earth from a script** (read from the 1.10.1-beta launcher source, `launcher.py`, `gameinstall.py`;
   not run). The app's options: `--no-beammp`, `--no-update-check`, `--user-dir` (the version folder, e.g.
   `C:\BeamNGTest\current`; the game gets its parent as `-userpath`), `--launch steam|direct|auto`, `--gfx`.
@@ -101,8 +124,8 @@ count samples while the heartbeat says ready and outside a rebase (+-3 s, 10 s s
     `"earth_cmd": ["C:\\Users\\Station\\Documents\\Claude\\BeamNG.Earth-app-official\\BeamNG.Earth-1.10.1-beta.exe",
     "--no-beammp", "--no-update-check", "--launch", "direct", "--user-dir", "{user_root}\\current"]`,
     `"earth_env": {"LOCALAPPDATA": "{user_root}\\appdata"}`.
-  - Open for Aidan: the map download cache defaults to `~\.cache\beamng-earth` (his own, shared). Share it (no
-    re-download) or give the tests their own with `--cache-dir`?
+  - Map download cache: shared with Aidan's own `~\.cache\beamng-earth` (his choice, 2026-12-02). The app finds it
+    from the home folder, not LOCALAPPDATA, so no `--cache-dir` is needed.
 - The runner kills the launched process tree (`taskkill /T`) on close, so the Earth app's world server goes too.
 
 ## The loop

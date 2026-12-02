@@ -60,7 +60,7 @@ end
 function M.start(path, opts)
   M.stop()
   for k, v in pairs(opts or {}) do if M.opts[k] ~= nil then M.opts[k] = v end end
-  M.file = io.open(path, 'a')
+  M.file = (M.openAny or io.open)(path, 'a')   -- openAny: set by the harness (real path, else the virtual one)
   if not M.file then return { ok = false, err = 'cannot open ' .. tostring(path) } end
   M.on, M.path = true, path
   M.stats = { lines = 0, ms = 0 }
