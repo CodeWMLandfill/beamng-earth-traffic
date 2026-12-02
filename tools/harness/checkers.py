@@ -24,8 +24,12 @@ SKY_M = 0.5                  # drawn height vs the ray under the car
 SKY_HOLD_S = 1.0
 DROP_CLEAR_M = 0.3           # tyres above the road right after a swap
 DROP_VZ = -1.0               # falling faster than this in the first second
-SPIN_RATE = math.radians(30)
-SPIN_HEADING = math.radians(15)
+SPIN_SLIP = math.radians(30)  # body yaw against the velocity heading: a slide, not a lane change
+SPIN_SLIP_N = 2              # samples over SPIN_SLIP (10 Hz)
+SPIN_MIN_SPEED = 3.0         # m/s: below this the velocity heading means nothing
+SPIN_TURN = math.radians(45)  # the direction of travel turns this much in SPIN_WINDOW_S: off the road (a lane
+                             # change is 5-20 deg, a 500 m freeway curve 9 deg in 3 s at 25 m/s)
+JUMP_M = 20.0                # a sample this far from the next one is the teleport, not the car
 SPIN_WINDOW_S = 3.0
 WEAVE_S = 10.0
 AI_MOVE_MS = 1.0             # a parked pool car moving faster than this
@@ -224,6 +228,9 @@ def dropin(tele):
     events, n = [], 0
     for sw in swaps:
         after = [l for l in _after(rs.get(sw.get('vid'), []), sw['t'], 1.2) if _physical(l)]
+        settled_ = _settled(rs.get(sw.get('vid'), []), sw, 1.2)
+        if after and settled_ and after[0] is not settled_[0] and after[0]['t'] < settled_[0]['t'] and                 after[0].get('x') is not None and settled_[0].get('x') is not None and                 math.hypot(after[0]['x'] - settled_[0]['x'], after[0]['y'] - settled_[0]['y']) > JUMP_M:
+            after = [l for l in after if l['t'] >= settled_[0]['t']]   # the first sample was the pool spot
         if not after:
             continue
         n += 1
@@ -240,34 +247,83 @@ def dropin(tele):
     return _metric('swap_drop_in', round(100.0 * len(events) / n, 1) if n else None, '% of swaps', n=n, events=events)
 
 
+def _settled(series, sw, dur):
+    """The car's samples after a swap, without the teleport: none sooner than TELEPORT_SKIP_S, none unphysical, and
+    none that is a jump from the next sample (contrarian pass 2026-12-02: a sample at the parked pool spot, 2 km off
+    with a calm vz and yaw rate, passed _physical and read as a 44 deg spin or a 697 m drop-in)."""
+    after = [l for l in _after(series, sw['t'], dur) if l['t'] >= sw['t'] + TELEPORT_SKIP_S and _physical(l)]
+    out = []
+    for i, l in enumerate(after):
+        nxt = after[i + 1] if i + 1 < len(after) else None
+        if nxt is not None and l.get('x') is not None and nxt.get('x') is not None:
+            if math.hypot(nxt['x'] - l['x'], nxt['y'] - l['y']) > JUMP_M:
+                continue
+        out.append(l)
+    return out
+
+
 def spin(tele):
+    """A real car whose body does not point where it moves, after a swap in: |yaw - velocity heading| above
+    SPIN_SLIP for SPIN_SLIP_N samples at SPIN_MIN_SPEED or more (a slide), or the direction of travel turning more
+    than SPIN_TURN in the window (the car leaves the road, body and velocity together). Before 2026-12-02 this was the heading change since
+    the first sample (> 15 deg), which flagged every car that steered round the parked player (West Coast USA 10-54 %
+    of swaps, contrarian pass): a lane change is not a spin; a slide is. The mod's own swap yaw guard (`swapYaw`
+    events, the car slewed off the road and was put back) is counted beside it in `mod_swapyaw`."""
     swaps = _swaps_in(tele)
     rs = tele.series('r', key='vid')
-    events, n = [], 0
+    guard = [l for l in tele.kind['e'] if l.get('kind') == 'swapYaw']
+    events, n, n_guard = [], 0, 0
     for sw in swaps:
-        after = [l for l in _after(rs.get(sw.get('vid'), []), sw['t'], SPIN_WINDOW_S)
-                 if l.get('yaw') is not None and _physical(l)]
+        after = [l for l in _settled(rs.get(sw.get('vid'), []), sw, SPIN_WINDOW_S) if l.get('yaw') is not None]
         if len(after) < 3:
             continue
         n += 1
-        y0 = after[0]['yaw']
-        worst_h = max(abs((l['yaw'] - y0 + math.pi) % (2 * math.pi) - math.pi) for l in after)
-        rates = [abs(l['yawRate']) for l in after if l.get('yawRate') is not None]
-        fast = sum(1 for r in rates if r > SPIN_RATE)
-        if worst_h > SPIN_HEADING or fast >= 2:
+        if any(g.get('vid') == sw.get('vid') and sw['t'] <= g['t'] <= sw['t'] + SPIN_WINDOW_S for g in guard):
+            n_guard += 1
+        slips = []
+        for l in after:
+            vx, vy = l.get('vx'), l.get('vy')
+            if vx is None or vy is None or math.hypot(vx, vy) < SPIN_MIN_SPEED:
+                continue
+            slips.append(abs((l['yaw'] - math.atan2(vx, vy) + math.pi) % (2 * math.pi) - math.pi))
+        bad = [a for a in slips if a > SPIN_SLIP]
+        heads = [math.atan2(l['vx'], l['vy']) for l in after if l.get('vx') is not None and l.get('vy') is not None
+                 and math.hypot(l['vx'], l['vy']) >= SPIN_MIN_SPEED]
+        turn = max([abs((h - heads[0] + math.pi) % (2 * math.pi) - math.pi) for h in heads] or [0.0])
+        if len(bad) >= SPIN_SLIP_N or turn > SPIN_TURN:
             events.append({'t': sw['t'], 'vid': sw.get('vid'), 'id': sw.get('car'),
-                           'heading_deg': round(math.degrees(worst_h), 1),
-                           'max_rate_dps': round(math.degrees(max(rates or [0])), 1), 'severity': worst_h})
-    return _metric('swap_spin', round(100.0 * len(events) / n, 1) if n else None, '% of swaps', n=n, events=events)
+                           'slip_deg': round(math.degrees(max(bad or [0.0])), 1), 'samples': len(bad),
+                           'turn_deg': round(math.degrees(turn), 1), 'severity': max(bad + [turn])})
+    note = f'mod swap yaw guard fired on {n_guard} of {n} swaps' if n else None
+    return _metric('swap_spin', round(100.0 * len(events) / n, 1) if n else None, '% of swaps', n=n, events=events,
+                   note=note)
+
+
+# The mod's looks (shapes.lua) and the pairs it treats as near (match.lua NEAR, cost 3): a swap from one to the other is
+# by design, not a mismatch (contrarian pass 2026-12-02: every West Coast USA "mismatch" was suv -> van_mini or
+# suv_cross -> sedan_wagon, and the old check read car.body, the model car's spawn body, not the look the player saw)
+VARIANT_BODY = {'sedan': 1, 'sedan_full': 1, 'sedan_hatch': 1, 'sedan_wagon': 1, 'suv': 2, 'suv_cross': 2,
+                'pickup': 3, 'pickup_crew': 3, 'van': 4, 'van_mini': 4, 'truck': 5}
+NEAR_LOOKS = {frozenset(p) for p in (('sedan_wagon', 'suv_cross'), ('sedan_hatch', 'suv_cross'), ('suv', 'van_mini'))}
 
 
 def mismatch(tele):
-    """The body of the vehicle the engine reports (pool entry) against the model car's body, for unforced swaps."""
+    """An unforced swap whose real car is another body than the puppet it replaces: the swap event's look before
+    ('from', what the player saw) and the vehicle's ('to'). Same body or a NEAR_LOOKS pair is a match. Swap events
+    without from/to (older builds) fall back to the vehicle body against the model car's body."""
     swaps = _swaps_in(tele)
     rs = tele.series('r', key='vid')
     events, n = [], 0
     pairs = defaultdict(int)
     for sw in swaps:
+        a, b = sw.get('from'), sw.get('to')
+        if a in VARIANT_BODY and b in VARIANT_BODY:
+            n += 1
+            if VARIANT_BODY[a] != VARIANT_BODY[b] and frozenset((a, b)) not in NEAR_LOOKS and not sw.get('forced'):
+                pairs[f'{a}->{b}'] += 1
+                events.append({'t': sw['t'], 'vid': sw.get('vid'), 'id': sw.get('car'), 'from': a, 'to': b,
+                               'cost': sw.get('cost'), 'severity': 1})
+            continue
         after = _after(rs.get(sw.get('vid'), []), sw['t'], 1.5)
         if not after:
             continue
