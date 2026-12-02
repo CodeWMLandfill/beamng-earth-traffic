@@ -181,6 +181,26 @@ def sky(tele):
     return _metric('lod1_off_road', _rate(len(events), km), 'per car-km', n=round(km, 2), events=events)
 
 
+def no_ground(tele):
+    """Share of near puppet samples with nothing under them: the ray starts 0.5 m above the car, so a miss means
+    the car is drawn under the road (or over a hole). BeamNG.Earth I-405, 2026-12-02: every puppet at z 0 under a
+    47 m road, no ray hit, and lod1_off_road (which needs a hit) said 0. West Coast USA runs show about 3 %."""
+    n = miss = 0
+    events = {}
+    for cid, s in tele.series('p').items():
+        for l in s:
+            if not l.get('near') or l.get('z') is None or not tele.ready(l['t']):
+                continue
+            n += 1
+            if l.get('ray') is None:
+                miss += 1
+                if cid not in events:
+                    events[cid] = {'t': l['t'], 'id': cid, 's': l.get('s'), 'z': l.get('z'), 'x': l.get('x'),
+                                   'y': l.get('y'), 'severity': 1}
+    return _metric('lod1_no_ground', round(100.0 * miss / n, 2) if n else None, '% of near samples', n=n,
+                   events=list(events.values()))
+
+
 # ------------------------------------------------------------------ swaps
 def _swaps_in(tele):
     return [l for l in tele.kind['e'] if l.get('kind') == 'swap' and l.get('dir') == 'in' and tele.ready(l['t'])]
@@ -339,7 +359,7 @@ def validity(tele):
             'fps_p50': _pct(fps, 50), 'fps_p05': _pct(fps, 5), 'span_s': round(tele.span_s(), 1)}
 
 
-CHECKERS = [bounce, sky, dropin, spin, mismatch, weave, ai_moves, perf]
+CHECKERS = [bounce, sky, no_ground, dropin, spin, mismatch, weave, ai_moves, perf]
 
 
 def run_all(path_or_lines):
@@ -356,7 +376,8 @@ def run_all(path_or_lines):
 # ------------------------------------------------------------------ baseline diff
 # a metric regresses when it is worse than the baseline by more than max(abs, rel * baseline)
 TOLERANCE = {
-    'lod1_bounce': (0.5, 0.5), 'lod1_off_road': (0.5, 0.5), 'swap_drop_in': (5.0, 0.5), 'swap_spin': (5.0, 0.5),
+    'lod1_bounce': (0.5, 0.5), 'lod1_off_road': (0.5, 0.5), 'lod1_no_ground': (2.0, 0.5), 'swap_drop_in': (5.0, 0.5),
+    'swap_spin': (5.0, 0.5),
     'swap_mismatch': (5.0, 0.5), 'weave': (0.5, 0.5), 'parked_cars_moving': (0, 0), 'ours_ms_p95': (0.2, 0.25),
 }
 

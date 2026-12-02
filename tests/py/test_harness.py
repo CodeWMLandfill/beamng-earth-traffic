@@ -79,6 +79,19 @@ class Checkers(unittest.TestCase):
         m = checkers.run_all(lines)['metrics']['lod1_off_road']
         self.assertEqual({e['id'] for e in m['events']}, {1})
 
+    def test_puppet_with_nothing_under_it(self):
+        # BeamNG.Earth I-405, 2026-12-02: drawn at z 0 under a 47 m road, the ray under the car hit nothing
+        under = puppet(3, 1, 20, lambda t: 0.0)
+        for l in under:
+            l['ray'] = None
+        far = puppet(4, 1, 20, lambda t: 0.0)
+        for l in far:
+            l['ray'], l['near'] = None, None
+        on_road = puppet(5, 1, 20, lambda t: 10.0)
+        m = checkers.run_all(self.base() + under + far + on_road)['metrics']['lod1_no_ground']
+        self.assertEqual({e['id'] for e in m['events']}, {3}, 'near and nothing under it; far ones are not judged')
+        self.assertAlmostEqual(m['value'], 50.0, delta=1.0)
+
     def test_not_ready_and_rebase_are_masked(self):
         bouncing = lambda t: 10.0 + 0.3 * math.sin(2 * math.pi * 1.5 * t)  # noqa: E731
         lines = hb_lines(0, 60, ready=False) + puppet(1, 1, 50, bouncing)
