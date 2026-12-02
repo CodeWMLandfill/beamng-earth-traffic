@@ -162,6 +162,19 @@ class Guards(unittest.TestCase):
             else:
                 os.environ['LOCALAPPDATA'] = old
 
+    def test_launch_commands(self):
+        cfg = dict(run.DEFAULTS, user_root=r'C:\T')
+        cmd, env = run.launch_cmd(cfg, earth=False)
+        self.assertEqual(cmd[1:3], ['-userpath', r'C:\T'])
+        self.assertEqual(env, {})
+        with self.assertRaises(run.HarnessError):
+            run.launch_cmd(cfg, earth=True)
+        cfg.update(earth_cmd=['earth.exe', '--no-beammp', '--user-dir', r'{user_root}\current'],
+                   earth_env={'LOCALAPPDATA': r'{user_root}\appdata'})
+        cmd, env = run.launch_cmd(cfg, earth=True)
+        self.assertEqual(cmd, ['earth.exe', '--no-beammp', '--user-dir', r'C:\T\current'])
+        self.assertEqual(env, {'LOCALAPPDATA': r'C:\T\appdata'})
+
 
 class FakeGame(threading.Thread):
     """Answers the mailbox like hwTrafficDev_harness and writes a little telemetry while recording."""

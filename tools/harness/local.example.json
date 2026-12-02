@@ -1,10 +1,11 @@
 {
-  "_comment": "Copy to tools/harness/local.json on the test PC and fill in after probe M0 (docs/HARNESS.md).",
+  "_comment": "Copy to tools/harness/local.json on the test PC (docs/HARNESS.md, Setting up the PC).",
   "beamng_exe": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\BeamNG.drive\\BeamNG.drive.exe",
   "user_root": "C:\\BeamNGTest",
-  "mods_dir": null,
+  "mods_dir": "C:\\BeamNGTest\\current\\mods",
   "extra_args": [],
   "earth_cmd": null,
+  "earth_env": {},
   "copy_from_user": ["settings/hwTraffic/corridors", "settings/hwTraffic/us"],
   "timezone": "America/Los_Angeles",
   "window": [3, 7],

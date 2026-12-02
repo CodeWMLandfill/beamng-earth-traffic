@@ -2,10 +2,23 @@
 -- (fake) engine, and a code reload that rebuilds the mod without leaving objects behind.
 local S = {}
 
+-- mkdir with parents; Windows cmd has no -p (it would make a folder named "-p") but creates parents by itself
+local function mkdirs(...)
+  local win = package.config:sub(1, 1) == '\\'
+  for _, p in ipairs({...}) do
+    if win then
+      local w = '"' .. p:gsub('/', '\\') .. '"'
+      os.execute('if not exist ' .. w .. ' mkdir ' .. w)
+    else
+      os.execute('mkdir -p "' .. p .. '"')
+    end
+  end
+end
+
 local function tmpdir()
   local d = os.tmpname()
   os.remove(d)
-  os.execute('mkdir -p "' .. d .. '/settings/hwTraffic/harness/inbox" "' .. d .. '/settings/hwTraffic/harness/outbox"')
+  mkdirs(d .. '/settings/hwTraffic/harness/inbox', d .. '/settings/hwTraffic/harness/outbox')
   return d .. '/'
 end
 
@@ -73,7 +86,7 @@ function S.telemetry_and_reload_on_fake_engine()
   local root = tmpdir()
   H.st.root = root
   local hd = root .. H.DIR
-  os.execute('mkdir -p "' .. hd .. 'runs/runT"')   -- FS:directoryCreate is a no-op in the stub
+  mkdirs(hd .. 'runs/runT')   -- FS:directoryCreate is a no-op in the stub
   H.onExtensionLoaded()
   writeFile(hd .. 'key.txt', 'runT')
   H.checkKey()

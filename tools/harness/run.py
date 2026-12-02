@@ -38,6 +38,7 @@ DEFAULTS = {
     'mods_dir': None,                       # default: found after the first start (<user_root>[/<version>]/mods)
     'extra_args': [],
     'earth_cmd': None,                      # command line that starts BeamNG.Earth with the test folder (probe M0)
+    'earth_env': {},                        # environment for earth_cmd (LOCALAPPDATA: the app's own settings)
     'copy_from_user': ['settings/hwTraffic/corridors', 'settings/hwTraffic/us'],
     'timezone': 'America/Los_Angeles',
     'window': [3, 7],                       # nightly window, local hours [start, end)
@@ -176,18 +177,34 @@ def install(cfg, sha, log):
     return mods
 
 
-def launch(cfg, earth, log):
+def launch_cmd(cfg, earth):
+    """(command, environment changes) for the game or BeamNG.Earth; {user_root} is substituted in both."""
+    def sub(s):
+        return s.replace('{user_root}', cfg['user_root'])
     if earth:
         if not cfg.get('earth_cmd'):
             raise HarnessError('this suite needs BeamNG.Earth: set earth_cmd in local.json (see docs/HARNESS.md)')
-        cmd = [a.replace('{user_root}', cfg['user_root']) for a in cfg['earth_cmd']]
-    else:
-        cmd = [cfg['beamng_exe'], '-userpath', cfg['user_root']] + list(cfg.get('extra_args') or [])
-    log('launch: ' + ' '.join(cmd))
-    return subprocess.Popen(cmd, cwd=os.path.dirname(cmd[0]) or None)
+        # earth_env: BeamNG.Earth keeps its own settings (app.json: launch mode, cache folder) in %LOCALAPPDATA%;
+        # pointing that at the test folder keeps "--launch direct" out of Aidan's own settings
+        return [sub(a) for a in cfg['earth_cmd']], {k: sub(v) for k, v in (cfg.get('earth_env') or {}).items()}
+    return [cfg['beamng_exe'], '-userpath', cfg['user_root']] + list(cfg.get('extra_args') or []), {}
+
+
+def launch(cfg, earth, log):
+    cmd, env_add = launch_cmd(cfg, earth)
+    for v in env_add.values():
+        if v.startswith(cfg['user_root']):
+            os.makedirs(v, exist_ok=True)
+    log('launch: ' + ' '.join(cmd) + (f'  env {env_add}' if env_add else ''))
+    env = dict(os.environ, **env_add) if env_add else None
+    return subprocess.Popen(cmd, cwd=os.path.dirname(cmd[0]) or None, env=env)
 
 
 def kill_game(cfg, proc, log):
+    if proc and os.name == 'nt' and proc.poll() is None:
+        # the whole tree: BeamNG.drive.exe starts Bin64\BeamNG.drive.x64.exe (and its helper processes), the
+        # BeamNG.Earth app starts its world server and the game
+        subprocess.run(['taskkill', '/F', '/T', '/PID', str(proc.pid)], capture_output=True)
     if proc and proc.poll() is None:
         proc.terminate()
         try:
