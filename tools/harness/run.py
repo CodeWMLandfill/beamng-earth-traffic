@@ -292,6 +292,7 @@ class Runner:
                 checks = {
                     'player': lambda hb: hb.get('player') and hb.get('level'),
                     'level': lambda hb: bool(hb.get('level')),
+                    'corridor': lambda hb: (hb.get('ready') or {}).get('corridor'),
                     'ready': lambda hb: (hb.get('ready') or {}).get('ready'),
                     'probe_done': lambda hb: not hb.get('probe'),
                 }
@@ -366,6 +367,10 @@ def run_suite(cfg, suite_name, asked=False, attach=False, keep_game=False, basel
             mod_src, meta['mod_sha'] = mod_worktree(cfg, mod_from, log)
         install(cfg, meta['sha'], log, mod_src=mod_src, overlay=overlay)
         if not attach:
+            # a hello.json left by the last game would pass for this one's (the harness rewrites it at load)
+            old = find_harness_dir(cfg['user_root'])
+            if old:
+                os.remove(os.path.join(old, 'hello.json'))
             r.proc = launch(cfg, suite.get('earth'), log)
         hdir = find_harness_dir(cfg['user_root'], timeout=cfg['start_timeout_s'])
         if not hdir:

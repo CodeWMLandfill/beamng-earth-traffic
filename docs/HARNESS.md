@@ -62,6 +62,31 @@ count samples while the heartbeat says ready and outside a rebase (+-3 s, 10 s s
 `checkers.py`. **Gate (M2):** a checker is trusted only once it fires on 0.7.1-test (bounce, drop-in) and not on
 0.7.2-test; until then treat its numbers as provisional.
 
+### Gate result (2026-12-02, West Coast USA smoke, 2 runs per build)
+
+`run.py --suite smoke --asked --baseline none --mod-from <ref> --overlay mod/lua/ge/extensions/hwTraffic/corridorLoad.lua`
+(the overlay gives both builds the fixed 11 km corridor; the harness and checkers are this branch's, 52657a2).
+
+| metric | 0.7.1 run 1 | 0.7.1 run 2 | 0.7.2 run 1 | 0.7.2 run 2 | verdict |
+| --- | --- | --- | --- | --- | --- |
+| swap_drop_in (% of swaps) | 75.4 (n 61) | 78.4 (n 37) | 6.1 (n 33) | 2.3 (n 86) | **trusted**: 12-30x apart |
+| lod1_bounce (per car-km) | 7.25 | 6.29 | 5.99 | 4.26 | provisional: right way, only 1.4x |
+| lod1_off_road (per car-km) | 1.91 | 1.63 | 1.48 | 1.08 | provisional: right way, 1.4x |
+| swap_spin (% of swaps) | 9.8 | 29.7 | 18.2 | 53.5 | not trusted: noise, no gate signal |
+| swap_mismatch (% of swaps) | 0 | 2.7 | 3.0 | 5.8 | no gate signal (not expected) |
+| weave (per car-km) | 0.34 | 0.12 | 0.09 | 0.25 | no gate signal (not expected) |
+| parked_cars_moving (cars) | 14 | 15 | 13 | 15 | not trusted: counts every pool car once |
+| ours_ms_p95 (ms) | 1.85 | 2.12 | 1.96 | 2.05 | cost, no gate |
+
+Runs: `20261202_140232_smoke`, `_141047_`, `_140640_`, `_141455_` (fps p50 about 97). car-km per run 37-62.
+
+Why bounce barely separates: 0.7.2 rate-limits the drawn height (ground.limit) and fixes the profile edge; on West
+Coast USA the remaining "bounces" are puppets on bridge ramps whose height follows the model in 5 Hz steps (pairs of
+equal samples at 10 Hz). A fit-based residual (height minus a +-0.6 s line, no ray) gave 10.5 vs 7.9 per car-km, no
+better. Next: run the gate on BeamNG.Earth terrain (where the 0.7.1 bounce was seen), and sample puppets at the model
+step rate. Thresholds left unchanged; two checker fixes went in instead: full-precision telemetry (diag.json's '%.4g'
+wrote heights in 0.1 m steps) and skipping road rays that hit an overpass (> 1.5 m from the car).
+
 ## Setting up the PC (probe M0, needs Aidan's go)
 
 1. `copy tools\harness\local.example.json tools\harness\local.json`; set `beamng_exe` and `user_root` (e.g.
@@ -127,6 +152,14 @@ count samples while the heartbeat says ready and outside a rebase (+-3 s, 10 s s
   - Map download cache: shared with Aidan's own `~\.cache\beamng-earth` (his choice, 2026-12-02). The app finds it
     from the home folder, not LOCALAPPDATA, so no `--cache-dir` is needed.
 - The runner kills the launched process tree (`taskkill /T`) on close, so the Earth app's world server goes too.
+- **First Earth run** (`run.py --suite i405-quick --asked`, run `20261202_142329_i405quick`, local.json `earth_cmd` /
+  `earth_env` as above): works unattended. Harness up 10 s after launch, player in the Earth level 24 s after the load
+  command, `beamngEarth_api.teleport(47.6075, -122.1880)` lands beside I-405, the mod loads the I-405 pack by itself
+  (no all-US data in the test folder; `loadUS` says so), `teleport s=here shoulder` puts the player on the corridor,
+  ready 179 of 180 s, fps p50 123. Verdict PASS, but the numbers show a real problem: **puppets drawn at z = 0**
+  (`tz` 0, no ground ray: under the terrain, the player road is at z 47) and **swap_drop_in 100 % of 47 swaps**
+  (min vz about -11.8 m/s: real cars fall in). The I-405 pack has no road heights and the drawn height does not pick
+  up the terrain here. bounce 2.34/car-km, spin 2.1 %, weave 0, ours_ms_p95 1.89 ms.
 
 ## The loop
 
