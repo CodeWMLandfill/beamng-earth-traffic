@@ -163,7 +163,8 @@ class Guards(unittest.TestCase):
             cfg = dict(run.DEFAULTS, user_root='/home/u/AppData/Local/BeamNG/BeamNG.drive')
             self.assertIn('normal BeamNG user folder', run.check_guards(cfg, asked=True, attach=False))
             cfg['user_root'] = '/home/u/BeamNGTest'
-            self.assertIsNone(run.check_guards(cfg, asked=True, attach=False))
+            # attach: skip the "game already running" check, so the test also passes while the game is open
+            self.assertIsNone(run.check_guards(cfg, asked=True, attach=True))
         finally:
             if old is None:
                 os.environ.pop('LOCALAPPDATA', None)
