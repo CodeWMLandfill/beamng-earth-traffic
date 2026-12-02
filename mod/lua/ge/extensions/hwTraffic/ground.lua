@@ -15,6 +15,11 @@ M.STEP = 10
 M.UP = 2.5            -- ray start above the expected road height
 M.DOWN = 2.5          -- accepted below the expected height
 M.MAX_GRADE = 0.08
+-- BeamNG.Earth (I-405 harness run 2026-12-02, every puppet at height 0): the ground streams in after the profile is
+-- built, and before that every ray hits a flat placeholder at z 0. So measured samples are measured again after
+-- REMEASURE_S, and a seed more than RESEED_M off the profile (the player put on the real road) starts it over.
+M.REMEASURE_S = 5
+M.RESEED_M = 4
 M.prof = {}           -- cwId -> { line, z = {}, est = {}, t = {} }
 M.stats = { rays = 0, hits = 0, estimated = 0, seeds = 0, seedFail = 0, budgetHit = 0 }
 
@@ -49,6 +54,11 @@ function M.seed(cw, s, zRoad, now)
   local i = floor(s / M.STEP + 0.5)
   local x, y = geo.sample(cw.line, i * M.STEP, 0)
   local g = probe(x, y, zRoad, M.UP, 4.0)
+  if g and p.z[i] and not p.est[i] and math.abs(p.z[i] - g) > M.RESEED_M then
+    p = { line = cw.line, z = {}, est = {}, t = {} }
+    M.prof[cw.id] = p
+    M.stats.reseeds = (M.stats.reseeds or 0) + 1
+  end
   if g then
     p.z[i], p.est[i], p.t[i] = g, nil, now
   else
@@ -88,7 +98,8 @@ function M.update(cw, i0, ahead, behind, now, budget)
     local i = i0 + dirn
     while (dirn > 0 and i <= last) or (dirn < 0 and i >= last) do
       local known = p.z[i] ~= nil
-      local stale = known and p.est[i] and now - (p.t[i] or 0) > 2
+      local age = now - (p.t[i] or 0)
+      local stale = known and (p.est[i] and age > 2 or age > M.REMEASURE_S)
       if not known or stale then
         if used >= budget then M.stats.budgetHit = M.stats.budgetHit + 1; return end
         fill(cw, p, i, i - dirn, dirn, now)

@@ -19,7 +19,9 @@ local function enc(v)
   if t == 'number' then
     if v ~= v or v == math.huge or v == -math.huge then return 'null' end
     if v == math.floor(v) and math.abs(v) < 1e15 then return string.format('%d', v) end
-    return string.format('%.4g', v)
+    -- '%.8g': cm at heights and s up to 100 km. '%.4g' (before 0.7.3) wrote z ~ 100 m in 0.1 m steps and s ~ 7 km in
+    -- 1 m steps, so logged cars seemed to jump (harness gate run 2026-12-02)
+    return string.format('%.8g', v)
   elseif t == 'string' then return string.format('%q', v):gsub('\\\n', '\\n')
   elseif t == 'boolean' then return tostring(v)
   elseif t == 'table' then

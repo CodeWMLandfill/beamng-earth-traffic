@@ -76,9 +76,28 @@ def stock_start(level=LEVEL_WCUSA):
     ]
 
 
+EARTH_START = COMMON_SETUP + [
+    {'do': 'lua', 'code': LOAD_LEVEL % LEVEL_EARTH, 'timeout': 60},
+    {'wait': 'player', 'timeout': 600},
+    {'sleep': 10},
+    {'do': 'lua', 'code': EARTH_GO % (47.6075, -122.1880), 'timeout': 30},
+    {'sleep': 60},                      # the place loads and the player is set down
+    # the all-US data if installed, else the mod loads the I-405 pack by itself (autoLoad). The Bellevue
+    # point is beside the freeway, not on it (probe 2026-12-02: corridor loaded, onCorridor false), so
+    # snap onto the corridor's shoulder before waiting for ready
+    {'do': 'loadUS', 'may_fail': True},
+    {'wait': 'corridor', 'timeout': 300},
+    {'do': 'teleport', 's': 'here', 'shoulder': True},
+    {'do': 'freeze', 'on': True},
+    {'wait': 'ready', 'timeout': 180},
+]
+
+
 SUITES = {
     # only the setup (level, freeway, corridor, shoulder, freeze): use with --keep-game to look around by hand
     'setup': {'steps': stock_start()},
+    # the same on BeamNG.Earth (I-405, Bellevue): use with --keep-game to look around
+    'i405-setup': {'earth': True, 'steps': EARTH_START},
 
     # every change: the mod loads, traffic flows past the parked player, swaps happen, no regressions (about 5 min)
     'smoke': {
@@ -143,20 +162,7 @@ SUITES = {
     # BeamNG.Earth, one spot on I-405 (downtown Bellevue, capture.lua's default), 3 min: the first Earth check
     'i405-quick': {
         'earth': True,
-        'steps': COMMON_SETUP + [
-            {'do': 'lua', 'code': LOAD_LEVEL % LEVEL_EARTH, 'timeout': 60},
-            {'wait': 'player', 'timeout': 600},
-            {'sleep': 10},
-            {'do': 'lua', 'code': EARTH_GO % (47.6075, -122.1880), 'timeout': 30},
-            {'sleep': 60},                      # the place loads and the player is set down
-            # the all-US data if installed, else the mod loads the I-405 pack by itself (autoLoad). The Bellevue
-            # point is beside the freeway, not on it (probe 2026-12-02: corridor loaded, onCorridor false), so
-            # snap onto the corridor's shoulder before waiting for ready
-            {'do': 'loadUS', 'may_fail': True},
-            {'wait': 'corridor', 'timeout': 300},
-            {'do': 'teleport', 's': 'here', 'shoulder': True},
-            {'do': 'freeze', 'on': True},
-            {'wait': 'ready', 'timeout': 180},
+        'steps': EARTH_START + [
             {'sleep': 30},
             {'do': 'record', 'on': True, 'near_m': 300, 'nearHz': 10, 'farHz': 1},
             {'mark': 'bellevue'},

@@ -123,4 +123,75 @@ function S.swap_uses_the_model_ride_height()
     0.5, 1e-6, 'no box: the old clearance')
 end
 
+-- BeamNG.Earth, I-405 harness run 2026-12-02: every puppet drawn at height 0, 47 m under the road. The player was
+-- set down before the terrain streamed in, so the first profile was measured on the flat placeholder at z 0 (every
+-- ray hits it). Measured samples were never measured again, so after the terrain loaded (and the player was put on
+-- the road at 47 m) the profile stayed at 0 next to a fresh 47 m seed. A seed far off the profile now starts it
+-- over, and measured samples are re-measured every REMEASURE_S.
+local function earthGround(loaded)
+  return function(_, p)
+    if not loaded.on then return p.z >= 0 and 0 or -1e10 end      -- not streamed in yet: a flat plane at 0
+    local z = 47 - 0.016 * math.max(0, math.min(p.y, 300)) + 0.01 * math.max(0, p.y - 300)
+    return z <= p.z and z or -1e10
+  end
+end
+local function roadOf(y) return 47 - 0.016 * math.max(0, math.min(y, 300)) + 0.01 * math.max(0, y - 300) end
+
+local function runFrames(cw, zRoad, t0, secs)
+  local now, i0 = t0, nil
+  for f = 1, math.floor(secs * 60) do
+    now = t0 + f / 60
+    if f == 1 or f % 120 == 0 then i0 = ground.seed(cw, 10, zRoad, now) end
+    ground.update(cw, i0, 900, 600, now, 40)
+  end
+  return now
+end
+
+function S.profile_measured_before_terrain_loaded_is_replaced()
+  local saved, savedVec = rawget(_G, 'be'), rawget(_G, 'vec3')
+  local loaded = { on = false }
+  be = { getSurfaceHeightBelow = earthGround(loaded) }
+  if not savedVec then vec3 = function(x, y, z) return { x = x, y = y, z = z } end end
+  local pts = {}
+  for y = 0, 2000, 50 do pts[#pts + 1] = { 0, y, 26 } end          -- a pack with no heights: line flat at 26 m
+  local cw = { id = 'NB', line = geo.polyline(pts) }
+  ground.reset()
+  -- the player stands on the placeholder (z 0.5) while the place loads: the profile is built at 0
+  local now = runFrames(cw, 0.0, 0, 3)
+  T.ok(math.abs(ground.at(cw, 200)) < 0.1, 'first profile on the placeholder')
+  -- the terrain is in, the player is put on the road at 47 m
+  loaded.on = true
+  now = runFrames(cw, roadOf(10), now, 2)
+  local worst, at = 0, 0
+  for s = 0, 880, 10 do
+    local e = math.abs(ground.at(cw, s) - roadOf(s))
+    if e > worst then worst, at = e, s end
+  end
+  T.ok(worst < 0.5, string.format('profile on the road after the terrain loaded: worst %.2f m at s %d', worst, at))
+  be = saved
+  if not savedVec then vec3 = nil end
+end
+
+-- the same with no teleport: the terrain under already measured samples changes (streamed in later, a higher LOD);
+-- re-measured within REMEASURE_S
+function S.measured_samples_are_measured_again()
+  local saved, savedVec = rawget(_G, 'be'), rawget(_G, 'vec3')
+  local bump = { on = false }
+  be = { getSurfaceHeightBelow = function(_, p)
+    local z = 10 + ((bump.on and p.y > 200) and 1.5 or 0)
+    return z <= p.z and z or -1e10
+  end }
+  if not savedVec then vec3 = function(x, y, z) return { x = x, y = y, z = z } end end
+  local pts = {}
+  for y = 0, 2000, 50 do pts[#pts + 1] = { 0, y, 10 } end
+  local cw = { id = 'NB', line = geo.polyline(pts) }
+  ground.reset()
+  local now = runFrames(cw, 10, 0, 2)
+  bump.on = true
+  runFrames(cw, 10, now, ground.REMEASURE_S + 3)
+  T.near(ground.at(cw, 500), 11.5, 0.05, 'sample measured again after the ground changed')
+  be = saved
+  if not savedVec then vec3 = nil end
+end
+
 return S

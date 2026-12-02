@@ -37,4 +37,15 @@ function S.logs_go_through_the_virtual_path()
   T.eq(world.api['logFile.log'], 'ok', 'reported in the Engine API checks')
 end
 
+-- Numbers in the logs keep cm: '%.4g' (before 0.7.3) wrote a height of 112.37 m as 112.4 and s 7123.45 m as 7123,
+-- so a car climbing steadily looked like it jumped in steps.
+function S.log_numbers_keep_centimetres()
+  local diag = require('hwTraffic/diag')
+  T.eq(diag.json(112.37), '112.37', 'height to the cm')
+  T.eq(diag.json(-7123.45), '-7123.45', 's to the cm')
+  T.eq(diag.json(38712.06), '38712.06', 's 38 km out to the cm')
+  T.eq(diag.json(0.125), '0.125', 'small numbers unchanged')
+  T.eq(diag.json(42), '42', 'integers unchanged')
+end
+
 return S
