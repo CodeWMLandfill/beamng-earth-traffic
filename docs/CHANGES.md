@@ -1,5 +1,19 @@
 # Changes
 
+## 0.7.2-test (LOD 1 cars stop bouncing, soft-body cars land on the road, 2026-12-02)
+
+- **LOD 1 cars bouncing.** A drawn car's height now changes no faster than a car can climb (|v| x 0.12 + 1 m/s,
+  `ground.limit`); a car shown again after a pause or off by more than 12 m is placed at once. Past the end of the
+  road profile cars follow the profile's grade over the last 50 m instead of its last height held flat (on an 8 %
+  grade that was up to 24 m off, then a jump when the profile reached them). A seed ray that misses (another
+  carriageway on another level, the player in the air) no longer overwrites a measured sample with the player's
+  wheel height.
+- **Soft-body cars dropping in.** A swap put the reference node a fixed 0.5 m (own pool) or a ray-measured
+  0.2-1.2 m (taken-over cars, measured while driving) above the road. Now each vehicle's ride height comes from its
+  bounding box (reference node above the tyres, `world.vehRefClear`, once per vehicle) plus 5 cm, and the road
+  height is the one its LOD 1 model was just drawn at, so the swap does not jump. The semi's trailer gets the same.
+  Probes use it too.
+
 ## 0.7.1-test (puppets keep their paint, glass and lamps; a message when there is no road data, 2026-12-02)
 
 - **White LOD 1 cars.** The materials file was `hwTraffic.materials.json`; BeamNG looks for `main.materials.json`

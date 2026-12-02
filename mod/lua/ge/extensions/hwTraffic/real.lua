@@ -235,6 +235,16 @@ local function graveyard(e, trailer)
   return vec3(p.x + 2000 + (i % 5) * 15, p.y + 2000 + math.floor(i / 5) * 15, p.z + 600)
 end
 
+-- How high above the road the reference node goes in a teleport: the model's own ride height from its bounding box
+-- (measured once per vehicle) plus SWAP_GAP, so the tyres land just on the road. 0.7.0-test: own-pool cars used a
+-- fixed 0.5 m and taken-over cars a ground ray measured while they drove, so cars dropped in from above the road.
+M.SWAP_GAP = 0.05
+function M.clearOf(r, veh)
+  if r.refClear == nil then r.refClear = world.vehRefClear(veh) or false end
+  if r.refClear then return r.refClear + M.SWAP_GAP end
+  return r.clear or 0.5
+end
+
 -- teleport keeping the physics state + set the velocity (the swap fast path)
 function M.teleVel(veh, pos, dir, speed, clear)
   local up = vec3(0, 0, 1)
@@ -428,6 +438,10 @@ function M.finishBind(e)
   end
   local zp = cw and ground.at(cw, car.s - car.len / 2)
   local g = zp and (ground.probe(x, y, zp, 1.5, 1.5) or zp) or world.groundZ(x, y, z + 2) or z
+  -- the height the model car was just drawn at (puppets.lua, ground.carZ), so the swap does not jump
+  if car.zSmooth and car.zSmoothT and now() - car.zSmoothT < 0.5 and math.abs(car.zSmooth - g) < 1.5 and not withTrailer then
+    g = car.zSmooth
+  end
   -- clear space: never teleport into another real car or the player
   local blocker = M.blockedAt(x, y, dx, dy, withTrailer and e.tractorLen or car.len, car.width or 1.9, e)
   if blocker then
@@ -440,15 +454,16 @@ function M.finishBind(e)
   e.aiOff = nil
   local dir = vec3(dx, dy, 0):normalized()
   local speed = car.v
-  local ok, err = pcall(M.teleVel, veh, vec3(x, y, g), dir, speed, e.clear)
+  local ok, err = pcall(M.teleVel, veh, vec3(x, y, g), dir, speed, M.clearOf(e, veh))
   if ok and withTrailer then
     -- the trailer behind it, on the same lane at the same speed, then hitched (UNVERIFIED: hwTrafficVE.couple)
     local tr = world.getObj(e.trailer.vid)
     if tr then
       local sR = car.s - e.len + e.trailer.len / 2
       local rx, ry, rz, rdx, rdy = geo.sample(cw.line, sR, lat0)
-      local zr = ground.at(cw, sR) or world.groundZ(rx, ry, rz + 2) or rz
-      ok, err = pcall(M.teleVel, tr, vec3(rx, ry, zr), vec3(rdx, rdy, 0):normalized(), speed, e.trailer.clear)
+      local zrp = ground.at(cw, sR)
+      local zr = zrp and (ground.probe(rx, ry, zrp, 1.5, 1.5) or zrp) or world.groundZ(rx, ry, rz + 2) or rz
+      ok, err = pcall(M.teleVel, tr, vec3(rx, ry, zr), vec3(rdx, rdy, 0):normalized(), speed, M.clearOf(e.trailer, tr))
       couple(e, true)
     end
   end
@@ -696,7 +711,7 @@ function M.updateBound(e, ms, by, steerNow)
       local x, y, _, tdx, tdy = geo.sample(cw.line, s, laneLat)
       local zp = ground.at(cw, s)
       local g = zp and (ground.probe(x, y, zp, 1.5, 1.5) or zp) or c.z
-      local okT = pcall(M.teleVel, veh, vec3(x, y, g), vec3(tdx, tdy, 0):normalized(), car.v, e.clear)
+      local okT = pcall(M.teleVel, veh, vec3(x, y, g), vec3(tdx, tdy, 0):normalized(), car.v, M.clearOf(e, veh))
       if okT then
         M.prime(veh, car.v)
         ck.dx, ck.dy, ck.t0, ck.settled, ck.frames = tdx, tdy, now(), nil, 0

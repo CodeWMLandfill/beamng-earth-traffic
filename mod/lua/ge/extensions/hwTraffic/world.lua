@@ -38,6 +38,18 @@ function M.vehCentre(veh)
   return veh:getPosition()
 end
 
+-- Height of the vehicle's reference node above the bottom of its bounding box (the tyres), the per-model ride
+-- height a teleport needs to put the wheels on the road. nil when the engine does not say.
+function M.vehRefClear(veh)
+  local ok, c = pcall(function()
+    local bb = veh:getSpawnWorldOOBB()
+    local cz, hz = bb:getCenter().z, bb:getHalfExtents().z
+    return veh:getPosition().z - (cz - hz)
+  end)
+  if ok and c and c > 0.05 and c < 2.5 then return c end
+  return nil
+end
+
 function M.vehLength(veh)
   local ok, l = pcall(function()
     local bb = veh:getSpawnWorldOOBB()

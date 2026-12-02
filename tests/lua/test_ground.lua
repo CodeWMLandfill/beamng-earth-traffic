@@ -76,12 +76,51 @@ function S.car_height_is_steady()
     last = z
   end
   T.ok(worst < 0.25, string.format('height above the road changes at most %.2f m between frames', worst))
-  -- past the profile's far end (it reaches s 900): the nearest sample, not the line height (30 m low)
+  -- past the profile's far end (it reaches s 900): the profile goes on at its grade (0.7.1; it used to be held
+  -- flat), not the line height (30 m low)
   car.s = 1000
-  local zEnd = ground.carZ(cw, car, 0, 1000, roadZ(1000) - 30, false)
-  T.ok(math.abs(zEnd - roadZ(900)) < 2, string.format('past the end: %.1f (road at the end %.1f)', zEnd, roadZ(900)))
+  local zEnd = ground.rawCarZ(cw, car, 0, 1000, roadZ(1000) - 30, false)
+  T.ok(math.abs(zEnd - roadZ(1000 - 2.3)) < 1.5, string.format('past the end: %.1f (road there %.1f)', zEnd, roadZ(997.7)))
   be = saved
   if not savedVec then vec3 = nil end
+end
+
+-- 0.7.0-test: "LOD 1 cars bouncing way up and down". Whatever the height source does (here it flips 3 m up and
+-- down every other frame), the drawn height moves no faster than a car can climb.
+function S.drawn_height_is_rate_limited()
+  local car = { v = 30 }
+  local t, last, worst = 0, nil, 0
+  for f = 1, 120 do
+    t = t + 1 / 60
+    local z = ground.limit(car, 10 + ((f % 2 == 0) and 3 or 0), t)
+    if last then worst = math.max(worst, math.abs(z - last)) end
+    last = z
+  end
+  local maxStep = (30 * ground.RATE_GRADE + ground.RATE_BASE) / 60
+  T.ok(worst <= maxStep + 1e-9, string.format('at most %.3f m per frame, saw %.3f', maxStep, worst))
+  -- a car shown again after a pause, or a jump past SNAP_M, is put there at once
+  T.eq(ground.limit(car, 50, t + 5), 50, 'shown again: no glide')
+  T.eq(ground.limit(car, 10, t + 5 + 1 / 60), 10, 'jump past SNAP_M: no glide')
+end
+
+-- 0.7.0-test: "soft-body cars spawn above the ground and fall down". The teleport height comes from the model's own
+-- ride height (reference node above the bottom of its bounding box), not a fixed 0.5 m.
+function S.swap_uses_the_model_ride_height()
+  require('engine_stub')
+  local real = require('hwTraffic/real')
+  local world = require('hwTraffic/world')
+  local E = require('engine_stub')
+  local veh = E.newVehicle(vec3(0, 0, 100.9), vec3(0, 1, 0), 0)
+  veh.half = { 1.2, 6, 1.9 }
+  veh.getSpawnWorldOOBB = function()
+    return { getCenter = function() return vec3(0, 0, 101.9) end, getHalfExtents = function() return vec3(1.2, 6, 1.9) end }
+  end
+  T.near(world.vehRefClear(veh), 0.9, 1e-6, 'ref node 0.9 m above the tyres')
+  local e = { clear = 0.5 }
+  T.near(real.clearOf(e, veh), 0.9 + real.SWAP_GAP, 1e-6, 'teleport puts the tyres just on the road')
+  local e2 = { clear = 0.5 }
+  T.near(real.clearOf(e2, { getSpawnWorldOOBB = function() error('no box') end, getPosition = function() return vec3(0, 0, 0) end }),
+    0.5, 1e-6, 'no box: the old clearance')
 end
 
 return S

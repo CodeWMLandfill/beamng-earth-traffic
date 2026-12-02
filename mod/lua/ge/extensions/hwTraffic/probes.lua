@@ -82,7 +82,7 @@ end
 local function swapTrial(e, veh, speed, opts)
   local _, p, dir, right = playerFrame()
   local target = ground(p + dir * 70 + right * (opts.lateral or 0))
-  real.teleVel(veh, target, dir, speed, e.clear)
+  real.teleVel(veh, target, dir, speed, real.clearOf(e, veh))
   veh:queueLuaCommand(string.format('if hwTrafficVE then hwTrafficVE.prime(%.3f, %s, %s, %s, true) end', speed,
     opts.gear and tostring(opts.gear) or 'nil', opts.flip and 'true' or 'false', opts.spin and 'true' or 'false'))
   veh:queueLuaCommand('ai.setMode("stop")')
@@ -153,7 +153,7 @@ local function P2()
       local _, p, dir = playerFrame()
       local ang = math.rad(90 * k)
       local tdir = vec3(dir.x * math.cos(ang) - dir.y * math.sin(ang), dir.x * math.sin(ang) + dir.y * math.cos(ang), 0)
-      real.teleVel(veh, ground(p + dir * 60), tdir, 0, e.clear)
+      real.teleVel(veh, ground(p + dir * 60), tdir, 0, real.clearOf(e, veh))
       wait(4)
       errs[k] = headingErr(veh, tdir)
     end
@@ -216,7 +216,7 @@ local function P4()
   obstacle.px, obstacle.py, obstacle.pz = op.x, op.y, op.z
   local set = { [obstacle] = true }
   local poseOf = function(c) return c.px, c.py, c.pz, dir.x, dir.y end
-  real.teleVel(veh, ground(p + dir * 40 + lane), dir, 18, e.clear)
+  real.teleVel(veh, ground(p + dir * 40 + lane), dir, 18, real.clearOf(e, veh))
   veh:queueLuaCommand('if hwTrafficVE then hwTrafficVE.prime(18, nil, ' .. tostring(config.t.swapFlipSpin) .. ', true, true) end')
   veh:queueLuaCommand('ai.setMode("traffic"); ai.setAvoidCars("on"); ai.setSpeedMode("set"); ai.setSpeed(18)')
   local minGap, minV, t0 = math.huge, math.huge, now()
@@ -241,7 +241,7 @@ local function P5()
   local e, veh = borrow()
   local pv, p, dir, _, sp = playerFrame()
   if sp < 15 then error('drive at 60+ km/h on a straight road, then start P5') end
-  real.teleVel(veh, ground(p - dir * 35), dir, sp, e.clear)
+  real.teleVel(veh, ground(p - dir * 35), dir, sp, real.clearOf(e, veh))
   veh:queueLuaCommand(string.format('if hwTrafficVE then hwTrafficVE.prime(%.2f, nil, %s, true, true) end', sp, tostring(config.t.swapFlipSpin)))
   veh:queueLuaCommand(string.format('ai.setMode("chase"); ai.setTargetObjectID(%d); ai.setAvoidCars("on")', pv:getId()))
   local gaps, t0 = {}, now()
@@ -267,7 +267,7 @@ local function P6()
   local lane = 0
   local x, y, z, dx, dy = geo.sample(cw.line, s0, require('hwTraffic/micro').laneLat(cw, lane, s0))
   local dir = vec3(dx, dy, 0)
-  real.teleVel(veh, ground(vec3(x, y, z)), dir, 22, e.clear)
+  real.teleVel(veh, ground(vec3(x, y, z)), dir, 22, real.clearOf(e, veh))
   veh:queueLuaCommand(string.format('if hwTrafficVE then hwTrafficVE.prime(22, nil, %s, true, true) end', tostring(config.t.swapFlipSpin)))
   local fake = { s = s0, lane = 0, v = 22, len = 4.6, v0f = 1 }
   local probeE = { vid = e.vid, car = fake, routeT = -1e9 }
@@ -418,7 +418,7 @@ local function P10()
   end
   local data = { model = e.model, stages = {} }
   -- a) switched on
-  real.teleVel(veh, at, dir, 0, e.clear)
+  real.teleVel(veh, at, dir, 0, real.clearOf(e, veh))
   veh:queueLuaCommand('ai.setMode("disabled")')
   label = 'a: real car, physics on'
   show(2)

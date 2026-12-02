@@ -49,8 +49,15 @@ function M.seed(cw, s, zRoad, now)
   local i = floor(s / M.STEP + 0.5)
   local x, y = geo.sample(cw.line, i * M.STEP, 0)
   local g = probe(x, y, zRoad, M.UP, 4.0)
-  if not g then M.stats.seedFail = M.stats.seedFail + 1; g = zRoad end
-  p.z[i], p.est[i], p.t[i] = g, nil, now
+  if g then
+    p.z[i], p.est[i], p.t[i] = g, nil, now
+  else
+    -- no road within reach of the player's wheel height (another carriageway on another level, a jump, a spin):
+    -- keep a measured sample, else put in a guess that is retried (0.7.1: a forced guess here dragged a whole
+    -- carriageway's profile up or down every 2 s, and the LOD 1 cars on it with it)
+    M.stats.seedFail = M.stats.seedFail + 1
+    if p.z[i] == nil or p.est[i] then p.z[i], p.est[i], p.t[i] = zRoad, true, now end
+  end
   M.stats.seeds = M.stats.seeds + 1
   return i
 end
@@ -137,18 +144,51 @@ end
 M.CORR_MAX = 0.6
 M.CORR_BLEND = 0.35
 M.EDGE_M = 300
+-- 0.7.1: past the end the profile goes on at its last grade (capped at MAX_GRADE), not flat: held flat, a car
+-- 300 m out on an 8 % grade was drawn 24 m off and jumped when the profile reached it.
 function M.near(cw, s)
   local p = M.prof[cw.id]
   if not p or p.line ~= cw.line then return nil end
   local i = floor(s / M.STEP + 0.5)
   for k = 1, floor(M.EDGE_M / M.STEP) do
     local a, b = p.z[i - k], p.z[i + k]
-    if a or b then return a or b end
+    if a or b then
+      local j, dirn = a and i - k or i + k, a and 1 or -1      -- the edge sample, and which way s lies from it
+      -- grade over up to 50 m of profile (single steps are noisy: road mesh vs terrain under it)
+      local z0, g = p.z[j], 0
+      for back = 5, 1, -1 do
+        local z1 = p.z[j - dirn * back]
+        if z1 then g = max(-M.MAX_GRADE, min(M.MAX_GRADE, (z0 - z1) / (back * M.STEP))); break end
+      end
+      return z0 + g * dirn * (s - j * M.STEP)
+    end
   end
   return nil
 end
 
-function M.carZ(cw, car, x, y, zLine, refresh)
+-- A drawn car's height changes no faster than a car can climb: |v| x RATE_GRADE + RATE_BASE m/s. Whatever the
+-- source of a jump (a new profile sample, a correction ray on another surface, the profile's edge), the car glides
+-- instead of bouncing (0.7.0-test: "LOD 1 cars bouncing way up and down"). Past SNAP_M it is put there at once.
+M.RATE_GRADE = 0.12
+M.RATE_BASE = 1.0
+M.SNAP_M = 12
+local function limit(car, z, now)
+  local zp, tp = car.zSmooth, car.zSmoothT
+  car.zSmoothT = now
+  if not zp or not tp or now - tp > 1.0 or math.abs(z - zp) > M.SNAP_M then car.zSmooth = z; return z end
+  local step = (math.abs(car.v or 0) * M.RATE_GRADE + M.RATE_BASE) * max(now - tp, 1 / 120)
+  z = zp + max(-step, min(step, z - zp))
+  car.zSmooth = z
+  return z
+end
+M.limit = limit
+
+function M.carZ(cw, car, x, y, zLine, refresh, now)
+  now = now or world.now()
+  return limit(car, M.rawCarZ(cw, car, x, y, zLine, refresh), now)
+end
+
+function M.rawCarZ(cw, car, x, y, zLine, refresh)
   local sc = car.s - (car.len or 4.6) / 2
   local zp = cw and M.at(cw, sc)
   if not zp then
