@@ -6,3 +6,7 @@ dist/
 # all-US data built on your PC with tools/build_us.py (large; only the README is kept)
 mod/hwTraffic/us/*
 !mod/hwTraffic/us/README.md
+
+# test harness: run folders and the PC-specific settings
+runs/
+tools/harness/local.json

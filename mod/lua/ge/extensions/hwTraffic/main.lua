@@ -55,7 +55,7 @@ local function startModel(cor)
   ground.reset()
   S.groundSeed = {}
   local hour = world.todHour()
-  S.W = model.new(cor, { hour = hour, dayType = world.dayType(), seed = os.time() % 100000 })
+  S.W = model.new(cor, { hour = hour, dayType = world.dayType(), seed = config.seed or (os.time() % 100000) })
   local wm = model.warmStart(S.W)
   S.T = tiers.new()
   S.player = cars.newPinned('player', 4.6)

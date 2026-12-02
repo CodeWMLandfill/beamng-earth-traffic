@@ -1,0 +1,385 @@
+"""Offline checkers on the harness telemetry (tele.jsonl, written by hwTrafficDev/tele.lua).
+
+Each checker turns raw engine read-backs into one metric (a rate, so runs of different lengths compare) and the worst
+events with car ids and times. They run anywhere: on the PC after a run, in the cloud on a pushed run folder, or in
+tests on synthetic data. Thresholds are starting values; tune them on the 0.7.1-test (bad) / 0.7.2-test (good) pair.
+
+    python -m tools.harness.checkers <run dir or tele.jsonl> [--baseline <run dir>]
+"""
+import argparse
+import bisect
+import json
+import math
+import os
+import statistics
+from collections import defaultdict
+
+# Starting thresholds (see the plan's test catalogue)
+BOUNCE_AMP_M = 0.15          # residual height swing in a 2 s window
+BOUNCE_REVERSALS = 4         # direction reversals in that window (2 per second)
+BOUNCE_WINDOW_S = 2.0
+BOUNCE_STEP_M = 0.02         # ignore wiggles smaller than this when counting reversals
+SKY_M = 0.5                  # drawn height vs the ray under the car
+SKY_HOLD_S = 1.0
+DROP_CLEAR_M = 0.3           # tyres above the road right after a swap
+DROP_VZ = -1.0               # falling faster than this in the first second
+SPIN_RATE = math.radians(30)
+SPIN_HEADING = math.radians(15)
+SPIN_WINDOW_S = 3.0
+WEAVE_S = 10.0
+AI_MOVE_MS = 1.0             # a parked pool car moving faster than this
+REBASE_MASK_S = 3.0
+SETTLE_AFTER_REBASE_S = 10.0
+MIN_FPS = 50.0
+
+
+def load(path):
+    if os.path.isdir(path):
+        path = os.path.join(path, 'tele.jsonl')
+    out = []
+    with open(path, encoding='utf-8') as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                pass  # a line cut by a crash
+    return out
+
+
+class Tele:
+    """Telemetry with the readiness gate: checkers only count samples while the game was ready (level, corridor,
+    player on it, ground rays hit, no rebase) and outside +-3 s of a rebase / 10 s after one."""
+
+    def __init__(self, lines):
+        self.lines = lines
+        self.kind = defaultdict(list)
+        for l in lines:
+            self.kind[l.get('k')].append(l)
+        hb = sorted(self.kind['hb'], key=lambda l: l['t'])
+        self._hb_t = [l['t'] for l in hb]
+        self._hb_ready = [bool((l.get('ready') or {}).get('ready')) for l in hb]
+        rebases = [l['t'] for l in lines if (l.get('k') == 'e' and l.get('kind') == 'rebase')
+                   or (l.get('k') == 'm' and l.get('name') == 'rebase')]
+        self.rebases = sorted(rebases)
+        self.hb = hb
+
+    def ready(self, t):
+        i = bisect.bisect_right(self._hb_t, t) - 1
+        if i < 0 or not self._hb_ready[i]:
+            return False
+        j = bisect.bisect_right(self.rebases, t + REBASE_MASK_S) - 1
+        if j >= 0 and t - self.rebases[j] < SETTLE_AFTER_REBASE_S:
+            return False
+        return True
+
+    def series(self, kind, key='id', near_only=False):
+        by = defaultdict(list)
+        for l in self.kind[kind]:
+            if near_only and not l.get('near'):
+                continue
+            if l.get(key) is None:
+                continue
+            by[l[key]].append(l)
+        for v in by.values():
+            v.sort(key=lambda l: l['t'])
+        return by
+
+    def span_s(self):
+        ts = [l['t'] for l in self.lines if 't' in l]
+        return (max(ts) - min(ts)) if ts else 0.0
+
+
+def _km(series):
+    d = 0.0
+    for a, b in zip(series, series[1:]):
+        if a.get('s') is not None and b.get('s') is not None and a.get('cw') == b.get('cw'):
+            ds = abs(b['s'] - a['s'])
+            if ds < 100:
+                d += ds
+    return d / 1000.0
+
+
+def _metric(name, value, unit, n=None, events=None, better='lower', note=None):
+    ev = sorted(events or [], key=lambda e: -e.get('severity', 0))
+    return {'name': name, 'value': value, 'unit': unit, 'n': n, 'better': better, 'events': ev[:10],
+            'count': len(events or []), 'note': note}
+
+
+def _rate(count, km):
+    return round(count / km, 3) if km > 0.05 else None
+
+
+# ------------------------------------------------------------------ LOD 1 puppets
+def bounce(tele):
+    events, km = [], 0.0
+    for cid, s in tele.series('p', near_only=True).items():
+        s = [l for l in s if tele.ready(l['t']) and l.get('z') is not None]
+        km += _km(s)
+        # residual against the road under the car (removes grade); without a ray, against a 1 s moving mean
+        res = []
+        for i, l in enumerate(s):
+            if l.get('ray') is not None:
+                res.append((l['t'], l['z'] - l['ray']))
+            else:
+                w = [x['z'] for x in s[max(0, i - 5):i + 6]]
+                res.append((l['t'], l['z'] - sum(w) / len(w)))
+        i, j = 0, 0
+        while i < len(res):
+            while j < len(res) and res[j][0] - res[i][0] <= BOUNCE_WINDOW_S:
+                j += 1
+            win = [r for _, r in res[i:j]]
+            if len(win) >= 6:
+                amp = max(win) - min(win)
+                rev, last_dir, ref = 0, 0, win[0]
+                for r in win[1:]:
+                    d = r - ref
+                    if abs(d) >= BOUNCE_STEP_M:
+                        dr = 1 if d > 0 else -1
+                        if last_dir and dr != last_dir:
+                            rev += 1
+                        last_dir, ref = dr, r
+                if amp > BOUNCE_AMP_M and rev >= BOUNCE_REVERSALS:
+                    events.append({'t': res[i][0], 'id': cid, 'amp_m': round(amp, 3), 'reversals': rev,
+                                   'severity': amp * rev})
+                    i = j          # one event per window
+                    continue
+            i += 1
+    return _metric('lod1_bounce', _rate(len(events), km), 'per car-km', n=round(km, 2), events=events)
+
+
+def sky(tele):
+    """Puppets off the road vertically (in the sky or under it), held for over a second."""
+    events, km = [], 0.0
+    for cid, s in tele.series('p').items():
+        s = [l for l in s if tele.ready(l['t'])]
+        km += _km(s)
+        start = None
+        worst = 0.0
+        for l in s:
+            off = None if l.get('ray') is None or l.get('z') is None else l['z'] - l['ray']
+            if off is not None and abs(off) > SKY_M:
+                if start is None:
+                    start, worst = l['t'], off
+                worst = off if abs(off) > abs(worst) else worst
+                if l['t'] - start >= SKY_HOLD_S:
+                    events.append({'t': start, 'id': cid, 'off_m': round(worst, 2), 's': l.get('s'),
+                                   'x': l.get('x'), 'y': l.get('y'), 'severity': abs(worst)})
+                    start = float('inf')   # one event per excursion
+            elif off is not None:
+                start = None
+    return _metric('lod1_off_road', _rate(len(events), km), 'per car-km', n=round(km, 2), events=events)
+
+
+# ------------------------------------------------------------------ swaps
+def _swaps_in(tele):
+    return [l for l in tele.kind['e'] if l.get('kind') == 'swap' and l.get('dir') == 'in' and tele.ready(l['t'])]
+
+
+def _after(series, t0, dur):
+    return [l for l in series if t0 - 0.05 <= l['t'] <= t0 + dur]
+
+
+def dropin(tele):
+    swaps = _swaps_in(tele)
+    rs = tele.series('r', key='vid')
+    events, n = [], 0
+    for sw in swaps:
+        after = _after(rs.get(sw.get('vid'), []), sw['t'], 1.2)
+        if not after:
+            continue
+        n += 1
+        first = after[0]
+        clear = first.get('clear') or 0.0
+        above = None
+        if first.get('ray') is not None and first.get('z') is not None:
+            above = first['z'] - clear - first['ray']
+        vz = min((l.get('vz') or 0.0) for l in after)
+        if (above is not None and above > DROP_CLEAR_M) or vz < DROP_VZ:
+            events.append({'t': sw['t'], 'vid': sw.get('vid'), 'id': sw.get('car'), 'above_m': above and round(above, 2),
+                           'min_vz': round(vz, 2), 'model': first.get('model'), 'severity': max(above or 0, -vz)})
+    return _metric('swap_drop_in', round(100.0 * len(events) / n, 1) if n else None, '% of swaps', n=n, events=events)
+
+
+def spin(tele):
+    swaps = _swaps_in(tele)
+    rs = tele.series('r', key='vid')
+    events, n = [], 0
+    for sw in swaps:
+        after = [l for l in _after(rs.get(sw.get('vid'), []), sw['t'], SPIN_WINDOW_S) if l.get('yaw') is not None]
+        if len(after) < 3:
+            continue
+        n += 1
+        y0 = after[0]['yaw']
+        worst_h = max(abs((l['yaw'] - y0 + math.pi) % (2 * math.pi) - math.pi) for l in after)
+        rates = [abs(l['yawRate']) for l in after if l.get('yawRate') is not None]
+        fast = sum(1 for r in rates if r > SPIN_RATE)
+        if worst_h > SPIN_HEADING or fast >= 2:
+            events.append({'t': sw['t'], 'vid': sw.get('vid'), 'id': sw.get('car'),
+                           'heading_deg': round(math.degrees(worst_h), 1),
+                           'max_rate_dps': round(math.degrees(max(rates or [0])), 1), 'severity': worst_h})
+    return _metric('swap_spin', round(100.0 * len(events) / n, 1) if n else None, '% of swaps', n=n, events=events)
+
+
+def mismatch(tele):
+    """The body of the vehicle the engine reports (pool entry) against the model car's body, for unforced swaps."""
+    swaps = _swaps_in(tele)
+    rs = tele.series('r', key='vid')
+    events, n = [], 0
+    pairs = defaultdict(int)
+    for sw in swaps:
+        after = _after(rs.get(sw.get('vid'), []), sw['t'], 1.5)
+        if not after:
+            continue
+        l = after[0]
+        if l.get('body') is None or l.get('carBody') is None:
+            continue
+        n += 1
+        if l['body'] != l['carBody'] and not sw.get('forced'):
+            pairs[f'{l.get("carBody")}->{l.get("body")}'] += 1
+            events.append({'t': sw['t'], 'vid': sw.get('vid'), 'id': sw.get('car'), 'car_body': l['carBody'],
+                           'vehicle_body': l['body'], 'model': l.get('model'), 'severity': 1})
+    m = _metric('swap_mismatch', round(100.0 * len(events) / n, 1) if n else None, '% of swaps', n=n, events=events)
+    m['pairs'] = dict(pairs)
+    return m
+
+
+# ------------------------------------------------------------------ behaviour
+def weave(tele):
+    """A -> B -> A lane changes within 10 s (LOD 1 and soft-body cars)."""
+    events, km = [], 0.0
+    for kind, key in (('p', 'id'), ('r', 'id')):
+        for cid, s in tele.series(kind, key=key).items():
+            s = [l for l in s if tele.ready(l['t']) and l.get('lane') is not None]
+            km += _km(s)
+            changes = []
+            for a, b in zip(s, s[1:]):
+                if a['lane'] != b['lane']:
+                    changes.append((b['t'], a['lane'], b['lane']))
+            for c1, c2 in zip(changes, changes[1:]):
+                if c2[2] == c1[1] and c2[0] - c1[0] <= WEAVE_S:
+                    events.append({'t': c1[0], 'id': cid, 'tier': kind, 'lanes': [c1[1], c1[2], c2[2]],
+                                   'dt_s': round(c2[0] - c1[0], 1), 'severity': WEAVE_S - (c2[0] - c1[0])})
+    return _metric('weave', _rate(len(events), km), 'per car-km', n=round(km, 2), events=events)
+
+
+def ai_moves(tele):
+    """Parked or standby pool cars moving on their own (the game's traffic AI took them back)."""
+    events = []
+    seen = set()
+    for l in tele.kind['pk']:
+        if l.get('state') == 'parked' and (l.get('speed') or 0) > AI_MOVE_MS and tele.ready(l['t']):
+            if l['vid'] not in seen:
+                seen.add(l['vid'])
+                events.append({'t': l['t'], 'vid': l['vid'], 'speed': l['speed'], 'model': l.get('model'),
+                               'severity': l['speed']})
+    return _metric('parked_cars_moving', len(events), 'cars', events=events)
+
+
+# ------------------------------------------------------------------ cost and validity
+def _pct(xs, p):
+    if not xs:
+        return None
+    xs = sorted(xs)
+    k = (len(xs) - 1) * p / 100.0
+    f = math.floor(k)
+    c = min(f + 1, len(xs) - 1)
+    return round(xs[f] + (xs[c] - xs[f]) * (k - f), 3)
+
+
+def perf(tele):
+    fr = [l for l in tele.kind['f'] if tele.ready(l['t'])]
+    ours = [l['ours'] for l in fr if l.get('ours') is not None]
+    teleMs = [l['teleMs'] for l in fr if l.get('teleMs') is not None]
+    spikes = [l for l in tele.kind['e'] if l.get('kind') == 'spike' and tele.ready(l['t'])]
+    # a spike is ours when our modules took over half of it
+    ours_spikes = [s for s in spikes if (s.get('ours') or 0) > 0.5 * (s.get('frameMs') or 1e9)]
+    m = _metric('ours_ms_p95', _pct(ours, 95), 'ms', n=len(ours),
+                events=[{'t': s['t'], 'frameMs': s.get('frameMs'), 'ours': s.get('ours'), 'severity': s.get('ours', 0)}
+                        for s in ours_spikes])
+    m['p50'] = _pct(ours, 50)
+    m['tele_ms_p95'] = _pct(teleMs, 95)
+    m['spikes_ours'] = len(ours_spikes)
+    m['spikes_all'] = len(spikes)
+    return m
+
+
+def validity(tele):
+    """Is this run worth comparing? Low fps (unfocused window), auto mode on, too little ready time."""
+    hb = tele.hb
+    fps = [l.get('fps') or 0 for l in hb if (l.get('ready') or {}).get('ready')]
+    ready_s = sum(1 for l in hb if (l.get('ready') or {}).get('ready'))
+    low = sum(1 for f in fps if f < MIN_FPS)
+    reasons = []
+    if fps and low > 0.2 * len(fps):
+        reasons.append(f'fps under {MIN_FPS:.0f} for {100 * low / len(fps):.0f}% of the ready time (window unfocused?)')
+    if any(l.get('auto') for l in hb):
+        reasons.append('auto mode was on (caps moved during the run)')
+    if ready_s < 30:
+        reasons.append(f'only {ready_s} s of ready time')
+    errs = [l for l in tele.kind['err']]
+    if errs:
+        reasons.append(f'{len(errs)} telemetry errors, first: {errs[0].get("err")}')
+    return {'valid': not reasons, 'reasons': reasons, 'ready_s': ready_s,
+            'fps_p50': _pct(fps, 50), 'fps_p05': _pct(fps, 5), 'span_s': round(tele.span_s(), 1)}
+
+
+CHECKERS = [bounce, sky, dropin, spin, mismatch, weave, ai_moves, perf]
+
+
+def run_all(path_or_lines):
+    lines = path_or_lines if isinstance(path_or_lines, list) else load(path_or_lines)
+    tele = Tele(lines)
+    metrics = {}
+    for fn in CHECKERS:
+        m = fn(tele)
+        metrics[m['name']] = m
+    return {'validity': validity(tele), 'metrics': metrics,
+            'counts': {k: len(v) for k, v in tele.kind.items()}}
+
+
+# ------------------------------------------------------------------ baseline diff
+# a metric regresses when it is worse than the baseline by more than max(abs, rel * baseline)
+TOLERANCE = {
+    'lod1_bounce': (0.5, 0.5), 'lod1_off_road': (0.5, 0.5), 'swap_drop_in': (5.0, 0.5), 'swap_spin': (5.0, 0.5),
+    'swap_mismatch': (5.0, 0.5), 'weave': (0.5, 0.5), 'parked_cars_moving': (0, 0), 'ours_ms_p95': (0.2, 0.25),
+}
+
+
+def diff(result, baseline):
+    out = {}
+    for name, m in result['metrics'].items():
+        b = (baseline or {}).get('metrics', {}).get(name)
+        v, bv = m.get('value'), b and b.get('value')
+        if v is None or bv is None:
+            out[name] = {'status': 'no data' if v is None else 'new', 'value': v, 'baseline': bv}
+            continue
+        abs_t, rel_t = TOLERANCE.get(name, (0.0, 0.25))
+        tol = max(abs_t, rel_t * abs(bv))
+        worse = v - bv if m.get('better', 'lower') == 'lower' else bv - v
+        status = 'regressed' if worse > tol else ('improved' if worse < -tol else 'same')
+        out[name] = {'status': status, 'value': v, 'baseline': bv, 'tolerance': round(tol, 3)}
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument('run')
+    ap.add_argument('--baseline')
+    a = ap.parse_args(argv)
+    res = run_all(a.run)
+    if a.baseline:
+        bpath = a.baseline
+        base = None
+        rj = os.path.join(bpath, 'report.json') if os.path.isdir(bpath) else None
+        if rj and os.path.isfile(rj):
+            with open(rj, encoding='utf-8') as f:
+                base = json.load(f).get('checks')
+        res['diff'] = diff(res, base or run_all(bpath))
+    print(json.dumps(res, indent=1, default=str))
+
+
+if __name__ == '__main__':
+    main()

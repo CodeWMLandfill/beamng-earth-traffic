@@ -26,8 +26,9 @@ def runtime():
             sys.exit('lupa is not installed: pip install lupa')
     lua = lupa_mod.LuaRuntime(unpack_returned_tuples=True)
     ext = os.path.join(ROOT, 'mod', 'lua', 'ge', 'extensions').replace('\\', '/')
+    dev = os.path.join(ROOT, 'mod_dev', 'lua', 'ge', 'extensions').replace('\\', '/')   # the test harness
     tests = os.path.join(ROOT, 'tests', 'lua').replace('\\', '/')
-    lua.execute(f"package.path = '{ext}/?.lua;{tests}/?.lua;' .. package.path")
+    lua.execute(f"package.path = '{ext}/?.lua;{dev}/?.lua;{tests}/?.lua;' .. package.path")
     lua.execute(f"HW_ROOT = '{ROOT.replace(chr(92), '/')}'")
     lua.execute("require('stub')")
     return lua

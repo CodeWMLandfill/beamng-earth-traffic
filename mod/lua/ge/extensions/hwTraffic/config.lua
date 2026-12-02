@@ -3,6 +3,8 @@
 local M = {}
 
 M.VERSION = '0.7.2-test'
+M.seed = nil          -- fixed traffic seed (test harness); nil = from the clock
+M.GIT_SHA = nil       -- set by the test harness (tools/harness) to the installed commit
 
 -- Master switch. false = the mod does nothing at all: no corridor, no model, no swaps, no puppets or impostors, no
 -- debug window or overlays, and the game's own traffic is left alone. Saved in config.json, so it stays off across

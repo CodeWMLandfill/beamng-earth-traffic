@@ -1,0 +1,395 @@
+#!/usr/bin/env python3
+"""One command, no clicking: install the dev build into the TEST user folder, start BeamNG, run a suite through the
+file mailbox, collect the telemetry and logs, close the game, check the run and compare it with the baseline.
+
+    python tools/harness/run.py --suite smoke --asked          # Aidan asked for a run now
+    python tools/harness/run.py --suite i405-nightly           # nightly window only (03:00-07:00 Pacific)
+    python tools/harness/run.py --check runs/<id>              # re-check a finished run (also in the cloud)
+
+Settings live in tools/harness/local.json (not committed; see local.example.json). Exit codes: 0 pass,
+1 regressions or errors, 2 run invalid or crashed, 3 refused by a guard.
+
+Guards (the plan's safety rules):
+- runs only when asked (--asked) or inside the nightly window; at night only after 15 min without input;
+- never when BeamNG is already running (Aidan may be playing);
+- only ever installs into, and launches with, the separate test user folder, never the normal one.
+"""
+import argparse
+import datetime
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import traceback
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.dirname(HERE))
+
+from harness import checkers, report  # noqa: E402
+from harness.mailbox import HarnessError, Mailbox, find_harness_dir  # noqa: E402
+from harness.suites import SUITES  # noqa: E402
+
+DEFAULTS = {
+    'beamng_exe': r'C:\Program Files (x86)\Steam\steamapps\common\BeamNG.drive\BeamNG.drive.exe',
+    'user_root': r'C:\BeamNGTest',          # -userpath: the test user folder, never the normal one
+    'mods_dir': None,                       # default: found after the first start (<user_root>[/<version>]/mods)
+    'extra_args': [],
+    'earth_cmd': None,                      # command line that starts BeamNG.Earth with the test folder (probe M0)
+    'copy_from_user': ['settings/hwTraffic/corridors', 'settings/hwTraffic/us'],
+    'timezone': 'America/Los_Angeles',
+    'window': [3, 7],                       # nightly window, local hours [start, end)
+    'idle_min': 15,
+    'exe_names': ['BeamNG.drive.x64.exe', 'BeamNG.drive.exe', 'BeamNG.tech.x64.exe'],
+    'heartbeat_timeout_s': 60,
+    'start_timeout_s': 300,
+    'runs_dir': os.path.join(ROOT, 'runs'),
+}
+
+
+def load_config(path=None):
+    cfg = dict(DEFAULTS)
+    path = path or os.path.join(HERE, 'local.json')
+    if os.path.isfile(path):
+        with open(path, encoding='utf-8') as f:
+            cfg.update(json.load(f))
+    return cfg
+
+
+def normal_user_folder():
+    la = os.environ.get('LOCALAPPDATA')
+    return os.path.normcase(os.path.abspath(os.path.join(la, 'BeamNG'))) if la else None
+
+
+# ------------------------------------------------------------------ guards
+def local_hour(tz):
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.datetime.now(ZoneInfo(tz)).hour
+    except Exception:  # no tz database (Windows without tzdata): fall back to the PC's clock
+        return datetime.datetime.now().hour
+
+
+def in_window(cfg, hour=None):
+    h = local_hour(cfg['timezone']) if hour is None else hour
+    a, b = cfg['window']
+    if a == b:
+        return False   # an empty window: never
+    return a <= h < b if a < b else (h >= a or h < b)
+
+
+def idle_minutes():
+    """Minutes since the last keyboard or mouse input (Windows); None elsewhere."""
+    if os.name != 'nt':
+        return None
+    import ctypes
+
+    class LASTINPUTINFO(ctypes.Structure):
+        _fields_ = [('cbSize', ctypes.c_uint), ('dwTime', ctypes.c_uint)]
+    li = LASTINPUTINFO()
+    li.cbSize = ctypes.sizeof(li)
+    if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(li)):
+        return None
+    return (ctypes.windll.kernel32.GetTickCount() - li.dwTime) / 60000.0
+
+
+def game_running(cfg):
+    if os.name != 'nt':
+        return False
+    try:
+        out = subprocess.run(['tasklist', '/FO', 'CSV', '/NH'], capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    names = {n.lower() for n in cfg['exe_names']}
+    return any(line.split(',')[0].strip('"').lower() in names for line in out.splitlines())
+
+
+def check_guards(cfg, asked, attach):
+    """Returns a reason to refuse, or None."""
+    nf = normal_user_folder()
+    ur = os.path.normcase(os.path.abspath(cfg['user_root']))
+    if nf and (ur == nf or ur.startswith(nf + os.sep)):
+        return f'user_root {cfg["user_root"]} is inside the normal BeamNG user folder; use a separate test folder'
+    if not asked:
+        if not in_window(cfg):
+            return f'outside the nightly window {cfg["window"]} ({cfg["timezone"]}) and not asked (--asked)'
+        idle = idle_minutes()
+        if idle is not None and idle < cfg['idle_min']:
+            return f'the PC was used {idle:.0f} min ago (needs {cfg["idle_min"]} min idle at night)'
+    if not attach and game_running(cfg):
+        return 'BeamNG is already running (maybe Aidan is playing); not touching it'
+    return None
+
+
+# ------------------------------------------------------------------ install
+def git(*args):
+    try:
+        return subprocess.run(['git', '-C', ROOT] + list(args), capture_output=True, text=True, timeout=20).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ''
+
+
+def code_sha():
+    sha = git('rev-parse', '--short=10', 'HEAD') or 'nogit'
+    if git('status', '--porcelain', '--', 'mod', 'mod_dev'):
+        sha += 'd'   # uncommitted changes under mod/ or mod_dev/ (kept alphanumeric for the harness)
+    return sha
+
+
+def find_mods_dir(cfg):
+    if cfg.get('mods_dir'):
+        return cfg['mods_dir']
+    ur = cfg['user_root']
+    cands = [os.path.join(ur, 'mods')]
+    if os.path.isdir(ur):
+        cands += [os.path.join(ur, d, 'mods') for d in sorted(os.listdir(ur)) if os.path.isdir(os.path.join(ur, d, 'mods'))]
+    for c in cands[1:] + cands[:1]:
+        if os.path.isdir(c):
+            return c
+    return os.path.join(ur, 'mods')
+
+
+def install(cfg, sha, log):
+    """Copies mod/ and mod_dev/ as unpacked mods into the TEST user folder (never anywhere else)."""
+    mods = find_mods_dir(cfg)
+    for name, src in (('hwTraffic', os.path.join(ROOT, 'mod')), ('hwTrafficDev', os.path.join(ROOT, 'mod_dev'))):
+        dst = os.path.join(mods, 'unpacked', name)
+        if os.path.isdir(dst):
+            shutil.rmtree(dst)
+        shutil.copytree(src, dst, ignore=shutil.ignore_patterns('*.pyc', '__pycache__', '.*'))
+        log(f'installed {name} -> {dst}')
+    # the sha of the installed code, read back by the harness (/hwTraffic_build.txt in the game's file system)
+    with open(os.path.join(mods, 'unpacked', 'hwTraffic', 'hwTraffic_build.txt'), 'w') as f:
+        f.write(sha)
+    # road data from the normal user folder, read only (the zips never ship it)
+    la = os.environ.get('LOCALAPPDATA')
+    if la:
+        src_user = os.path.join(la, 'BeamNG', 'BeamNG.drive', 'current')
+        base = os.path.dirname(mods)
+        for rel in cfg.get('copy_from_user') or []:
+            s, d = os.path.join(src_user, rel), os.path.join(base, rel)
+            if os.path.isdir(s) and not os.path.isdir(d):
+                shutil.copytree(s, d)
+                log(f'copied {rel} from the normal user folder (read only)')
+    return mods
+
+
+def launch(cfg, earth, log):
+    if earth:
+        if not cfg.get('earth_cmd'):
+            raise HarnessError('this suite needs BeamNG.Earth: set earth_cmd in local.json (see docs/HARNESS.md)')
+        cmd = [a.replace('{user_root}', cfg['user_root']) for a in cfg['earth_cmd']]
+    else:
+        cmd = [cfg['beamng_exe'], '-userpath', cfg['user_root']] + list(cfg.get('extra_args') or [])
+    log('launch: ' + ' '.join(cmd))
+    return subprocess.Popen(cmd, cwd=os.path.dirname(cmd[0]) or None)
+
+
+def kill_game(cfg, proc, log):
+    if proc and proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(20)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    if os.name == 'nt':   # the launcher may have started the x64 exe as a child
+        for n in cfg['exe_names']:
+            subprocess.run(['taskkill', '/F', '/IM', n], capture_output=True)
+    log('game closed')
+
+
+# ------------------------------------------------------------------ the run
+class Runner:
+    def __init__(self, cfg, suite_name, out_dir, log):
+        self.cfg, self.suite_name, self.out, self.log = cfg, suite_name, out_dir, log
+        self.saved = {}
+        self.steps = []
+        self.proc = None
+        self.mb = None
+
+    def alive(self):
+        return self.proc is None or self.proc.poll() is None
+
+    def watch(self, seconds, until=None):
+        """Waits up to `seconds`; raises if the game died or stopped beating. until(hb) -> True ends early."""
+        t_end = time.time() + seconds
+        while time.time() < t_end:
+            if not self.alive():
+                raise HarnessError(f'game exited (code {self.proc.returncode})')
+            hb = self.mb.heartbeat()
+            if hb is None or hb.get('run') != self.mb.run_id or hb['_age_s'] > self.cfg['heartbeat_timeout_s']:
+                age = hb and hb['_age_s']
+                if age is not None and age > self.cfg['heartbeat_timeout_s']:
+                    raise HarnessError(f'heartbeat stopped {age:.0f} s ago (game hung?)')
+            elif until and until(hb):
+                return hb
+            time.sleep(1)
+        if until:
+            raise HarnessError(f'timed out after {seconds} s')
+        return None
+
+    def step(self, i, st):
+        rec = {'i': i, 'step': {k: v for k, v in st.items() if k != 'code'}, 't0': time.time()}
+        try:
+            if 'do' in st:
+                args = {k: v for k, v in st.items() if k not in ('do', 'save', 'may_fail', 'timeout', 'args_from')}
+                if st.get('args_from'):
+                    src = (self.saved.get(st['args_from']) or {}).get('result')
+                    if not isinstance(src, dict):
+                        raise HarnessError(f'no result saved as {st["args_from"]}')
+                    args.update(src)
+                r = self.mb.send(st['do'], timeout=st.get('timeout', 30), **args)
+                rec['reply'] = r
+                if st.get('save'):
+                    self.saved[st['save']] = r
+                if not r.get('ok') and not st.get('may_fail'):
+                    raise HarnessError(f'{st["do"]} failed: {r.get("err") or r.get("result") or r}')
+            elif 'wait' in st:
+                w = st['wait']
+                checks = {
+                    'player': lambda hb: hb.get('player') and hb.get('level'),
+                    'level': lambda hb: bool(hb.get('level')),
+                    'ready': lambda hb: (hb.get('ready') or {}).get('ready'),
+                    'probe_done': lambda hb: not hb.get('probe'),
+                }
+                rec['hb'] = self.watch(st.get('timeout', 120), checks[w])
+            elif 'sleep' in st:
+                self.watch(st['sleep'])
+            elif 'mark' in st:
+                self.mb.send('mark', name=st['mark'])
+        finally:
+            rec['dt'] = round(time.time() - rec['t0'], 1)
+            self.steps.append(rec)
+            self.log(f'  step {i}: {json.dumps(rec["step"])[:100]} ({rec["dt"]} s)'
+                     + (f' -> {json.dumps(rec.get("reply"))[:200]}' if rec.get('reply') else ''))
+
+
+def collect(cfg, mb, out_dir, log_offsets, log):
+    """Copies the run's telemetry and the new part of the mod's logs and beamng.log into the run folder."""
+    if mb and os.path.isdir(mb.run_dir):
+        for f in os.listdir(mb.run_dir):
+            shutil.copy2(os.path.join(mb.run_dir, f), os.path.join(out_dir, f))
+    base = os.path.dirname(os.path.dirname(os.path.dirname(mb.dir))) if mb else None
+    if not base:
+        return
+    for rel, off in log_offsets.items():
+        p = os.path.join(base, rel)
+        if os.path.isfile(p):
+            with open(p, 'rb') as f:
+                f.seek(off if os.path.getsize(p) >= off else 0)
+                data = f.read()
+            with open(os.path.join(out_dir, os.path.basename(rel)), 'wb') as f:
+                f.write(data)
+
+
+def log_offsets_now(hdir):
+    base = os.path.dirname(os.path.dirname(os.path.dirname(hdir)))
+    out = {}
+    for rel in ('settings/hwTraffic/logs/log.jsonl', 'settings/hwTraffic/logs/events.jsonl', 'beamng.log'):
+        p = os.path.join(base, rel)
+        out[rel] = os.path.getsize(p) if os.path.isfile(p) else 0
+    return out
+
+
+def run_suite(cfg, suite_name, asked=False, attach=False, keep_game=False, baseline=None):
+    suite = SUITES[suite_name]
+    run_id = datetime.datetime.now().strftime('%Y%m%d_%H%M%S') + '_' + suite_name.replace('-', '')
+    out_dir = os.path.join(cfg['runs_dir'], run_id)
+    os.makedirs(out_dir, exist_ok=True)
+    logf = open(os.path.join(out_dir, 'runner.log'), 'w', encoding='utf-8')
+
+    def log(msg):
+        line = f'{time.strftime("%H:%M:%S")} {msg}'
+        print(line, flush=True)
+        logf.write(line + '\n')
+        logf.flush()
+
+    meta = {'run': run_id, 'suite': suite_name, 'sha': code_sha(), 'branch': git('rev-parse', '--abbrev-ref', 'HEAD'),
+            'started': datetime.datetime.now().isoformat(timespec='seconds'), 'asked': asked}
+    refuse = check_guards(cfg, asked, attach)
+    if refuse:
+        log('refused: ' + refuse)
+        meta['refused'] = refuse
+        report.write(out_dir, meta, None, None, steps=[])
+        logf.close()
+        return report.REFUSED, out_dir
+    r = Runner(cfg, suite_name, out_dir, log)
+    crashed = None
+    offsets = {}
+    try:
+        install(cfg, meta['sha'], log)
+        if not attach:
+            r.proc = launch(cfg, suite.get('earth'), log)
+        hdir = find_harness_dir(cfg['user_root'], timeout=cfg['start_timeout_s'])
+        if not hdir:
+            raise HarnessError(f'the harness did not start within {cfg["start_timeout_s"]} s (hello.json not found '
+                               f'under {cfg["user_root"]}): mod not loaded?')
+        offsets = log_offsets_now(hdir)
+        r.mb = Mailbox(hdir, run_id)
+        hb = r.mb.wait_heartbeat(timeout=60)
+        meta.update({'version': hb.get('version'), 'harness_sha': hb.get('sha')})
+        if hb.get('sha') and hb.get('sha') != meta['sha']:
+            raise HarnessError(f'the game runs {hb.get("sha")}, not the installed {meta["sha"]} (stale code)')
+        for i, st in enumerate(suite['steps']):
+            r.step(i, st)
+        log('suite done')
+    except Exception as e:  # noqa: BLE001 - every failure ends the run cleanly and is reported
+        crashed = f'{type(e).__name__}: {e}'
+        log('RUN FAILED: ' + crashed)
+        log(traceback.format_exc())
+    finally:
+        if r.mb:
+            try:
+                r.mb.send('record', on=False, timeout=5)
+            except Exception:  # noqa: BLE001
+                pass
+            final_hb = r.mb.heartbeat()
+            meta['final_heartbeat'] = final_hb
+            collect(cfg, r.mb, out_dir, offsets, log)
+            r.mb.close()
+        if not keep_game and not attach:
+            kill_game(cfg, r.proc, log)
+        logf.close()
+    meta['crashed'] = crashed
+    checks = None
+    if os.path.isfile(os.path.join(out_dir, 'tele.jsonl')):
+        checks = checkers.run_all(os.path.join(out_dir, 'tele.jsonl'))
+    base = report.find_baseline(cfg['runs_dir'], suite_name, exclude=run_id) if baseline == 'auto' else \
+        (report.read(baseline) if baseline else None)
+    code = report.write(out_dir, meta, checks, base, steps=r.steps)
+    return code, out_dir
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description='hwTraffic in-game test runner (docs/HARNESS.md)')
+    ap.add_argument('--suite', choices=sorted(SUITES))
+    ap.add_argument('--asked', action='store_true', help='Aidan asked for this run now (skips the nightly window)')
+    ap.add_argument('--attach', action='store_true', help='use the game the harness already runs (no launch/close)')
+    ap.add_argument('--keep-game', action='store_true', help='leave the game running after the suite')
+    ap.add_argument('--baseline', default='auto', help="run dir to compare with, 'auto' (last valid run of the suite) "
+                    "or 'none'")
+    ap.add_argument('--check', metavar='RUN_DIR', help='only re-check a finished run folder')
+    ap.add_argument('--config', help='settings file (default tools/harness/local.json)')
+    a = ap.parse_args(argv)
+    cfg = load_config(a.config)
+    baseline = None if a.baseline == 'none' else a.baseline
+    if a.check:
+        meta = report.read_meta(a.check)
+        checks = checkers.run_all(os.path.join(a.check, 'tele.jsonl'))
+        base = report.find_baseline(os.path.dirname(os.path.abspath(a.check)), meta.get('suite'),
+                                    exclude=os.path.basename(os.path.abspath(a.check))) if baseline == 'auto' else \
+            (report.read(baseline) if baseline else None)
+        code = report.write(a.check, meta, checks, base, steps=meta.get('steps'))
+        print(open(os.path.join(a.check, 'report.md'), encoding='utf-8').read())
+        sys.exit(code)
+    if not a.suite:
+        ap.error('--suite or --check is required')
+    code, out = run_suite(cfg, a.suite, asked=a.asked, attach=a.attach, keep_game=a.keep_game, baseline=baseline)
+    print(open(os.path.join(out, 'report.md'), encoding='utf-8').read())
+    sys.exit(code)
+
+
+if __name__ == '__main__':
+    main()

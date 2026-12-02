@@ -179,6 +179,10 @@ and the overlays (`tiers` colours: green real, blue puppet, grey model only).
 
 ## Trying a fix in the game
 
+Prefer the automated harness (docs/HARNESS.md): `python tools/harness/run.py --suite smoke --asked` installs the
+code into a separate test user folder, runs the game with nobody at the PC and writes a report from raw telemetry.
+Only run it when the user asked, or nightly 03:00-07:00 Pacific. By hand:
+
 1. Copy `mod\*` into `$M` (overwrite).
 2. In the game press `Ctrl+L` to reload all Lua, or reload the level.
 3. Reproduce with the debug window (Scenarios tab helps), then send the user the logs you need.

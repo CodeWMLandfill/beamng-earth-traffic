@@ -135,6 +135,8 @@ function Obj:updateInstanceRenderData() end
 function Obj:addObject(o) end
 function Obj:delete() E.objects[self.id] = nil end
 function Obj:getID() return self.id end
+function Obj:getPosition() return self.pos and vec3(self.pos) or vec3(0, 0, 0) end
+function Obj:getCount() local n = 0; for _ in pairs(E.objects) do n = n + 1 end; return n end
 function Obj:getWorldBox() return { getExtents = function() return vec3(4, 2, 1.5) end } end
 function Obj:setScale(s) self.scale = s end
 scenetree = {
