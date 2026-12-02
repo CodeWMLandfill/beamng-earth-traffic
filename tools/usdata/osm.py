@@ -30,7 +30,7 @@ way["highway"~"^({hw})$"](area.a);
 out body;"""
 
 
-def load_overpass(state, trunk=False, cache_dir=None):
+def load_overpass(state, trunk=False, cache_dir=None, quiet_fail=False):
     cache = os.path.join(cache_dir, f'osm_{state}{"_trunk" if trunk else ""}.json') if cache_dir else None
     if cache and os.path.exists(cache):
         print(f'  OSM {state}: using {cache}')
@@ -52,13 +52,117 @@ def load_overpass(state, trunk=False, cache_dir=None):
         except NetError as e:
             errors.append(f'{host}: {e}')
             print(f'  {host} failed ({e})')
+    if quiet_fail:
+        raise NetError('; '.join(errors))
     raise NetError(f'could not download {STATES[state][1]} from any Overpass server:\n    ' + '\n    '.join(errors) +
                    '\n  Use a Geofabrik extract instead: download '
                    f'https://download.geofabrik.de/north-america/us/{STATES[state][1].lower().replace(" ", "-")}-latest.osm.pbf'
                    '\n  then: pip install osmium, and run again with --osm-pbf <that file>')
 
 
+def tile_cells(sections, step=0.5):
+    """The step-degree cells any HPMS section passes through: where a state's freeways are."""
+    import math
+    cells = set()
+    for sec in sections:
+        for part in sec['parts']:
+            for lat, lon in part:
+                cells.add((math.floor(lat / step), math.floor(lon / step)))
+    return sorted(cells)
+
+
+def tile_query(cell, step=0.5, trunk=False):
+    hw = 'motorway|motorway_link' + ('|trunk|trunk_link' if trunk else '')
+    s, w = cell[0] * step, cell[1] * step
+    return f'[out:json][timeout:180];way["highway"~"^({hw})$"]({s},{w},{s + step},{w + step});(._;>;);out body;'
+
+
+def load_overpass_tiles(state, cells, trunk=False, cache_dir=None, step=0.5, rounds=12, workers=3):
+    """The state's motorways as many small bounding-box queries (cells from tile_cells), spread over the mirrors and
+    retried for a while: busy mirrors answer small queries when the one big area query keeps timing out. Each tile is
+    cached, so a stopped run picks up where it left off. Ways from over the state line come too; the caller trims them."""
+    import concurrent.futures
+    import time
+    tdir = os.path.join(cache_dir or '.', f'osm_tiles_{state}{"_trunk" if trunk else ""}')
+    os.makedirs(tdir, exist_ok=True)
+
+    def fetch(cell):
+        path = os.path.join(tdir, f'{cell[0]}_{cell[1]}.json')
+        if os.path.exists(path):
+            return cell, True
+        q = 'data=' + urllib.parse.quote(tile_query(cell, step, trunk))
+        for k in range(rounds * len(OVERPASS_MIRRORS)):
+            url = OVERPASS_MIRRORS[(k + cell[1]) % len(OVERPASS_MIRRORS)]
+            try:
+                data = http_json(url, q, tries=1, timeout=240)
+                if 'error' in str(data.get('remark', '')).lower():
+                    raise NetError(data['remark'][:80])
+                with open(path + '.tmp', 'w') as f:
+                    json.dump(data, f)
+                os.replace(path + '.tmp', path)
+                return cell, True
+            except NetError:
+                time.sleep(10)
+        return cell, False
+
+    print(f'  OSM {state}: {len(cells)} tiles of {step} degrees from the Overpass mirrors (slow when they are busy)')
+    done = failed = 0
+    with concurrent.futures.ThreadPoolExecutor(workers) as ex:
+        for cell, ok in ex.map(fetch, cells):
+            done += ok
+            failed += not ok
+            print(f'  OSM {state}: tile {cell} {"ok" if ok else "FAILED"} ({done + failed}/{len(cells)})')
+    if failed:
+        raise NetError(f'{failed} of {len(cells)} OSM tiles could not be downloaded; run again to retry them '
+                       f'(the {done} that came are cached in {tdir})')
+    return load_json([os.path.join(tdir, f'{c[0]}_{c[1]}.json') for c in cells])
+
+
+def near_sections(nodes, ways, sections, pad_m=150):
+    """Trims tiles to the state's own roads: a motorway way stays when one of its nodes is within pad_m of an HPMS
+    section's line (sections are the state's, so roads over the state line drop out at the border); a link stays
+    when it is that close too or joins a way that stayed (ramps can sit away from the HPMS centre line)."""
+    import math
+    step = pad_m / 111000.0
+    grid = set()
+    for sec in sections:
+        for part in sec['parts']:
+            for a, b in zip(part, part[1:] or part):
+                n = max(1, int(dist_m(a, b) / (pad_m / 2)))
+                for k in range(n + 1):
+                    la, lo = a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n
+                    grid.add((math.floor(la / step), math.floor(lo / step / 1.5)))
+
+    def near(nid):
+        p = nodes.get(nid)
+        if not p:
+            return False
+        i, j = math.floor(p[0] / step), math.floor(p[1] / step / 1.5)
+        return any((i + di, j + dj) in grid for di in (-1, 0, 1) for dj in (-1, 0, 1))
+
+    keep = {w['id'] for w in ways if any(near(n) for n in w['nodes'])}
+    links = [w for w in ways if w['id'] not in keep and w['tags'].get('highway', '').endswith('_link')]
+    for _ in range(4):   # chains of link pieces
+        kept_nodes = {n for w in ways if w['id'] in keep for n in (w['nodes'][0], w['nodes'][-1])}
+        grew = [w for w in links if w['id'] not in keep and (w['nodes'][0] in kept_nodes or w['nodes'][-1] in kept_nodes)]
+        if not grew:
+            break
+        keep.update(w['id'] for w in grew)
+    return nodes, [w for w in ways if w['id'] in keep]
+
+
 def load_json(path):
+    """A saved Overpass answer, or a list of them (tiles), merged."""
+    if isinstance(path, (list, tuple)):
+        nodes, ways, seen = {}, [], set()
+        for p in path:
+            n, w = load_json(p)
+            nodes.update(n)
+            for x in w:
+                if x['id'] not in seen:
+                    seen.add(x['id'])
+                    ways.append(x)
+        return nodes, ways
     with open(path, encoding='utf-8-sig') as f:
         return index(json.load(f))
 

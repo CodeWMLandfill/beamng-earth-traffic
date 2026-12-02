@@ -39,7 +39,7 @@ ALIASES = {
     'k_factor': ('k_factor',),
     'su': ('aadt_single_unit', 'aadt_singl'),
     'comb': ('aadt_combination', 'aadt_combi'),
-    'state': ('state_code', 'state_cod', 'statefp'),
+    'state': ('stateid', 'state_code', 'state_cod', 'statefp'),
 }
 
 
@@ -241,7 +241,7 @@ def download_state(state, classes, year=2024, cache_dir=None, page=20000):
         with open(cache, encoding='utf-8') as f:
             return read_geojson(json.load(f))
     fips = STATES[state][0]
-    where = f"state_code={fips} AND f_system in({','.join(str(c) for c in classes)})"
+    where = f"stateid={fips} AND f_system in({','.join(str(c) for c in classes)})"
     feats, off = [], 0
     while True:
         q = urllib.parse.urlencode({'$where': where, '$limit': page, '$offset': off, '$order': ':id'})

@@ -12,11 +12,14 @@ A profile is the station's mean volume per day type and hour divided by its AADT
 so weekends come out lower than weekdays, as in reality. Profiles are averaged per state, road class and area type
 (rural / urban), and per class nationally as the fallback.
 """
+import concurrent.futures
 import io
+import json
 import os
+import urllib.parse
 import zipfile
 
-from .common import FIPS_TO_STATE
+from .common import FIPS_TO_STATE, STATES, NetError, http_json
 
 DAYTYPES = ('weekday', 'saturday', 'sunday')
 WEIGHTS = {'weekday': 5 / 7, 'saturday': 1 / 7, 'sunday': 1 / 7}
@@ -246,3 +249,92 @@ def read_stations(paths):
             out[key] = (la, lo)
     print(f'  TMAS: {len(out)} station locations')
     return out
+
+
+# ------------------------------------------------------------------ download through data.transportation.gov
+# "Travel Monitoring Analysis System (TMAS) Traffic Volume <year>" datasets: one row per station, direction, lane,
+# day and hour (columns state_cd, fsystem_cd, rural_urban, station_id, direction, lane, month, day, day_of_week,
+# hours "08:00", veh_count). FHWA's own TMAS page (highways.dot.gov) refuses many cloud and VPN addresses; this
+# mirror does not. It has no station locations, so it gives the state profiles, not per-station grade-A runs.
+API_DATASETS = {2023: 'kv7k-jsg5', 2022: 'ytjj-yht4', 2021: '9fns-puia'}
+API = 'https://data.transportation.gov/resource/{id}.json'
+
+
+def _soql(ds, select, where, group, page=50000):
+    rows, off = [], 0
+    while True:
+        q = urllib.parse.urlencode({'$select': select, '$where': where, '$group': group, '$order': group,
+                                    '$limit': page, '$offset': off})
+        got = http_json(API.format(id=ds) + '?' + q, timeout=600, tries=5, backoff=(10, 30, 60, 120))
+        rows.extend(got)
+        if len(got) < page:
+            return rows
+        off += page
+
+
+def download_state_volumes(state, year=2023, cache_dir=None):
+    """The state's TMAS volumes from data.transportation.gov, summed over lanes and aggregated server-side into the
+    same per station-direction accumulators read_volumes builds (lane key 0). Cached as JSON."""
+    ds = API_DATASETS.get(year)
+    if not ds:
+        raise NetError(f'no TMAS dataset id known for {year} (known: {sorted(API_DATASETS)})')
+    cache = os.path.join(cache_dir, f'tmas_{year}_{state}.json') if cache_dir else None
+    if cache and os.path.exists(cache):
+        print(f'  TMAS {state}: using {cache}')
+        with open(cache, encoding='utf-8') as f:
+            hourly, days = json.load(f)
+    else:
+        fips = STATES[state][0]
+        # a state-wide group-by is too slow for the server (minutes, then nothing): list the stations from a thin
+        # slice (the 15th of each month at noon), then ask per station, which the server answers in seconds
+        sids = sorted({r['station_id'] for r in _soql(ds, 'station_id,count(*) as n',
+                                                      f"state_cd='{fips}' AND day='15' AND hours='12:00'",
+                                                      'station_id')})
+        print(f'  TMAS {state} {year}: {len(sids)} stations')
+
+        def one(sid):
+            where = f"state_cd='{fips}' AND station_id='{sid}'"
+            return (_soql(ds, 'station_id,direction,fsystem_cd,rural_urban,month,day_of_week,hours,'
+                              'sum(veh_count) as v', where,
+                          'station_id,direction,fsystem_cd,rural_urban,month,day_of_week,hours'),
+                    _soql(ds, 'station_id,direction,month,day_of_week,count(distinct day) as nd', where,
+                          'station_id,direction,month,day_of_week'))
+
+        hourly, days = [], []
+        with concurrent.futures.ThreadPoolExecutor(4) as ex:
+            for k, (h, d) in enumerate(ex.map(one, sids)):
+                hourly += h
+                days += d
+                if (k + 1) % 25 == 0:
+                    print(f'  TMAS {state} {year}: {k + 1}/{len(sids)} stations')
+        if cache:
+            os.makedirs(cache_dir, exist_ok=True)
+            with open(cache, 'w', encoding='utf-8') as f:
+                json.dump([hourly, days], f)
+    nd = {(r['station_id'], r['direction'], r['month'], r['day_of_week']): int(r['nd']) for r in days}
+    acc = {}
+    for r in hourly:
+        sid = r['station_id'].strip().lstrip('0') or '0'
+        key = (state, sid, _int(r['direction']) or 0, 0)
+        a = acc.get(key)
+        if a is None:
+            a = acc[key] = Acc()
+            a.years.add(year)
+            a.cls = _int(r.get('fsystem_cd') or '') or None
+            a.urban = {'U': True, 'R': False}.get((r.get('rural_urban') or '').strip().upper())
+        h = _int((r.get('hours') or '').split(':')[0])
+        dow, m = _int(r['day_of_week']), _int(r['month'])
+        if h is None or not 0 <= h < 24 or dow is None or not 1 <= dow <= 7 or m is None or not 1 <= m <= 12:
+            continue
+        a.sums[daytype(dow)][h] += float(r['v'])
+        a.msum[m - 1] += float(r['v'])
+    # day counts once per (station, direction, month, day of week)
+    for (sid0, d, m, dow), n in nd.items():
+        key = (state, sid0.strip().lstrip('0') or '0', _int(d) or 0, 0)
+        a = acc.get(key)
+        if a is None:
+            continue
+        a.days[daytype(_int(dow))] += n
+        a.mdays[_int(m) - 1] += n
+    print(f'  TMAS {state}: {len(acc)} station-directions from data.transportation.gov ({year})')
+    return acc
