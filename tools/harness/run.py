@@ -261,6 +261,9 @@ class Runner:
     def watch(self, seconds, until=None):
         """Waits up to `seconds`; raises if the game died or stopped beating. until(hb) -> True ends early."""
         t_end = time.time() + seconds
+        # a condition is checked 4x a second (the game writes a heartbeat every second, so a 1 s sleep here lost up
+        # to a second per wait on top); a plain sleep never runs past its end
+        tick = 0.25 if until else 1.0
         while time.time() < t_end:
             if not self.alive():
                 raise HarnessError(f'game exited (code {self.proc.returncode})')
@@ -271,7 +274,7 @@ class Runner:
                     raise HarnessError(f'heartbeat stopped {age:.0f} s ago (game hung?)')
             elif until and until(hb):
                 return hb
-            time.sleep(1)
+            time.sleep(max(0.0, min(tick, t_end - time.time())))
         if until:
             raise HarnessError(f'timed out after {seconds} s')
         return None
@@ -302,9 +305,15 @@ class Runner:
                     'ready': lambda hb: (hb.get('ready') or {}).get('ready'),
                     # only a heartbeat written after the last command counts: an older one does not show the
                     # probe just started (runs 20261202_171811 / _172041_probes: results read while 'running...')
-                    'probe_done': lambda hb: (hb.get('seq') or 0) >= getattr(self, 'last_seq', 0) and not hb.get('probe'),
+                    'probe_done': lambda hb: not hb.get('probe'),
                 }
-                rec['hb'] = self.watch(st.get('timeout', 120), checks[w])
+                # every wait: only a heartbeat written after the last command counts, so a wait right after a
+                # command that changes the state (unloadCorridor, teleport, level load) never passes on the heartbeat
+                # from before it (this replaces the fixed 5 s sleep after US_LOAD)
+                last = getattr(self, 'last_seq', 0)
+                check = checks[w]
+                rec['hb'] = self.watch(st.get('timeout', 120),
+                                       lambda hb: (hb.get('seq') or 0) >= last and check(hb))
             elif 'poll' in st:
                 # {'poll': lua code, 'every': s, 'max_s': s, 'save': name}: runs the chunk every `every` seconds until
                 # its result has done == true (fails after max_s); the last reply is saved, with the time it took
@@ -441,6 +450,14 @@ def run_suite(cfg, suite_name, asked=False, attach=False, keep_game=False, basel
     return code, out_dir
 
 
+def group_by_game(names):
+    """A batch in one launch per game: the suites of the game named first, then the other's, each in the order given
+    (a, earth1, b, earth2 ran 4 launches, about 1-1.5 min each; now 2)."""
+    first = bool(SUITES[names[0]].get('earth')) if names else False
+    return [n for n in names if bool(SUITES[n].get('earth')) == first] + \
+        [n for n in names if bool(SUITES[n].get('earth')) != first]
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description='hwTraffic in-game test runner (docs/HARNESS.md)')
     ap.add_argument('--suite', help='a suite, or several separated by commas: one game launch for all of them '
@@ -449,6 +466,8 @@ def main(argv=None):
                     'is quick: half length')
     ap.add_argument('--fresh-lod1', action='store_true', help='clear the LOD 1 cache even if the builder code did not '
                     'change')
+    ap.add_argument('--keep-order', action='store_true', help='run a batch in the order given (default: suites '
+                    'that need the same game run together, so a mixed batch starts each game once)')
     ap.add_argument('--asked', action='store_true', help='Aidan asked for this run now (skips the nightly window)')
     ap.add_argument('--attach', action='store_true', help='use the game the harness already runs (no launch/close)')
     ap.add_argument('--keep-game', action='store_true', help='leave the game running after the suite')
@@ -478,6 +497,8 @@ def main(argv=None):
     bad = [n for n in names if n not in SUITES]
     if bad:
         ap.error('unknown suite(s): ' + ', '.join(bad))
+    if not a.keep_order:
+        names = group_by_game(names)
     worst = 0
     for k, name in enumerate(names):
         last = k == len(names) - 1

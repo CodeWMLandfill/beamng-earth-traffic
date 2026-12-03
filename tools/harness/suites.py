@@ -89,8 +89,9 @@ def stock_start(level=LEVEL_WCUSA):
 # all-US data runs (us=True): the corridor the game had loaded before the teleport (the start spot's road) must not
 # count as the corridor here (audit-i90 2026-12-03 audited Kirkland): it is unloaded after the teleport, and the mod's
 # own autoLoad then tries the road under the player every 3 s until Earth has loaded the ground and finds it
-US_LOAD = [{'do': 'lua', 'code': "if hwTraffic_main then hwTraffic_main.unloadCorridor() end return true", 'timeout': 10},
-           {'sleep': 5}]
+# (unloadCorridor clears S.W at once, and run.py's waits take only a heartbeat written after the last command, so the
+# 'corridor' wait after this cannot pass on the old corridor: the fixed 5 s sleep that was here is gone)
+US_LOAD = [{'do': 'lua', 'code': "if hwTraffic_main then hwTraffic_main.unloadCorridor() end return true", 'timeout': 10}]
 
 
 EARTH_HERE = """
@@ -126,7 +127,7 @@ def earth_start(lat=47.6075, lon=-122.1880, s='here', cw=None, hour=None, us=Fal
         # the place loads and the player is set down: was a fixed 60 s, now polled (the car near the spot, ground
         # under it, then 5 s to settle)
         {'sleep': 8},
-        {'poll': EARTH_HERE % (lat, lon), 'every': 3, 'max_s': 120, 'save': 'earth_here'},
+        {'poll': EARTH_HERE % (lat, lon), 'every': 1, 'max_s': 120, 'save': 'earth_here'},
         {'sleep': 5},
         # the all-US data if installed, else the mod loads the I-405 pack by itself (autoLoad). The Bellevue
         # point is beside the freeway, not on it (probe 2026-12-02: corridor loaded, onCorridor false), so
@@ -305,6 +306,12 @@ SUITES = {
 # (his config.json). Each phase gets PERF_SETTLE_S before its mark so the switch's own hitch is not counted.
 PERF_PHASE_S = 45 if QUICK else 90
 PERF_SETTLE_S = 8
+
+
+def _q(s):
+    """A phase length a suite sets itself, halved in QUICK like the default ones (not under 45 s: at about 100 fps
+    that is still 4500 frames a phase; the A / B repeats of each suite show the drift)."""
+    return max(45, s // 2) if QUICK else s
 _AIDAN = {'preset': 'Medium', 't': {'debugMode': True, 'showUI': True, 'showOverlays': True, 'nearTier': True}}
 PERF_PHASES = [
     ('aidan', _AIDAN),
@@ -335,7 +342,7 @@ WAIT_WARM = {'do': 'lua', 'timeout': 10, 'code':
              "return { build = nb and nb.busy() or false, pool = f and f.state, stats = nb and nb.stats }"}
 # was 40 + 20 s fixed: now polled until the pool is full and the LOD 0 builder idle (at least 15 s, at most 120 s)
 _WARM_DONE = WAIT_WARM['code'].replace('return {', 'return { done = (f and f.state == "ready" or false) and not (nb and nb.busy()), ', 1)
-_WARM = [{'sleep': 15}, {'poll': _WARM_DONE, 'every': 3, 'max_s': 120, 'save': 'warm'}]
+_WARM = [{'sleep': 15}, {'poll': _WARM_DONE, 'every': 1, 'max_s': 120, 'save': 'warm'}]
 
 # 0.9 LOD 1 made from LOD 0, and fades between LODs (tools/harness/lod1_check.lua, criteria in its header). Contrarian
 # pass 2026-12-03 folded in: the cache is deleted first (else old files are judged and the builder never runs), the
@@ -392,7 +399,7 @@ SUITES['lod1'] = {
         {'sleep': 40},
         {'do': 'lua', 'code': _LOD1_CHECK, 'save': 'lod1_check_0', 'timeout': 30},
         # LOD 1 jobs start after every LOD 0 job: about 4 s of Lua per config, 15-20 configs
-        {'poll': _LOD1_BUILT, 'every': 5, 'max_s': 600, 'save': 'lod1_built'},
+        {'poll': _LOD1_BUILT, 'every': 2, 'max_s': 600, 'save': 'lod1_built'},
         {'do': 'config', 'v': {'lod1BuildMs': 3}},
         {'do': 'record', 'on': True, 'near_m': 400, 'nearHz': 10, 'farHz': 1},
         {'mark': 'rec_start'},
@@ -430,14 +437,14 @@ SUITES['lod1'] = {
         {'do': 'lua', 'code': _LOD1_CHECK, 'save': 'lod1_check_2', 'timeout': 30},
         {'do': 'record', 'on': False},
         # perf: the builder must be idle, else its slices are in the numbers
-        {'poll': _LOD1_IDLE, 'every': 5, 'max_s': 300, 'save': 'lod1_idle'},
+        {'poll': _LOD1_IDLE, 'every': 2, 'max_s': 300, 'save': 'lod1_idle'},
     ] + perf_phases([
         ('lod1_on', {'t': {'lod1FromNear': True, 'fadeMode': 'auto'}}),
         ('lod1_off', {'t': {'lod1FromNear': False}}),
         ('lod1_on_b', {'t': {'lod1FromNear': True}}),
         ('fades_off', {'t': {'fadeMode': 'off'}}),
         ('fades_on_b', {'t': {'fadeMode': 'auto'}}),
-    ], phase_s=90, mod_off=False),
+    ], phase_s=PERF_PHASE_S, mod_off=False),
 }
 
 SUITES['perf-parked'] = {
@@ -472,7 +479,7 @@ SUITES['perf-i405-drive'] = {
         {'do': 'teleport', 's': 'here', 'lane': 1, 'ahead': 50},
         {'do': 'drive', 'mode': 'traffic', 'speed_kmh': 100},
         {'sleep': 10},
-    ] + perf_phases(phase_s=60, mod_off=False) + [{'do': 'drive', 'mode': 'stop'}],
+    ] + perf_phases(phase_s=_q(60), mod_off=False) + [{'do': 'drive', 'mode': 'stop'}],
 }
 
 
@@ -491,7 +498,7 @@ POOL_STATS = ("local r = package.loaded['hwTraffic/real']; local f = package.loa
               "relooks = nm and nm.stats.relooks, tiers = T and T.stats }")
 
 
-def pool_phases(sizes=(24, 12, 17, 24), phase_s=180):
+def pool_phases(sizes=(24, 12, 17, 24), phase_s=_q(180)):
     steps = [{'do': 'config', **_AIDAN, 't': {'showUI': False, 'showOverlays': False, 'nearTier': True}},
              {'do': 'perf', 'on': True}]
     for i, n in enumerate(sizes):
@@ -522,7 +529,7 @@ PARTS_PHASES = [
     ('all_c', {'v': {'realSlots': 10, 'standby': 2}}),
 ]
 SUITES['perf-parts'] = {
-    'steps': stock_start() + [{'do': 'config', **_AIDAN}] + _WARM + perf_phases(PARTS_PHASES, phase_s=60),
+    'steps': stock_start() + [{'do': 'config', **_AIDAN}] + _WARM + perf_phases(PARTS_PHASES, phase_s=_q(60)),
 }
 
 
@@ -535,7 +542,7 @@ PROBE_PHASES = [
     ('all_b', {'t': {'noPromotions': False}, 'v': {'standby': 2}}),
 ]
 SUITES['perf-probe'] = {
-    'steps': stock_start() + [{'do': 'config', **_AIDAN}] + _WARM + perf_phases(PROBE_PHASES, phase_s=90),
+    'steps': stock_start() + [{'do': 'config', **_AIDAN}] + _WARM + perf_phases(PROBE_PHASES, phase_s=_q(90)),
 }
 
 
