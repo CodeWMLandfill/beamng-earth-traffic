@@ -30,6 +30,7 @@ LONG = {
     'test_usdata.main_loads_us_data_on_fake_engine',
     'test_usdata.stream_follows_the_player_on_fake_engine',
     'test_motion_engine.spin_and_wrong_way_on_fake_engine',
+    'test_debugmap.map_and_window_on_fake_engine',
 }
 
 

@@ -338,6 +338,20 @@ imgui.Button = function() return false end
 imgui.Checkbox = function() return false end
 imgui.InputFloat = function() return false end
 imgui.SliderFloat = function() return false end
+imgui.TableFlags_Borders, imgui.TableFlags_RowBg, imgui.TableFlags_SizingFixedFit, imgui.Cond_FirstUseEver = 1, 2, 4, 4
+-- draw lists (the traffic map, debugmap.lua): counted, never drawn
+E.drawOps = {}
+local function op(name) return function() E.drawOps[name] = (E.drawOps[name] or 0) + 1 end end
+imgui.GetWindowDrawList = function() return {} end
+imgui.GetCursorScreenPos = function() return { x = 10, y = 40 } end
+imgui.GetContentRegionAvail = function() return { x = 600, y = 560 } end
+imgui.GetMousePos = function() return { x = 310, y = 260 } end
+imgui.GetIO = function() return { MouseWheel = 0, MouseDelta = { x = 0, y = 0 } } end
+imgui.IsItemHovered = function() return true end
+for _, n in ipairs({ 'ImDrawList_AddLine', 'ImDrawList_AddCircle', 'ImDrawList_AddCircleFilled', 'ImDrawList_AddRectFilled',
+  'ImDrawList_AddText1', 'ImDrawList_PushClipRect', 'ImDrawList_PopClipRect', 'InvisibleButton', 'Dummy', 'SetTooltip' }) do
+  imgui[n] = op(n)
+end
 ui_imgui = setmetatable(imgui, { __index = function(t, k) return function() return false end end })
 
 return E

@@ -2,7 +2,7 @@
 -- change all of them. Values follow the v1 plan (Traffic mod v1: programming plan, 2026-12-01).
 local M = {}
 
-M.VERSION = '0.9.2-test+playtest2'
+M.VERSION = '0.9.2-test+playtest2+map'
 M.seed = nil          -- fixed traffic seed (test harness); nil = from the clock
 M.GIT_SHA = nil       -- set by the test harness (tools/harness) to the installed commit
 
@@ -249,6 +249,7 @@ M.t = {
   -- player who had the window on gets it off once; ESC > Traffic > Debug turns it back on.
   debugMode = false,
   showUI = true,                 -- the debug window, when debugMode is on (console: hwTraffic_main.toggleUI())
+  showMap = false,               -- the traffic map in a window of its own, when debugMode is on (debugmap.lua)
   autoLoad = true,               -- load the first corridor pack when BeamNG.Earth is ready
   autoTakeover = true,           -- take over the game's traffic cars once the player is on the corridor
   adaptiveRange = true,          -- LOD 2 range shrinks while its count cap is full (nearest first), up to the max

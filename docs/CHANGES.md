@@ -1,5 +1,29 @@
 # Changes
 
+## 0.9.2-test+playtest2+map (traffic map, debug window rebuilt, 2026-12-03)
+
+- **Traffic map.** Owner: "a debug window that shows off the entirety of the current traffic simulated area with you
+  at the center". New `debugmap.lua`: a top-down, north-up map centred on the player, in the debug window's new
+  **Map** tab or a window of its own (ESC > Traffic > Debug > *Traffic map window*, key binding *hwTraffic: show /
+  hide the traffic map*, console `hwTraffic_main.toggleMap()`). It shows every loaded carriageway cut into its macro
+  cells (colour = speed against free flow, width = density per lane), the micro windows, every model car by LOD
+  (soft body at its physics position, LOD 0, LOD 1, LOD 2, LOD 3), wrecks, our standby and parked pool cars, the
+  game's own traffic that is not ours, swaps of the last 10 s, the LOD ranges now, where BeamNG.Earth has ground
+  (the far ground rays every 200 m) and the physics-car budget against its cap. Wheel zooms, drag pans, hover names
+  a car, right-click sends it to the car inspector. Swap records carry their position (`real.swaps[*].x/y`).
+- **Debug window regrouped** (owner chose "regroup and drop old tools"): 14 tabs became 8: Map, Overview, LODs
+  (slots, candidates, swaps, car inspector), Road (micro windows, macro cells), Data, Tune (presets, switches,
+  tunables, overlays, freeze / isolate), Tools (scenarios, recorder), Log (with the engine API checks). The M0 probe
+  pack, the GIF capture and the mesh lineup left the window: console `hwTraffic_main.runProbe('P1')`,
+  `captureStart()`, `lineup(d)` / `lineupClear()`.
+- **Debug costs nothing when off.** The debug window, map and overlay modules are loaded only the first time debug
+  mode is on, and the recorder (last 10 min for a replay) keeps nothing while it is off (it built a table of every
+  car twice a second for every player).
+- Tests: `test_debugmap` runs the whole mod on the fake engine with debug mode off (nothing loaded or kept) and on
+  (every tab and the map window draw without errors, ImGui balanced). The fake engine's ImGui gained the draw-list
+  calls and table flags: before this the debug window had not run in the tests since debug mode went off by default
+  in 0.8.2. `tools/render_debugmap.py` turns the map's recorded draw calls into PNGs (`HW_MAP_DUMP=map.json`).
+
 ## 0.9.2-test (PR 19 merged with the overnight branch, PR 20; close cars in a jam, 2026-12-03)
 
 - **Merged with the overnight bug pass (`fix/overnight-bugs`).** Conflicts in config, impostors (the LOD 2 boxes keep
