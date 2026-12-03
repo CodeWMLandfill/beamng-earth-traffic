@@ -668,6 +668,15 @@ local function stepPuppets(cam, dt)
         if S.nearSet[c] then keepNear[#keepNear + 1] = c end
       end
     end
+    -- lod-cycle run 2026-12-03: cars flapped LOD 1 <-> LOD 2 within one update at 90-300 m (the edge of the LOD 1
+    -- set). A car stays in LOD 1 at least nearHold_s after it got there, and does not come back sooner after leaving.
+    local holdP = config.v.nearHold_s or 1.0
+    for c in pairs(S.puppetSet) do
+      if not set[c] and c.lod1At and now - c.lod1At < holdP and not c.removed and c.tier ~= 'real' then set[c] = true end
+    end
+    for c in pairs(set) do
+      if not S.puppetSet[c] and c.lod2At and now - c.lod2At < holdP then set[c] = nil end
+    end
     -- LOD 0: the nearest of them get the game's simplified traffic model (the soft body's own look)
     -- (not during a top-down capture: every car is LOD 1 there)
     -- lod-cycle run 2026-12-03: cars flapped LOD 1 -> LOD 0 -> LOD 1 (and back) within one 0.2 s update at 50-70 m,
