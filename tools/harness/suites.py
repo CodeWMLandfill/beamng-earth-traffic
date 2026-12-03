@@ -113,6 +113,7 @@ EARTH_START = earth_start()
 I405_BUSY = {'lat': 47.6499, 'lon': -122.1872, 's': 21800, 'cw': 'SB', 'hour': 17.0}
 
 _LOD0_CHECK = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lod0_check.lua'), encoding='utf-8').read()
+_LOD1_CHECK = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lod1_check.lua'), encoding='utf-8').read()
 
 SUITES = {
     # only the setup (level, freeway, corridor, shoulder, freeze): use with --keep-game to look around by hand
@@ -299,6 +300,89 @@ WAIT_WARM = {'do': 'lua', 'timeout': 10, 'code':
              "local nb = package.loaded['hwTraffic/nearbuild']; local f = package.loaded['hwTraffic/fleet']; "
              "return { build = nb and nb.busy() or false, pool = f and f.state, stats = nb and nb.stats }"}
 _WARM = [{'sleep': 40}, WAIT_WARM, {'sleep': 20}, WAIT_WARM]
+
+# 0.9 LOD 1 made from LOD 0, and fades between LODs (tools/harness/lod1_check.lua, criteria in its header). Contrarian
+# pass 2026-12-03 folded in: the cache is deleted first (else old files are judged and the builder never runs), the
+# builds are waited for by polling (not a fixed sleep), lod1BuildMs goes back to 3 and the builder must be idle before
+# the perf phases, farShown is sampled several times, the fade and pop checks are screenshot pairs at one camera, and
+# the perf phases use the perf-parked preset (_AIDAN) in the order on / off / on_b so drift shows.
+_LOD1_CLEAR = (
+    "local n = 0; "
+    "for _, pat in ipairs({ {'/settings/hwTraffic/near/', '*_l1v*.dae'}, {'/settings/hwTraffic/lod1/', '*.json'}, "
+    "{'/settings/hwTraffic/near/', '*.json'} }) do "
+    "for _, f in ipairs(FS:findFiles(pat[1], pat[2], 0, false, false) or {}) do FS:removeFile(f); n = n + 1 end end; "
+    "return { removed = n }")
+_LOD1_BUILT = (
+    "local nb = package.loaded['hwTraffic/nearbuild']; local lod0, lod1 = 0, 0; "
+    "for _, d in pairs(nb.done) do if d then lod0 = lod0 + 1 end end; "
+    "for _ in pairs(nb.lod1) do lod1 = lod1 + 1 end; "
+    "return { done = lod0 > 0 and not nb.busy() and lod1 >= lod0, lod0 = lod0, lod1 = lod1, busy = nb.busy(), "
+    "stats = nb.lod1Stats }")
+_LOD1_IDLE = (
+    "local nb = package.loaded['hwTraffic/nearbuild']; return { done = not nb.busy(), stats = nb.lod1Stats }")
+_FADE_HOLD = "package.loaded['hwTraffic/fade'].hold = {a}; return 'hold {a}'"
+
+
+def _lod1_start():
+    # the cache goes before the level loads, so nothing has read it yet (the player stays frozen on the shoulder
+    # from stock_start, so the camera is the same for each screenshot pair below)
+    st = stock_start()
+    n = len(COMMON_SETUP)
+    return st[:n] + [{'do': 'lua', 'code': _LOD1_CLEAR, 'save': 'lod1_clear'}] + st[n:]
+
+
+SUITES['lod1'] = {
+    'steps': _lod1_start() + [
+        {'do': 'config', **_AIDAN},
+        {'do': 'config', 'v': {'lod1BuildMs': 12}, 't': {'lod1FromNear': True, 'fadeMode': 'auto'}},
+        {'sleep': 40},
+        {'do': 'lua', 'code': _LOD1_CHECK, 'save': 'lod1_check_0', 'timeout': 30},
+        # LOD 1 jobs start after every LOD 0 job: about 4 s of Lua per config, 15-20 configs
+        {'poll': _LOD1_BUILT, 'every': 5, 'max_s': 600, 'save': 'lod1_built'},
+        {'do': 'config', 'v': {'lod1BuildMs': 3}},
+        {'do': 'record', 'on': True, 'near_m': 400, 'nearHz': 10, 'farHz': 1},
+        {'mark': 'rec_start'},
+        {'sleep': 20},
+    ] + [
+        # farShown at one instant can be 0 on an empty stretch: five samples, judge the max
+        s for k in range(5) for s in (
+            {'do': 'lua', 'code': _LOD1_CHECK, 'save': f'lod1_check_1_{k}', 'timeout': 30},
+            {'sleep': 2},
+        )
+    ] + [
+        {'do': 'screenshot', 'name': 'lod1_a'},
+        {'sleep': 4},
+        {'do': 'screenshot', 'name': 'lod1_b'},
+        # fades: one camera, every LOD 0 / LOD 1 car at alpha 1 then 0.1; cars nearly gone in fade_low = the engine
+        # takes the fade fields. The check runs while held so its field probe sees a faded object.
+        {'do': 'lua', 'code': _FADE_HOLD.format(a=1)},
+        {'sleep': 1},
+        {'do': 'screenshot', 'name': 'fade_full'},
+        {'do': 'lua', 'code': _FADE_HOLD.format(a=0.1)},
+        {'sleep': 1},
+        {'do': 'screenshot', 'name': 'fade_low'},
+        {'do': 'lua', 'code': _LOD1_CHECK, 'save': 'lod1_check_held', 'timeout': 30},
+        {'do': 'lua', 'code': "package.loaded['hwTraffic/fade'].hold = nil; return 'released'"},
+        {'sleep': 2},
+        # pop: the same camera, near LOD 0 cars sent to LOD 1 (nearCap 0), before and after
+        {'do': 'screenshot', 'name': 'pop_before'},
+        {'do': 'config', 'v': {'nearCap': 0}},
+        {'sleep': 1},
+        {'do': 'screenshot', 'name': 'pop_after'},
+        {'do': 'config', **_AIDAN},
+        {'sleep': 20},
+        {'do': 'lua', 'code': _LOD1_CHECK, 'save': 'lod1_check_2', 'timeout': 30},
+        {'do': 'record', 'on': False},
+        # perf: the builder must be idle, else its slices are in the numbers
+        {'poll': _LOD1_IDLE, 'every': 5, 'max_s': 300, 'save': 'lod1_idle'},
+    ] + perf_phases([
+        ('lod1_on', {'t': {'lod1FromNear': True, 'fadeMode': 'auto'}}),
+        ('lod1_off', {'t': {'lod1FromNear': False}}),
+        ('lod1_on_b', {'t': {'lod1FromNear': True}}),
+        ('fades_off', {'t': {'fadeMode': 'off'}}),
+        ('fades_on_b', {'t': {'fadeMode': 'auto'}}),
+    ], phase_s=90, mod_off=False),
+}
 
 SUITES['perf-parked'] = {
     # West Coast USA, player parked on the shoulder: the steady cost of each tier with traffic flowing past

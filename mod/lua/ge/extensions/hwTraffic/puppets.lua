@@ -10,6 +10,7 @@ local world = require('hwTraffic/world')
 local ground = require('hwTraffic/ground')
 local shapes = require('hwTraffic/shapes')
 local diag = require('hwTraffic/diag')
+local fade = require('hwTraffic/fade')
 
 local M = {}
 
@@ -19,6 +20,7 @@ M.MATERIALS = '/art/shapes/hwTraffic/main.materials.json'
 
 M.pool = {}           -- shape file -> array of { id, hidden, car, shape, x, y, z, ... }
 M.byCar = {}          -- car -> item
+M.ghosts = {}         -- item -> car: objects fading out after their car left LOD 1 (fade.lua)
 M.stats = { objects = 0, shown = 0, moved = 0, skipped = 0, created = 0, createMs = 0 }
 
 local materialsLoaded = false
@@ -143,16 +145,25 @@ local function acquire(shape)
   return it
 end
 
-local function hide(it)
-  if it.hidden then it.car = nil; return end
+local function hideNow(it)
   local o = scenetree.findObjectById(it.id)
-  if o then o:setHidden(true) end
-  it.hidden, it.car, it.x = true, nil, nil
+  if o and not it.hidden then o:setHidden(true) end
+  if o and it.faded then fade.apply(o, it, 1) end
+  it.hidden, it.car, it.x, it.a, it.fadeDir, it.ghost = true, nil, nil, nil, nil, nil
+end
+
+-- the car's object fades out where the car is, and is free again once invisible
+local function letGo(car, it)
+  if M.byCar[car] == it then M.byCar[car] = nil end
+  if it.hidden or not fade.on() then hideNow(it); return end
+  fade.start(it, -1)
+  it.ghost = true
+  M.ghosts[it] = car
 end
 
 function M.release(car)
   local it = M.byCar[car]
-  if it then hide(it); M.byCar[car] = nil end
+  if it then letGo(car, it) end
 end
 
 -- lamp colours (shared, never changed: world.drawSphere copies them; 0.8.1 made a table per lamp per frame)
@@ -189,12 +200,61 @@ end
 
 -- set = { [car] = true } from tiers.updatePuppets (plus forced ones); poseOf(car) -> x, y, z, dx, dy (centre)
 -- cam for the pixel-skip rule
+local function drawOne(it, car, vr, poseOf, cam, flip, frameT, cwOf, dt, v)
+  local x, y, z, dx, dy = poseOf(car)
+  if not x then
+    if not it.x then return false end
+    x, y, z, dx, dy = it.x, it.y, it.z, it.dx, it.dy      -- a ghost whose car is gone: fades where it was
+  else
+    -- ground: the road profile under the car (ground.lua) plus a small per-car correction refreshed now and
+    -- then (round robin by id). Never a free ray from high up: that found overpasses and gantries.
+    local refresh = frameT and (car.id + frameT) % 20 == 0
+    z = ground.carZ(cwOf and cwOf(car), car, x, y, z, refresh)
+  end
+  local o = scenetree.findObjectById(it.id)
+  if not o then return false end
+  local a = fade.step(it, dt)
+  local fading = it.fadeDir ~= nil or a < 1 or it.faded or fade.hold ~= nil
+  if it.hidden then o:setHidden(false); it.hidden = false end
+  setLengthScale(o, it, (car.len or vr.len) / vr.len)
+  local moved = true
+  if it.x and cam and not fading then
+    local d = math.sqrt((x - cam.x) ^ 2 + (y - cam.y) ^ 2 + (z - cam.z) ^ 2)
+    local m = math.sqrt((x - it.x) ^ 2 + (y - it.y) ^ 2 + (z - it.z) ^ 2) + 2 * math.abs(dx - it.dx) + 2 * math.abs(dy - it.dy)
+    moved = m * v.screenPxPerRad / math.max(d, 1) >= v.puppetPixelSkip
+  end
+  if moved then
+    local fx, fy = dx, dy
+    if flip then fx, fy = -dx, -dy end
+    local q = quatFromDir(vec3(fx, fy, 0), vec3(0, 0, 1))
+    o:setPosRot(x, y, z, q.x, q.y, q.z, q.w)
+    it.x, it.y, it.z, it.dx, it.dy = x, y, z, dx, dy
+    if fading then fade.apply(o, it, a, x, y, z, cam) end
+    if it.color ~= car.color then
+      local c = car.color or { 1, 1, 1 }
+      o:setField('instanceColor', 0, string.format('%.3f %.3f %.3f 1', c[1], c[2], c[3]))
+      it.color = car.color
+    end
+    o:updateInstanceRenderData()
+    M.stats.moved = M.stats.moved + 1
+  else
+    M.stats.skipped = M.stats.skipped + 1
+  end
+  if not it.ghost then car.zDraw = z end
+  return true, x, y, z, dx, dy
+end
+
+-- set = { [car] = true } from tiers.updatePuppets (plus forced ones); poseOf(car) -> x, y, z, dx, dy (centre)
+-- cam for the pixel-skip rule
 function M.update(set, poseOf, cam, night, frameT, cwOf)
   local v = config.v
   local shown = 0
+  local now = world.now()
+  local dt = math.max(0, math.min(0.25, now - (M.lastNow or now)))
+  M.lastNow = now
   -- release cars no longer in the set (or now real)
   for car, it in pairs(M.byCar) do
-    if not set[car] or car.tier == 'real' or car.removed then hide(it); M.byCar[car] = nil end
+    if not set[car] or car.tier == 'real' or car.removed then letGo(car, it) end
   end
   local flip = config.t.puppetFlip
   for car in pairs(set) do
@@ -202,48 +262,29 @@ function M.update(set, poseOf, cam, night, frameT, cwOf)
       local vr = M.variantOf(car)
       local shape = M.shapeFile(vr)
       local it = M.byCar[car]
-      if it and it.shape ~= shape then hide(it); M.byCar[car] = nil; it = nil end   -- LOD switch flipped
-      if not it then it = acquire(shape); it.car = car; M.byCar[car] = it end
-      local x, y, z, dx, dy = poseOf(car)
-      if x then
-        -- ground: the road profile under the car (ground.lua) plus a small per-car correction refreshed now and
-        -- then (round robin by id). Never a free ray from high up: that found overpasses and gantries.
-        local refresh = frameT and (car.id + frameT) % 20 == 0
-        z = ground.carZ(cwOf and cwOf(car), car, x, y, z, refresh)
-        car.zDraw = z
-        local o = scenetree.findObjectById(it.id)
-        if o then
-          if it.hidden then o:setHidden(false); it.hidden = false end
-          setLengthScale(o, it, (car.len or vr.len) / vr.len)
-          local moved = true
-          if it.x and cam then
-            local d = math.sqrt((x - cam.x) ^ 2 + (y - cam.y) ^ 2 + (z - cam.z) ^ 2)
-            local m = math.sqrt((x - it.x) ^ 2 + (y - it.y) ^ 2 + (z - it.z) ^ 2) + 2 * math.abs(dx - it.dx) + 2 * math.abs(dy - it.dy)
-            moved = m * v.screenPxPerRad / math.max(d, 1) >= v.puppetPixelSkip
-          end
-          if moved then
-            local fx, fy = dx, dy
-            if flip then fx, fy = -dx, -dy end
-            local q = quatFromDir(vec3(fx, fy, 0), vec3(0, 0, 1))
-            o:setPosRot(x, y, z, q.x, q.y, q.z, q.w)
-            it.x, it.y, it.z, it.dx, it.dy = x, y, z, dx, dy
-            if it.color ~= car.color then
-              local c = car.color or { 1, 1, 1 }
-              o:setField('instanceColor', 0, string.format('%.3f %.3f %.3f 1', c[1], c[2], c[3]))
-              it.color = car.color
-            end
-            o:updateInstanceRenderData()
-            M.stats.moved = M.stats.moved + 1
-          else
-            M.stats.skipped = M.stats.skipped + 1
-          end
-          shown = shown + 1
-          if config.t.puppetLights then
-            M.drawLights(car, x, y, z, dx, dy, car.len or vr.len, car.width or vr.width, vr.tailZ, vr.headZ, night, frameT)
-          end
+      if it and it.shape ~= shape then letGo(car, it); it = nil end   -- LOD switch flipped
+      if not it then
+        for g, gc in pairs(M.ghosts) do
+          if gc == car and g.shape == shape then M.ghosts[g] = nil; g.ghost = nil; it = g; break end
+        end
+        it = it or acquire(shape)
+        it.car = car
+        M.byCar[car] = it
+        if car.fadeSkip then it.a, it.fadeDir = 1, nil else fade.start(it, 1) end
+      end
+      car.fadeSkip = nil
+      local ok, x, y, z, dx, dy = drawOne(it, car, vr, poseOf, cam, flip, frameT, cwOf, dt, v)
+      if ok then
+        shown = shown + 1
+        if config.t.puppetLights then
+          M.drawLights(car, x, y, z, dx, dy, car.len or vr.len, car.width or vr.width, vr.tailZ, vr.headZ, night, frameT)
         end
       end
     end
+  end
+  for it, car in pairs(M.ghosts) do
+    drawOne(it, car, car.variant or M.variantOf(car), poseOf, cam, flip, frameT, cwOf, dt, v)
+    if (it.a or 0) <= 0 then M.ghosts[it] = nil; hideNow(it) end
   end
   M.stats.shown = shown
 end
@@ -255,7 +296,7 @@ function M.clear()
       if o then o:delete() end
     end
   end
-  M.pool, M.byCar = {}, {}
+  M.pool, M.byCar, M.ghosts = {}, {}, {}
   M.stats.objects = 0
   local g = scenetree.findObject(M.GROUP)
   if g then g:delete() end

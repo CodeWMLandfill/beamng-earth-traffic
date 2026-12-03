@@ -257,7 +257,8 @@ edit code -> python tools/run_tests.py -> python tools/harness/run.py --suite sm
 
 `python tools/harness/run.py --check runs/<run>` re-checks a finished run (after a checker change, or in the cloud).
 Suites: `smoke` (about 5 min), `swap-stress` (about 8 min), `i405-busy` (BeamNG.Earth, about 7 min), `reload`, `swap-stress` (player drives itself), `probes`, `materials` (one
-screenshot), `i405-nightly` (BeamNG.Earth, about 45 min, nightly).
+screenshot), `i405-nightly` (BeamNG.Earth, about 45 min, nightly), `lod0`, `lod1` (0.9: LOD 1 made from LOD 0 and the
+fades; about 9 min; criteria in tools/harness/lod1_check.lua).
 
 ## Performance runs (2026-12-03, 0.8.1-test report)
 

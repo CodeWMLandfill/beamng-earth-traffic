@@ -272,7 +272,7 @@ class Runner:
         return None
 
     def step(self, i, st):
-        rec = {'i': i, 'step': {k: v for k, v in st.items() if k != 'code'}, 't0': time.time()}
+        rec = {'i': i, 'step': {k: v for k, v in st.items() if k not in ('code', 'poll')}, 't0': time.time()}
         try:
             if 'do' in st:
                 args = {k: v for k, v in st.items() if k not in ('do', 'save', 'may_fail', 'timeout', 'args_from')}
@@ -300,6 +300,23 @@ class Runner:
                     'probe_done': lambda hb: (hb.get('seq') or 0) >= getattr(self, 'last_seq', 0) and not hb.get('probe'),
                 }
                 rec['hb'] = self.watch(st.get('timeout', 120), checks[w])
+            elif 'poll' in st:
+                # {'poll': lua code, 'every': s, 'max_s': s, 'save': name}: runs the chunk every `every` seconds until
+                # its result has done == true (fails after max_s); the last reply is saved, with the time it took
+                t_end = time.time() + st.get('max_s', 300)
+                while True:
+                    r = self.mb.send('lua', timeout=st.get('timeout', 30), code=st['poll'])
+                    res = r.get('result') if isinstance(r.get('result'), dict) else {}
+                    if r.get('ok') and res.get('done'):
+                        break
+                    if time.time() >= t_end:
+                        rec['reply'] = r
+                        raise HarnessError(f'poll timed out after {st.get("max_s", 300)} s: {json.dumps(r)[:300]}')
+                    self.watch(st.get('every', 5))
+                r['waited_s'] = round(time.time() - rec['t0'], 1)
+                rec['reply'] = r
+                if st.get('save'):
+                    self.saved[st['save']] = r
             elif 'sleep' in st:
                 self.watch(st['sleep'])
             elif 'mark' in st:

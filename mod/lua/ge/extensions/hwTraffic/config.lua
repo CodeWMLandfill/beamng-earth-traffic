@@ -2,7 +2,7 @@
 -- change all of them. Values follow the v1 plan (Traffic mod v1: programming plan, 2026-12-01).
 local M = {}
 
-M.VERSION = '0.8.1-test+perf'
+M.VERSION = '0.9.0-test'
 M.seed = nil          -- fixed traffic seed (test harness); nil = from the clock
 M.GIT_SHA = nil       -- set by the test harness (tools/harness) to the installed commit
 
@@ -92,6 +92,12 @@ M.v = {
   nearRange_m = 160,              -- in view; scaled by offscreenWeight / opposingWeight like the puppets
   nearHysteresis = 0.15,          -- a near car keeps its model until 15 % past the range
   matchNearBonus = 2.0,           -- swap cost bonus for the soft-body car of exactly the near car's model and config
+  -- LOD 1 from LOD 0 (0.9): each LOD 0 model simplified on the player's PC (meshlod.lua) to this many triangles,
+  -- this many ms of each frame while it works (once per config: the files are kept)
+  lod1Tris = 2500,
+  lod1BuildMs = 3,
+  -- fades (0.9): every LOD change cross-fades over this time (fade.lua); 0 = instant
+  fade_s = 0.5,
 
   -- puppets (tier 2)
   puppetCap = 150,                -- set by the preset
@@ -234,6 +240,8 @@ M.t = {
   simplePool = true,             -- our pool spawns simplified traffic configs (config.POOL[*].bodies); off = full models
   nearTier = true,               -- LOD 0: the game's simplified traffic models on rails (nearmodels.lua); off = LOD 1 only
   nearFlip = false,              -- near models face the other way (the game's vehicles face -Y; probe P11 checks)
+  lod1FromNear = true,           -- LOD 1 = the car's LOD 0 model simplified (meshlod.lua); off = the hand-built lookalikes
+  fadeMode = 'auto',             -- 'auto' = cross-fade every LOD change (fade.lua), 'off' = instant changes
   freezeMacro = false, freezeMicro = false, freezeTiers = false,
   noPromotions = false, noDemotions = false, freezeRoutes = false, freezeImpostors = false,
   isolate = 'none',              -- 'none' | 'real' | 'near' | 'puppets' | 'impostors' | 'macro'

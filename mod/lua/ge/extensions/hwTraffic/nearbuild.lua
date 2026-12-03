@@ -12,6 +12,8 @@
 local config = require('hwTraffic/config')
 local diag = require('hwTraffic/diag')
 local daetrim = require('hwTraffic/daetrim')
+local meshlod = require('hwTraffic/meshlod')
+local world = require('hwTraffic/world')
 
 local M = {}
 
@@ -19,6 +21,16 @@ M.DIR = '/settings/hwTraffic/near/'
 M.done = {}          -- config -> shape path, or false (failed)
 M.why = {}           -- config -> reason it failed
 M.stats = { built = 0, cached = 0, failed = 0, ms = 0, files = 0 }
+-- LOD 1 (0.9): each LOD 0 file simplified on this PC (meshlod.lua) next to it:
+--   /settings/hwTraffic/near/<LOD 0 name>_l1v<meshlod.VERSION>.dae   the model
+--   /settings/hwTraffic/lod1/<same>.json                              its outline (box and roof line, for LOD 2); a
+--                                                                     folder of its own: no .json next to the models
+--                                                                     (the LOD 0 check reads any there as the game's
+--                                                                     grey stand-in materials)
+M.PROF_DIR = '/settings/hwTraffic/lod1/'
+M.lod1 = {}          -- config -> { shape, prof } or false (failed)
+M.lod1Why = {}
+M.lod1Stats = { built = 0, cached = 0, failed = 0, ms = 0, frames = 0, tris0 = 0, tris1 = 0 }
 local job            -- the running coroutine { co, config }
 local indexCache = {} -- dae path -> daetrim index (kept for the session: the body files are shared by configs)
 
@@ -209,14 +221,73 @@ local function buildJob(cfg, vid)
     #lost > 0 and (', not found: ' .. table.concat(lost, ', ')) or '')
 end
 
+-- ------------------------------------------------------------------ LOD 1
+function M.lod1Path(lod0Path)
+  return (lod0Path:gsub('%.dae$', '')) .. '_l1v' .. meshlod.VERSION .. '.dae'
+end
+
+local function lod1Fail(cfg, why)
+  M.lod1[cfg], M.lod1Why[cfg] = false, why
+  M.lod1Stats.failed = M.lod1Stats.failed + 1
+  diag.log('W', 'near', 'no LOD 1 model for %s: %s (those cars keep the lookalike)', tostring(cfg), why)
+end
+
+-- Simplifies config cfg's LOD 0 file (or finds it done on an earlier start). Runs in a coroutine: yields whenever its
+-- slice of the frame (config.v.lod1BuildMs) is used up.
+local function lod1Job(cfg, lod0)
+  local path = M.lod1Path(lod0)
+  local jpath = M.PROF_DIR .. path:match('([^/]+)%.dae$') .. '.json'
+  if exists(path) and exists(jpath) then
+    local prof = world.readJson(jpath)
+    if type(prof) == 'table' and prof.len then
+      M.lod1[cfg] = { shape = path, prof = prof }
+      M.lod1Stats.cached = M.lod1Stats.cached + 1
+      return
+    end
+  end
+  local rf = rawget(_G, 'readFile')
+  local ok, text = pcall(rf, lod0)
+  if not ok or type(text) ~= 'string' or #text == 0 then return lod1Fail(cfg, 'cannot read ' .. lod0) end
+  coroutine.yield()
+  local budget = (config.v.lod1BuildMs or 3) / 1000
+  local t0 = os.clock()
+  local sliceStart = t0
+  local function tick()
+    if os.clock() - sliceStart > budget then
+      M.lod1Stats.frames = M.lod1Stats.frames + 1
+      coroutine.yield()
+      sliceStart = os.clock()
+    end
+  end
+  local ok2, out, prof, st = pcall(meshlod.build, text, config.v.lod1Tris, tick)
+  if not ok2 then return lod1Fail(cfg, 'simplifying failed: ' .. tostring(out)) end
+  if not st or (st.tris1 or 0) < 50 then return lod1Fail(cfg, 'nothing left after simplifying') end
+  local wf = rawget(_G, 'writeFile')
+  local okW, werr = pcall(wf, path, out)
+  if not okW or werr == false then return lod1Fail(cfg, 'cannot write ' .. path .. ': ' .. tostring(werr)) end
+  prof.tris0, prof.tris1 = st.tris0, st.tris1
+  pcall(function() FS:directoryCreate(M.PROF_DIR, true) end)
+  world.writeJson(jpath, prof)
+  M.lod1[cfg] = { shape = path, prof = prof }
+  local ls = M.lod1Stats
+  ls.built, ls.tris0, ls.tris1 = ls.built + 1, ls.tris0 + st.tris0, ls.tris1 + st.tris1
+  ls.ms = ls.ms + (os.clock() - t0) * 1000
+  diag.log('I', 'near', 'LOD 1 model for %s: %d -> %d triangles -> %s (%d KB)', cfg, st.tris0, st.tris1, path,
+    math.floor(#out / 1024))
+end
+
 -- Every frame: start a build for the first pool config of the simplified model that has none yet, and step the
 -- running one. Sets e.nearShape on the pool entries whose config is done.
 function M.update(pool)
   if job then
     local ok, err = coroutine.resume(job.co)
-    if not ok then fail(job.cfg, 'error: ' .. tostring(err)); job = nil
+    if not ok then
+      if job.lod1 then lod1Fail(job.cfg, 'error: ' .. tostring(err)) else fail(job.cfg, 'error: ' .. tostring(err)) end
+      job = nil
     elseif coroutine.status(job.co) == 'dead' then
-      if M.done[job.cfg] == nil then M.done[job.cfg] = false end
+      if job.lod1 then
+        if M.lod1[job.cfg] == nil then M.lod1[job.cfg] = false end
+      elseif M.done[job.cfg] == nil then M.done[job.cfg] = false end
       job = nil
     end
   end
@@ -229,6 +300,15 @@ function M.update(pool)
       end
     end
   end
+  -- LOD 1 models after every LOD 0 model is done (LOD 0 first: it is what the swaps need)
+  if not job and config.t.lod1FromNear then
+    for cfg, d in pairs(M.done) do
+      if d and M.lod1[cfg] == nil then
+        job = { cfg = cfg, lod1 = true, co = coroutine.create(function() lod1Job(cfg, d) end) }
+        break
+      end
+    end
+  end
 end
 
 function M.busy() return job ~= nil end
@@ -237,6 +317,7 @@ function M.busy() return job ~= nil end
 function M.reset()
   job = nil
   M.done, M.why, indexCache = {}, {}, {}
+  M.lod1, M.lod1Why = {}, {}
 end
 
 return M

@@ -173,7 +173,7 @@ function M.index(xml)
         local bind = ''
         if open:sub(-2) ~= '/>' then
           local close = text:find('</instance_geometry>', e, true)
-          if close then bind = text:sub(e + 1, close - 1); e = close + 20 end
+          if close then bind = text:sub(e + 1, close - 1); e = close + 19 end   -- at the closing ">"
         end
         top.geom = top.geom or {}
         top.geom[#top.geom + 1] = { url = url, bind = bind }

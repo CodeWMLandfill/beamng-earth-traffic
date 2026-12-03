@@ -89,6 +89,7 @@ function E.newVehicle(pos, dir, speed)
   return v
 end
 function Veh:getId() return self.id end
+function Veh:setMeshAlpha(a) self.alpha = a end
 function Veh:getID() return self.id end
 function Veh:getPosition() return vec3(self.pos) end
 function Veh:getVelocity() return vec3(self.vel) end

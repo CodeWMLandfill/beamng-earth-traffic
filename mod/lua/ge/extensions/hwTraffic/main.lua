@@ -14,6 +14,7 @@ local real = require('hwTraffic/real')
 local puppets = require('hwTraffic/puppets')
 local nearmodels = require('hwTraffic/nearmodels')
 local nearbuild = require('hwTraffic/nearbuild')
+local fade = require('hwTraffic/fade')
 local impostors = require('hwTraffic/impostors')
 local recorder = require('hwTraffic/recorder')
 local scenarios = require('hwTraffic/scenarios')
@@ -32,7 +33,7 @@ M.dependencies = { 'ui_imgui' }
 local S = {
   cor = nil, W = nil, T = tiers.new(), player = nil, playerCw = nil, playerLat = 0, onCorridor = false,
   status = 'no corridor loaded', frame = 0, lastFrameT = nil, frameMs = 0, alive = true,
-  puppetSet = {}, nearSet = {}, lod1Set = {}, puppetT = 0, steerAcc = 0, night = false, autoTried = 0, calibT = 0, msgs = {},
+  puppetSet = {}, nearSet = {}, lod1Set = {}, farSet = {}, puppetT = 0, steerAcc = 0, night = false, autoTried = 0, calibT = 0, msgs = {},
   motion = motion.new(), playerMotion = { lat = 0, vs = 0, vl = 0, omega = 0, omegaT = 0, headSign = 1 },
 }
 M.S = S
@@ -47,10 +48,10 @@ end
 -- ------------------------------------------------------------------ corridor
 local function onRemove(car, why)
   car.removed = true
-  if car.vid then real.unbind(car) end
+  if car.vid then fade.vehicleDone(car.vid); real.unbind(car) end
   puppets.release(car)
   nearmodels.release(car)
-  S.nearSet[car] = nil
+  S.nearSet[car], S.farSet[car] = nil, nil
   if S.T.real[car] then tiers.onDemoted(S.T, car, world.now()) end
 end
 
@@ -197,7 +198,8 @@ function M.unloadCorridor()
   end
   puppets.clear()
   nearmodels.clear()
-  S.cor, S.W, S.T, S.player, S.puppetSet, S.nearSet, S.lod1Set = nil, nil, tiers.new(), nil, {}, {}, {}
+  fade.reset()
+  S.cor, S.W, S.T, S.player, S.puppetSet, S.nearSet, S.lod1Set, S.farSet = nil, nil, tiers.new(), nil, {}, {}, {}, {}
   msg('corridor unloaded')
 end
 
@@ -390,10 +392,12 @@ local function stepTiers(cam, now)
   if not real.taken then ctx.freeSlots = 0 end
   tiers.update(T, ctx)
   for _, c in ipairs(T.demote) do
-    if c.vid then real.unbind(c) end
+    if c.vid then fade.vehicleDone(c.vid); real.unbind(c) end
     tiers.onDemoted(T, c, now)
-    -- shown in this same frame (no gap): as LOD 0, the same simplified model as the soft body, when one is ready
+    -- shown in this same frame (no gap): as LOD 0, the same simplified model as the soft body, when one is ready.
+    -- At full strength at once (fadeSkip): the soft body is gone this frame (demotions wait for a hidden moment).
     S.puppetSet[c] = true
+    c.fadeSkip = true
     local nNear = 0
     for _ in pairs(S.nearSet) do nNear = nNear + 1 end
     if nNear < config.nearBudget() and nearmodels.canDraw(c) then
@@ -401,7 +405,7 @@ local function stepTiers(cam, now)
       S.nearSet[c] = true
     else
       c.tier = 'puppet'
-      S.lod1Set[c] = true
+      if nearmodels.canDrawFar(c) then S.farSet[c] = true else S.lod1Set[c] = true end
     end
   end
   for _, c in ipairs(T.promote) do
@@ -415,17 +419,22 @@ real.onBound = function(car, e)
   tiers.onPromoted(S.T, car, world.now())
   -- when it is demoted again, LOD 0 shows the pool car it was, not the look it had before
   car.near = nearmodels.lookOf(e) or car.near
+  -- the soft body fades in while the model car it replaces fades out where it is (fade.lua)
+  fade.vehicleIn(e.vid)
   puppets.release(car)
   nearmodels.release(car)
-  S.puppetSet[car], S.nearSet[car], S.lod1Set[car] = nil, nil, nil
+  S.puppetSet[car], S.nearSet[car], S.lod1Set[car], S.farSet[car] = nil, nil, nil, nil
   diag.event('tier', { car = car.id, to = 'real', reach = car.reachT, s = car.s })
 end
 -- a swapped-in car that kept slewing off the road (real.lua swap yaw guard): back to a puppet in its lane
 real.onSwapFailed = function(car)
+  if car.vid then fade.vehicleDone(car.vid) end
   real.unbind(car)
   tiers.onDemoted(S.T, car, world.now())
   car.tier = 'puppet'
-  S.puppetSet[car], S.lod1Set[car] = true, true
+  car.fadeSkip = true
+  S.puppetSet[car] = true
+  if nearmodels.canDrawFar(car) then S.farSet[car] = true else S.lod1Set[car] = true end
   diag.event('tier', { car = car.id, to = 'puppet', why = 'swap yaw', s = car.s })
 end
 -- a car blocked by a real one fails its bind every frame until the way clears (Aidan's log, 2026-12-02: 30 lines a
@@ -470,18 +479,29 @@ local function stepPuppets(cam, dt)
     -- LOD 0: the nearest of them get the game's simplified traffic model (the soft body's own look)
     -- (not during a top-down capture: every car is LOD 1 there)
     local near = tiers.updateNear(S.T, function(c) return not capture.running() and nearmodels.canDraw(c) end, nil, keepNear)
-    local lod1 = {}
-    for c in pairs(set) do if not near[c] then lod1[c] = true end end
+    -- LOD 1: the car's own LOD 0 model simplified (0.9) when one is made, else the hand-built lookalike
+    local lod1, far = {}, {}
+    local capturing = capture.running()
+    for c in pairs(set) do
+      if not near[c] then
+        if not capturing and nearmodels.canDrawFar(c) then far[c] = true else lod1[c] = true end
+      end
+    end
+    -- LOD 2 (impostors) fades in for cars leaving LOD 1 and out for cars arriving, over the same time (fade.lua)
+    for c in pairs(S.puppetSet) do if not set[c] and c.tier ~= 'real' then c.lod2At, c.lod1At = now, nil end end
+    for c in pairs(set) do if not S.puppetSet[c] then c.lod1At, c.lod2At = now, nil end end
     for _, id in ipairs(S.cor.order) do
       for _, c in ipairs(S.W.mic[id].cars) do
         if c.tier ~= 'real' and c.tier ~= 'player' then c.tier = near[c] and 'near' or set[c] and 'puppet' or 'micro' end
       end
     end
-    S.puppetSet, S.nearSet, S.lod1Set = set, near, lod1
+    S.puppetSet, S.nearSet, S.lod1Set, S.farSet = set, near, lod1, far
   end
   local iso = config.t.isolate
   puppets.update((iso == 'none' or iso == 'puppets') and S.lod1Set or {}, poseOf, cam, S.night, S.frame, cwOf)
   nearmodels.update((iso == 'none' or iso == 'near') and S.nearSet or {}, poseOf, cam, S.night, S.frame, cwOf)
+  nearmodels.updateFar((iso == 'none' or iso == 'puppets') and S.farSet or {}, poseOf, cam, S.night, S.frame, cwOf)
+  fade.update(dt)
 end
 
 local overlays, debugui, probes
@@ -612,6 +632,7 @@ local function teardown()
   pcall(puppets.clear)
   pcall(nearmodels.reset)
   pcall(nearbuild.reset)
+  pcall(fade.reset)
   pcall(function() require('hwTraffic/lineup').clear() end)
   world.flush()
 end
@@ -633,7 +654,7 @@ function M.setEnabled(on)
   if not on then
     teardown()
     S.cor, S.W, S.T, S.player, S.puppetSet, S.playerCw, S.onCorridor = nil, nil, tiers.new(), nil, {}, nil, false
-    S.nearSet, S.lod1Set = {}, {}
+    S.nearSet, S.lod1Set, S.farSet = {}, {}, {}
   end
   config.modEnabled = on
   S.autoTried, S.usFollowT, S.usOffT = 0, nil, nil
@@ -735,6 +756,8 @@ function M.uiState()
     near = { on = config.t.nearTier and true or false, built = nearbuild.stats.built + nearbuild.stats.cached,
       failed = nearbuild.stats.failed, objects = nearmodels.stats.objects, bad = nearmodels.stats.bad,
       ready = nearmodels.materialsOk },
+    lod1 = { on = config.t.lod1FromNear and true or false, built = nearbuild.lod1Stats.built + nearbuild.lod1Stats.cached,
+      failed = nearbuild.lod1Stats.failed, shown = nearmodels.stats.farShown or 0 },
     pool = { state = fleet.state, total = #real.pool, kinds = kinds, spawned = fleet.stats.spawned,
       failed = fleet.stats.failed, missing = missing },
     preset = config.preset, presets = { 'Low', 'Medium', 'High' }, values = vals,

@@ -24,14 +24,16 @@ local config = require('hwTraffic/config')
 local ground = require('hwTraffic/ground')
 local diag = require('hwTraffic/diag')
 local puppets = require('hwTraffic/puppets')
+local nearbuild = require('hwTraffic/nearbuild')
+local fade = require('hwTraffic/fade')
+local world = require('hwTraffic/world')
 
 local M = {}
 
 M.GROUP = 'hwTrafficNear'
-M.pool = {}           -- shape file -> array of { id, hidden, car, shape, ... }
-M.byCar = {}          -- car -> item
+M.pool = {}           -- shape file -> array of { id, hidden, car, shape, ... } (LOD 0 and LOD 1 files alike)
 M.shapes = {}         -- shape file -> { ok, cx, cy, minZ, len, width, height, err }
-M.stats = { objects = 0, shown = 0, moved = 0, skipped = 0, created = 0, createMs = 0, bad = 0 }
+M.stats = { objects = 0, shown = 0, farShown = 0, moved = 0, skipped = 0, created = 0, createMs = 0, bad = 0 }
 M.materialsOk = false -- a simple_traffic vehicle of ours exists (its materials are registered)
 
 -- ------------------------------------------------------------------ looks (pure)
@@ -139,6 +141,18 @@ function M.canDraw(car)
   return not (sh and sh.ok == false)
 end
 
+-- Is a LOD 1 model made from this car's LOD 0 model ready? (0.9; main splits LOD 1 by this: the rest keep the
+-- hand-built lookalikes, e.g. the semi)
+function M.canDrawFar(car)
+  if not (config.t.nearTier and config.t.lod1FromNear) or not M.materialsOk then return false end
+  puppets.variantOf(car)
+  local look = M.lookFor(car)
+  local l1 = look and nearbuild.lod1[look.config]
+  if not l1 then return false end
+  local sh = M.shapes[l1.shape]
+  return not (sh and sh.ok == false)
+end
+
 -- ------------------------------------------------------------------ engine side
 local function group()
   local g = scenetree.findObject(M.GROUP)
@@ -226,16 +240,27 @@ local function acquire(shape)
   return it
 end
 
-local function hide(it)
-  if it.hidden then it.car = nil; return end
+local function hideNow(it)
   local o = scenetree.findObjectById(it.id)
-  if o then o:setHidden(true) end
-  it.hidden, it.car, it.x = true, nil, nil
+  if o and not it.hidden then o:setHidden(true) end
+  if o and it.faded then fade.apply(o, it, 1) end
+  it.hidden, it.car, it.x, it.a, it.fadeDir, it.ghost = true, nil, nil, nil, nil, nil
+end
+
+-- A car's object leaves it: fades out where the car is (a ghost) and is free again once invisible.
+local function letGo(L, car, it)
+  if L.byCar[car] == it then L.byCar[car] = nil end
+  if it.hidden or not fade.on() then hideNow(it); return end
+  fade.start(it, -1)
+  it.ghost = true
+  L.ghosts[it] = car
 end
 
 function M.release(car)
-  local it = M.byCar[car]
-  if it then hide(it); M.byCar[car] = nil end
+  for _, L in ipairs(M.levels) do
+    local it = L.byCar[car]
+    if it then letGo(L, car, it) end
+  end
 end
 
 -- World position of the model's origin for a car centred at (x, y) on the ground z, heading (dx, dy): the model's
@@ -254,76 +279,147 @@ end
 
 local function colourText(c) c = c or { 1, 1, 1 }; return string.format('%.3f %.3f %.3f 1', c[1], c[2], c[3]) end
 
--- set = { [car] = true } from tiers.updateNear; poseOf(car) -> x, y, z, dx, dy (centre); same rules as puppets.update
-function M.update(set, poseOf, cam, night, frameT, cwOf)
+-- The box a car of this look is placed by: LOD 0's measured box when there is one, so LOD 0 and LOD 1 of a car sit
+-- exactly on top of each other (one frame, one origin), else the outline measured when LOD 1 was made.
+local function boxOf(look, l1)
+  local sh = M.shapes[look.shape]
+  if sh and sh.ok then return sh end
+  if l1 and l1.prof and l1.prof.len then return l1.prof end
+  return nil
+end
+
+-- Pose one object for a car (or a ghost): returns true when drawn.
+local function drawOne(it, car, box, poseOf, cam, flip, frameT, cwOf, dt, v)
+  local x, y, z, dx, dy = poseOf(car)
+  if not x then
+    if not it.x then return false end
+    x, y, z, dx, dy = it.x, it.y, it.z, it.dx, it.dy      -- a ghost whose car is gone: fades where it was
+  else
+    local refresh = frameT and (car.id + frameT) % 20 == 0
+    z = ground.carZ(cwOf and cwOf(car), car, x, y, z, refresh)
+  end
+  local o = scenetree.findObjectById(it.id)
+  if not o then return false end
+  it.box = box
+  local a = fade.step(it, dt)
+  local fading = it.fadeDir ~= nil or a < 1 or it.faded or fade.hold ~= nil
+  if it.hidden then o:setHidden(false); it.hidden = false end
+  local sy = math.max(0.85, math.min(1.15, (car.len or box.len) / box.len))
+  if math.abs((it.sy or 1) - sy) >= 0.005 then pcall(function() o:setScale(vec3(1, sy, 1)) end); it.sy = sy end
+  local moved = true
+  if it.x and cam and not fading then
+    local d = math.sqrt((x - cam.x) ^ 2 + (y - cam.y) ^ 2 + (z - cam.z) ^ 2)
+    local m = math.sqrt((x - it.x) ^ 2 + (y - it.y) ^ 2 + (z - it.z) ^ 2) + 2 * math.abs(dx - it.dx) + 2 * math.abs(dy - it.dy)
+    moved = m * v.screenPxPerRad / math.max(d, 1) >= v.puppetPixelSkip
+  end
+  if moved then
+    local ox, oy, oz, fx, fy = M.place(box, x, y, z, dx, dy, sy, flip)
+    local q = quatFromDir(vec3(fx, fy, 0), vec3(0, 0, 1))
+    o:setPosRot(ox, oy, oz, q.x, q.y, q.z, q.w)
+    it.x, it.y, it.z, it.dx, it.dy = x, y, z, dx, dy
+    if fading then fade.apply(o, it, a, ox, oy, oz, cam) end
+    if it.color ~= car.color then
+      o:setField('instanceColor', 0, colourText(car.color))
+      it.color = car.color
+    end
+    o:updateInstanceRenderData()
+    M.stats.moved = M.stats.moved + 1
+  else
+    M.stats.skipped = M.stats.skipped + 1
+  end
+  if not it.ghost then car.zDraw = z end
+  return true, x, y, z, dx, dy
+end
+
+-- set = { [car] = true } from tiers.updateNear (level 0) or main's LOD 1 split (level 1); poseOf(car) -> x, y, z,
+-- dx, dy (centre); same rules as puppets.update. Level 0 draws each car's LOD 0 model, level 1 its LOD 1 model (the
+-- same config simplified, nearbuild.lod1).
+local function updateLevel(L, set, poseOf, cam, night, frameT, cwOf)
   local v = config.v
+  local now = world.now()
+  local dt = math.max(0, math.min(0.25, now - (L.lastNow or now)))
+  L.lastNow = now
   local shown = 0
-  for car, it in pairs(M.byCar) do
-    if not set[car] or car.tier == 'real' or car.removed then hide(it); M.byCar[car] = nil end
+  for car, it in pairs(L.byCar) do
+    if not set[car] or car.tier == 'real' or car.removed then letGo(L, car, it) end
   end
   local flip = config.t.nearFlip
-  M.countClaims(set)
+  if L.level == 0 then M.countClaims(set) end
   local horizon = config.v.promoteHorizonFree_s + 2
   local nowT = frameT or 0
   for car in pairs(set) do
     -- close to its swap and its soft body is taken: another config of its look, while out of view
-    if car.near and (car.reachT or math.huge) < horizon and cam and (car.relookAt or 0) <= nowT then
+    if L.level == 0 and car.near and (car.reachT or math.huge) < horizon and cam and (car.relookAt or 0) <= nowT then
       car.relookAt = nowT + 30           -- frames: about twice a second
       local x, y, z = poseOf(car)
       if x then
         local inView = require('hwTraffic/tiers').view(cam, x, y, (car.zDraw or z) + 0.8)
-        if M.relook(car, inView) then M.release(car) end
+        if M.relook(car, inView) then
+          local it = L.byCar[car]
+          if it then L.byCar[car] = nil; hideNow(it) end    -- out of view: no fade needed
+        end
       end
     end
     local look = car.tier ~= 'real' and not car.removed and M.lookFor(car)
-    local it = look and M.byCar[car]
-    if look and not it then
-      it = acquire(look.shape)
-      if it then it.car = car; M.byCar[car] = it end
+    local l1 = look and L.level == 1 and nearbuild.lod1[look.config] or nil
+    local shape = look and (L.level == 0 and look.shape or (l1 and l1.shape))
+    local box = shape and boxOf(look, l1)
+    if L.level == 0 then box = look and M.shapes[look.shape] end
+    local it = shape and L.byCar[car]
+    if it and it.shape ~= shape then letGo(L, car, it); it = nil end
+    if shape and not it then
+      -- the same car coming back while it still fades out: take that object back
+      for g, gc in pairs(L.ghosts) do
+        if gc == car and g.shape == shape then L.ghosts[g] = nil; g.ghost = nil; it = g; break end
+      end
+      it = it or acquire(shape)
+      if it then
+        it.car = car
+        L.byCar[car] = it
+        if car.fadeSkip then it.a, it.fadeDir = 1, nil else fade.start(it, 1) end
+      end
     end
-    local sh = look and M.shapes[look.shape]
-    if it and (it.shape ~= look.shape or (sh and not sh.ok)) then hide(it); M.byCar[car] = nil; it = nil end
-    local x, y, z, dx, dy
-    if it then x, y, z, dx, dy = poseOf(car) end
-    if x then
-      local refresh = frameT and (car.id + frameT) % 20 == 0
-      z = ground.carZ(cwOf and cwOf(car), car, x, y, z, refresh)
-      car.zDraw = z
-      local o = scenetree.findObjectById(it.id)
-      if o then
-        if it.hidden then o:setHidden(false); it.hidden = false end
-        local sy = math.max(0.85, math.min(1.15, (car.len or sh.len) / sh.len))
-        if math.abs((it.sy or 1) - sy) >= 0.005 then pcall(function() o:setScale(vec3(1, sy, 1)) end); it.sy = sy end
-        local moved = true
-        if it.x and cam then
-          local d = math.sqrt((x - cam.x) ^ 2 + (y - cam.y) ^ 2 + (z - cam.z) ^ 2)
-          local m = math.sqrt((x - it.x) ^ 2 + (y - it.y) ^ 2 + (z - it.z) ^ 2) + 2 * math.abs(dx - it.dx) + 2 * math.abs(dy - it.dy)
-          moved = m * v.screenPxPerRad / math.max(d, 1) >= v.puppetPixelSkip
-        end
-        if moved then
-          local ox, oy, oz, fx, fy = M.place(sh, x, y, z, dx, dy, sy, flip)
-          local q = quatFromDir(vec3(fx, fy, 0), vec3(0, 0, 1))
-          o:setPosRot(ox, oy, oz, q.x, q.y, q.z, q.w)
-          it.x, it.y, it.z, it.dx, it.dy = x, y, z, dx, dy
-          if it.color ~= car.color then
-            o:setField('instanceColor', 0, colourText(car.color))
-            it.color = car.color
-          end
-          o:updateInstanceRenderData()
-          M.stats.moved = M.stats.moved + 1
-        else
-          M.stats.skipped = M.stats.skipped + 1
-        end
+    local sh = shape and M.shapes[shape]
+    if it and sh and not sh.ok then letGo(L, car, it); it = nil end
+    box = box or (sh and sh.ok and sh)
+    if it and box then
+      local ok, x, y, z, dx, dy = drawOne(it, car, box, poseOf, cam, flip, frameT, cwOf, dt, v)
+      if ok then
         shown = shown + 1
         if config.t.puppetLights then
           local vr = car.variant or {}
-          puppets.drawLights(car, x, y, z, dx, dy, car.len or sh.len, car.width or sh.width, vr.tailZ or 0.9,
+          puppets.drawLights(car, x, y, z, dx, dy, car.len or box.len, car.width or box.width, vr.tailZ or 0.9,
             vr.headZ or 0.8, night, frameT)
         end
       end
     end
+    car.fadeSkip = nil
   end
-  M.stats.shown = shown
+  -- ghosts: fade out where their car is, then hide
+  for it, car in pairs(L.ghosts) do
+    local sh = M.shapes[it.shape]
+    local box = it.box or sh
+    if not box or not (sh and sh.ok) then L.ghosts[it] = nil; hideNow(it)
+    else
+      drawOne(it, car, box, poseOf, cam, flip, frameT, cwOf, dt, v)
+      if (it.a or 0) <= 0 then L.ghosts[it] = nil; hideNow(it) end
+    end
+  end
+  L.shown = shown
+  return shown
+end
+
+M.levels = { { level = 0, byCar = {}, ghosts = {} }, { level = 1, byCar = {}, ghosts = {} } }
+M.byCar = M.levels[1].byCar            -- LOD 0 (older callers and tests)
+M.far = M.levels[2]
+
+function M.update(set, poseOf, cam, night, frameT, cwOf)
+  M.stats.shown = updateLevel(M.levels[1], set, poseOf, cam, night, frameT, cwOf)
+end
+
+-- LOD 1 cars that have a model made from their LOD 0 model
+function M.updateFar(set, poseOf, cam, night, frameT, cwOf)
+  M.stats.farShown = updateLevel(M.levels[2], set, poseOf, cam, night, frameT, cwOf)
 end
 
 function M.clear()
@@ -333,7 +429,11 @@ function M.clear()
       if o then o:delete() end
     end
   end
-  M.pool, M.byCar = {}, {}
+  M.pool = {}
+  for _, L in ipairs(M.levels) do
+    for k in pairs(L.byCar) do L.byCar[k] = nil end
+    L.ghosts = {}
+  end
   M.stats.objects = 0
   local g = scenetree.findObject(M.GROUP)
   if g then g:delete() end

@@ -1,5 +1,38 @@
 # Changes
 
+## 0.9.0-test (LOD 1 made from the LOD 0 models, fades between LODs, 2026-12-03)
+
+- **LOD 1 is now the car's own LOD 0 model, simplified.** Aidan: "model a new suite of LOD 1+ cars based on the LOD 0
+  models. The overall shape is most important, so they can seamlessly change." For every config LOD 0 has a model
+  for, `meshlod.lua` makes a LOD 1 model from that LOD 0 file on the player's PC (after the LOD 0 models, in the
+  background, `lod1BuildMs` 3 ms a frame) and keeps it next to it: `settings/hwTraffic/near/<LOD 0 name>_l1v1.dae`,
+  outline in `settings/hwTraffic/lod1/`. Nothing of the game's ships with the mod, as with LOD 0. The hand-built
+  lookalikes stay for cars without a LOD 0 model (the semi) and while the models are still being made
+  (`lod1FromNear` off = lookalikes only).
+- **How.** Simplifying the LOD 0 model as it is tears it apart (dozens of separate panels, an engine bay). So the car
+  is shrink-wrapped first: drawn into 4 cm cubes, the outside air flooded in from the edges (glass lets it through, so
+  the seats and dashboard behind the windows stay), the faces between outside air and the car form one closed skin,
+  each corner of it pulled onto the nearest point of the real model and given that point's material, texture
+  coordinates, normal and colour; the glass panes are added back as they are. Edge collapse (Garland-Heckbert
+  quadrics, link condition, material borders kept) then brings it to `lod1Tris` (2500). Pessima: 45 k -> 2.5 k
+  triangles, about 4 s of LuaJIT once per config. Same frame and origin as LOD 0, and placed by LOD 0's box, so the
+  two sit exactly on top of each other; same materials by name, so the paint is the same instance colour.
+- **LOD 2 boxes take the same outline.** The day boxes of a car with a LOD 1 model use that model's height, bonnet
+  line, cabin length and cabin position (`meshlod.profile`).
+- **Fades on every LOD change** (`fade.lua`, `fade_s` 0.5 s, `fadeMode` 'auto' / 'off'). LOD 0 <-> LOD 1 and
+  lookalike changes cross-fade (the old object fades out where the car is while the new one fades in); LOD 1 <-> LOD 2
+  boxes and lights fade the same way; a soft body fades in at the swap while the model car fades out. A demotion (soft
+  body -> LOD 0) shows LOD 0 at once: the soft body is gone that frame, and demotions wait for a hidden moment.
+  Objects only carry fade settings while they fade. UNVERIFIED in game: TSStatic draws alpha from Torque's distance
+  fade fields (`alphaFadeEnable`, `alphaFadeStart`, `alphaFadeEnd`), set each frame round the object's distance to get
+  the alpha wanted; vehicles use `setMeshAlpha`. If the engine ignores the fields, set `fadeMode` 'off' (else a car
+  shows both looks for 0.5 s at a change).
+- **Fix:** `daetrim.index` skipped the "<" of a "</node>" right after "</instance_geometry>", so in our own LOD 0
+  files every node nested in the one before and the transforms multiplied up (only seen when reading those files
+  back, which LOD 1 does).
+- In-game suite `lod1` (tools/harness/lod1_check.lua, criteria in its header): builds, boxes, placement, fade field
+  probe, a held-alpha screenshot, frame time with LOD 1 from LOD 0 on/off and fades on/off.
+
 ## 0.8.0-test (LOD 0: the game's simplified traffic models on rails, 2026-12-02)
 
 - **New LOD 0 between the soft-body cars and LOD 1.** The nearest cars (by screen size, at most `nearCap`: 8 / 14 / 20
