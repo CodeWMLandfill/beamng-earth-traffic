@@ -165,7 +165,7 @@ local enc = function(v) return require('hwTraffic/diag').json(v) end
 local SW_R, SW_HARD, SW_FOLLOW = 400, -3, 80
 local swAcc, swTrack, swSeen = nil, {}, 0
 local function swReset() swAcc = { exp = { real = 0, player = 0, model = 0 }, hard = { real = 0, player = 0, model = 0 },
-  dv = 0, dv2 = 0, dvn = 0, dvMax = 0, cv = 0, cv2 = 0, cvn = 0, sep = 0 } end
+  dv = 0, dv2 = 0, dvn = 0, dvMax = 0, cv = 0, cv2 = 0, cvn = 0, sep = 0, blown = 0 } end
 local swSep = {}
 function M.swapWatch(S1, veh, dt, t)
   if not (S1.W and S1.cor) or dt <= 0 then return end
@@ -197,7 +197,9 @@ function M.swapWatch(S1, veh, dt, t)
             end
             -- own speed minus the model cars in the lane within 150 m: for soft bodies, and as the control the same
             -- for model cars (a car in a queue reads slow either way)
-            if c.tier == 'real' or not c.pinned then
+            -- a soft body over 70 m/s is a physics blow-up (a crash), counted apart, not a speed
+            if c.tier == 'real' and c.v > 70 then swAcc.blown = swAcc.blown + dt
+            elseif c.tier == 'real' or not c.pinned then
               local sum, n = 0, 0
               for _, o in ipairs(arr) do
                 if o ~= c and not o.pinned and math.abs(o.s - c.s) < 150 then sum, n = sum + o.v, n + 1 end
@@ -252,6 +254,7 @@ local function swFlush(S1, t)
     out.cvT = math.floor(swAcc.cvn * 10) / 10
   end
   out.sep = swAcc.sep
+  out.blown = math.floor(swAcc.blown * 10) / 10
   local keep, done = {}, {}
   for _, r in ipairs(swTrack) do
     if t - r.t0 >= 3 then

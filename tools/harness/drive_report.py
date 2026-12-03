@@ -45,6 +45,7 @@ def swap_lines(rows):
         m = sum(s.get('cv', 0) * s.get('cvT', 0) for s in sws) / cvt
         sd = (sum((s.get('cvSd', 0) ** 2) * s.get('cvT', 0) for s in sws) / cvt) ** 0.5
         out.append(f'  control, the same for model cars: mean {m:+.1f} km/h, spread {sd:.1f} ({cvt:.0f} car-s)')
+    out.append(f'  soft bodies over 70 m/s (physics blow-ups): {sum(s.get("blown", 0) for s in sws):.1f} car-s')
     out.append(f'  model cars pushed apart (micro.separate, a car inside another): {sum(s.get("sep", 0) for s in sws)}')
     sw = [x for s in sws for x in s.get('swaps') or []]
     for d in ('in', 'out'):
