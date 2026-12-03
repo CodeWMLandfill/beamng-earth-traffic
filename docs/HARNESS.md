@@ -227,10 +227,25 @@ wrote heights in 0.1 m steps) and skipping road rays that hit an overpass (> 1.5
 
   Bounce and off_road do not separate 0.7.1 from later builds on the driving suite either (provisional stays).
   So the 27 % spin rate was checker noise; real post-swap spins are rare (0-3 %). Not done: 3-4 trials per build.
-- **lod1_no_ground on West Coast USA (about 3 %)**: offline, every miss in `20261202_150314_smoke` is on carriageway B
-  at s 7360-7500 (all samples there, both lanes, cars moving), the last 140 m before B's end, which is near the parked
-  player. Not spread over the road, so not the ray in general. Not yet probed in game (ray from higher up, terrain
-  hole or tunnel portal at that spot): open.
+- **lod1_no_ground on West Coast USA (about 3 %): a real placement bug, fixed.** Every miss was on carriageway B at
+  s 7360-7500. Probed in game (`20261202_165224_setup`): B runs on a viaduct 6.4 m above the player's carriageway A.
+  `stepGround` seeded every carriageway with the player's road height, so B's seed ray started under B's deck and took
+  the ground below (about 108 m); the profile stayed ~7 m low and, past the last ray hit, ran downhill at the 8 % cap
+  to 91 m where the road is 105 m: puppets under the terrain. Rays from 20 m and 100 m up hit the road at line height
+  (no tunnel, bridge or hole). Fix: `ground.seedZ` shifts the seed by the difference of the two carriageways' line
+  heights (capped at 30 m; packs without heights give 0, so I-405 is unchanged); test
+  `test_ground.other_carriageway_on_a_viaduct_is_seeded_at_its_own_height`. Smoke after (`20261202_170709_smoke`):
+  no_ground 0 % (was 2.7-3.6 % on every smoke), off_road 0 (was 1.68), bounce 1.67 (was 5.70), drop-in 1.7 % (n 59),
+  spin 0; FAIL only on parked_cars_moving 17 vs 14 (its known 12-17 swing).
+- **swap-stress `20261202_165931_swapstress`** (with the fix): 21 swaps (too few to read), no_ground 0 %, off_road 0.
+- **`i405-reload`** (new suite: Earth, reload twice, the mod loads the pack again by itself), run
+  `20261202_171136_i405reload`: **fails**. After the first reload the pack loads again, but the model throws
+  `corridor.lua:200` ('n' nil, laneOffset) once and `micro.lua:128` ('vf' nil) 20 times, `hwTrafficVE.lua:122/99`
+  errors, cars slew off the road after swaps; readiness stays onCorridor false / groundHit false. Open.
+- **`probes`**: the `probe_done` wait passed on a stale heartbeat (results read while "running", next probe refused);
+  `run.py` now only accepts a heartbeat whose seq is at or past the last command. `20261202_172409_probes`: all 7
+  probes (P2, P1, P3, P4, P7, P9, P10) completed; P4 "NO: the AI drove into the puppet" (closest gap 93 m).
+- **Contrarian pass** before every test from 3:40 PM on (owner's rule): notes per item above.
 
 ## The loop
 

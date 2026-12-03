@@ -353,13 +353,16 @@ local function stepGround(now)
   local zRoad = world.groundZ(p.x, p.y, p.z - 3)         -- ray from 1 m above the vehicle's reference point
   if not zRoad or zRoad > p.z + 0.5 or zRoad < p.z - 3 then zRoad = p.z - 0.5 end
   local budget = 40
+  local refCw = S.playerCw and S.cor.cways[S.playerCw]
+  local refS = refCw and S.player and S.player.s
   for _, id in ipairs(S.cor.order) do
     local s = env.centre[id]
     local cw = S.cor.cways[id]
     if s then
       local sd = S.groundSeed[id]
       if not sd or now - sd.t > 2 or math.abs(sd.s - s) > 60 then
-        sd = { i = ground.seed(cw, s, zRoad, now), s = s, t = now }
+        -- another carriageway may run higher or lower than the player's (a viaduct): seed it at its own height
+        sd = { i = ground.seed(cw, s, ground.seedZ(cw, s, zRoad, refCw, refS), now), s = s, t = now }
         S.groundSeed[id] = sd
       end
       local before = ground.stats.rays

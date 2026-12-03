@@ -198,6 +198,25 @@ SUITES = {
             {'do': 'record', 'on': False},
         ],
     },
+    # 'reload' on BeamNG.Earth (I-405, Bellevue): after a code reload the mod loads the corridor again by itself
+    # (tryAutoLoad: the all-US data if installed, else the I-405 pack), so wait for it instead of buildHere
+    'i405-reload': {
+        'earth': True,
+        'steps': EARTH_START + [
+            {'sleep': 20},
+            {'do': 'record', 'on': True},
+            {'sleep': 30},
+        ] + [
+            s for n in (1, 2) for s in (
+                {'do': 'reload', 'save': f'reload{n}', 'timeout': 60},
+                {'do': 'config', 'v': {'autoEnabled': False}, 't': {'showUI': False}, 'seed': 4242},
+                {'do': 'loadUS', 'may_fail': True},
+                {'wait': 'corridor', 'timeout': 180},
+                {'wait': 'ready', 'timeout': 180},
+                {'sleep': 30},
+            )
+        ] + [{'do': 'record', 'on': False}],
+    },
     # nightly on BeamNG.Earth: I-405 at three spots and three times of day (about 45 min)
     'i405-nightly': {
         'earth': True,

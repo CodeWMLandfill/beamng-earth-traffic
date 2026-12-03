@@ -283,6 +283,7 @@ class Runner:
                     args.update(src)
                 r = self.mb.send(st['do'], timeout=st.get('timeout', 30), **args)
                 rec['reply'] = r
+                self.last_seq = r.get('seq') or getattr(self, 'last_seq', 0)
                 if st.get('save'):
                     self.saved[st['save']] = r
                 if not r.get('ok') and not st.get('may_fail'):
@@ -294,7 +295,9 @@ class Runner:
                     'level': lambda hb: bool(hb.get('level')),
                     'corridor': lambda hb: (hb.get('ready') or {}).get('corridor'),
                     'ready': lambda hb: (hb.get('ready') or {}).get('ready'),
-                    'probe_done': lambda hb: not hb.get('probe'),
+                    # only a heartbeat written after the last command counts: an older one does not show the
+                    # probe just started (runs 20261202_171811 / _172041_probes: results read while 'running...')
+                    'probe_done': lambda hb: (hb.get('seq') or 0) >= getattr(self, 'last_seq', 0) and not hb.get('probe'),
                 }
                 rec['hb'] = self.watch(st.get('timeout', 120), checks[w])
             elif 'sleep' in st:

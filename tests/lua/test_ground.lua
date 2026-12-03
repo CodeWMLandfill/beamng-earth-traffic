@@ -194,4 +194,42 @@ function S.measured_samples_are_measured_again()
   if not savedVec then vec3 = nil end
 end
 
+-- West Coast USA harness runs 2026-12-02: lod1_no_ground about 3 %, every miss on carriageway B near its end. The
+-- player was on A; B runs on a viaduct 6.4 m higher there. Both carriageways were seeded at the player's road height,
+-- so B's seed ray started under its deck and the profile took the ground under the viaduct (then ran on downhill at
+-- the capped grade, 14 m under the road). The seed now follows the difference of the line heights.
+function S.other_carriageway_on_a_viaduct_is_seeded_at_its_own_height()
+  local saved, savedVec = rawget(_G, 'be'), rawget(_G, 'vec3')
+  -- A at x 0, ground 100 everywhere; B at x 30 on a deck 6.4 m up from y 0 to 1000
+  be = { getSurfaceHeightBelow = function(_, p)
+    local best = 100 <= p.z and 100 or -1e10
+    if math.abs(p.x - 30) < 8 and p.y >= 0 and p.y <= 1000 and 106.4 <= p.z then best = 106.4 end
+    return best
+  end }
+  if not savedVec then vec3 = function(x, y, z) return { x = x, y = y, z = z } end end
+  local pa, pb = {}, {}
+  for y = 0, 1000, 50 do pa[#pa + 1] = { 0, y, 100.2 }; pb[#pb + 1] = { 30, y, 106.5 } end
+  local A = { id = 'A', line = geo.polyline(pa) }
+  local B = { id = 'B', line = geo.polyline(pb) }
+  ground.reset()
+  local now = 0
+  for f = 1, 300 do
+    now = f / 60
+    local zB = ground.seedZ(B, 400, 100, A, 400)
+    local iB = ground.seed(B, 400, zB, now)
+    ground.update(B, iB, 500, 300, now, 40)
+  end
+  T.near(ground.seedZ(B, 400, 100, A, 400), 106.3, 0.01, 'seed height follows the line difference')
+  T.near(ground.seedZ(A, 400, 100, A, 400), 100, 0.01, 'own carriageway: the wheel height')
+  T.near(ground.seedZ(B, 400, 100, nil, nil), 100, 0.01, 'no player carriageway: the wheel height')
+  local worst, at = 0, 0
+  for s = 100, 900, 10 do
+    local e = math.abs((ground.at(B, s) or -1e9) - 106.4)
+    if e > worst then worst, at = e, s end
+  end
+  T.ok(worst < 0.5, string.format('B profile on the deck: worst %.2f m at s %d', worst, at))
+  be = saved
+  if not savedVec then vec3 = nil end
+end
+
 return S
