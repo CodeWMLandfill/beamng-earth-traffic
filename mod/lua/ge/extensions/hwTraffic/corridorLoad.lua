@@ -212,7 +212,7 @@ local function toSpec(id, name, nodes, rampsFromBranches)
   local segLanes, segSpeed = {}, {}
   for i = 1, #pts - 1 do segLanes[i] = lanes[i + 1]; segSpeed[i] = speeds[i + 1] end
   return { id = id, name = name, points = pts, lanes = segLanes, speed_kmh = segSpeed, ramps = ramps,
-    demand = { tier = 4, setting = 'urban' } }
+    demand = { tier = 4 } }
 end
 
 -- Build a corridor from the road under the player: `ahead` m forward, `behind` m back, plus the opposite direction

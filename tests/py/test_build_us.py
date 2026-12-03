@@ -244,7 +244,7 @@ class BuildUsTest(unittest.TestCase):
                 shutil.rmtree(out)
             index = build_us.main(['--state', 'WA', '--osm-file', osm_path, '--hpms', hp, '--tmas', vol,
                                    '--tmas-stations', sta, '--detectors', det, '--out', out, '--year', '2026',
-                                   '--cache', os.path.join(tmp, 'cache')])
+                                   '--cache', os.path.join(tmp, 'cache'), '--no-flow-model'])
         finally:
             shutil.rmtree(tmp)
         wa = index['states']['WA']
