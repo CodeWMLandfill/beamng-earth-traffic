@@ -3,8 +3,11 @@
 -- soft-body cars of our pool use (Aidan, 2026-12-02: "soft body" = the traffic models). Static meshes (TSStatic: no
 -- physics, no collision) moved along the rails by our model, like the puppets. The files are made from the player's
 -- own install at runtime (nearbuild.lua); nothing of the game's ships with the mod.
---   look     each model car gets one of the simplified configs our pool has for its look (picked by the car's id)
---            and keeps it; the model file is that config trimmed to its own parts (nearbuild.lua, in the user
+--   look     each model car gets one of the simplified configs our pool has for its look and keeps it: the one
+--            with the most free pool cars per LOD 0 car already showing it (ties by the car's id), so the swap
+--            finds its exact soft body more often; a car close to its swap whose config has no free pool car is
+--            given one that has, but only while it is out of view (M.relook); a car demoted from soft body shows
+--            the config of the pool car it was (main's onBound). The model file is that config trimmed to its own parts (nearbuild.lua, in the user
 --            folder); the swap then prefers the pool car of that exact config (match.lua, matchNearBonus), so LOD 0
 --            and the soft body are the same model, and the paint is the car's own colour on both (the paint thread
 --            recolours the soft body to the LOD colour at bind)
@@ -60,17 +63,71 @@ end
 M.indexPool = indexPool
 function M.resetKinds() poolSig, M.byVariant = nil, {} end
 
+-- Free pool cars per config (parked or on standby: what a swap can take now) and LOD 0 cars showing each config.
+M.free, M.claims = {}, {}
+M.stats.relooks = 0
+function M.countFree(pool)
+  local f = {}
+  for _, e in ipairs(pool or {}) do
+    if e.config and (e.state == 'parked' or e.state == 'standby') then f[e.config] = (f[e.config] or 0) + 1 end
+  end
+  M.free = f
+end
+function M.countClaims(set)
+  local c = {}
+  for car in pairs(set or {}) do
+    local n = car.near
+    if n then c[n.config] = (c[n.config] or 0) + 1 end
+  end
+  M.claims = c
+end
+
+-- The best config of list l for a car: the most free pool cars per LOD 0 car already showing it; ties by the car's
+-- id (golden-ratio hash: no draw from the model's RNG). skip = a config not to take (the one it has).
+local function best(l, car, skip, needFree)
+  local h = ((car.id or 0) * 0.6180339887) % 1
+  local bestL, bk = nil, -math.huge
+  for i, look in ipairs(l) do
+    local free = M.free[look.config] or 0
+    if look.config ~= skip and (not needFree or free > 0) then
+      local k = (free + 0.5) / ((M.claims[look.config] or 0) + 1) + 0.001 * (((i - 1) / #l + h) % 1)
+      if k > bk then bestL, bk = look, k end
+    end
+  end
+  return bestL
+end
+
 -- The simplified model for a model car: { config, shape, model }, one of the configs our pool has for the car's
--- variant, picked by id (golden-ratio hash, like cars.variantFor: no draw from the model's RNG) and kept. nil = none
--- (the semi, or the pool has none of that look yet: asked again later).
+-- variant, kept once chosen. nil = none (the semi, or the pool has none of that look yet: asked again later).
 function M.lookFor(car)
   if car.near then return car.near end
   local vr = car.variant
   local l = vr and M.byVariant[vr.name]
   if not l or #l == 0 then return nil end
-  local i = math.floor((((car.id or 0) * 0.6180339887) % 1) * #l) + 1
-  car.near = l[i]
+  car.near = best(l, car)
+  M.claims[car.near.config] = (M.claims[car.near.config] or 0) + 1
   return car.near
+end
+
+-- A car near its swap whose config has no free pool car takes another config of its look that has one, if it is
+-- out of view (the player never sees the model change). Returns true when it changed.
+function M.relook(car, inView)
+  local n = car.near
+  if not n or inView or (M.free[n.config] or 0) > 0 then return false end
+  local l = car.variant and M.byVariant[car.variant.name]
+  local alt = l and best(l, car, n.config, true)
+  if not alt then return false end
+  M.claims[n.config] = math.max(0, (M.claims[n.config] or 1) - 1)
+  M.claims[alt.config] = (M.claims[alt.config] or 0) + 1
+  car.near = alt
+  M.stats.relooks = M.stats.relooks + 1
+  return true
+end
+
+-- The look of a pool car (a demoted soft body keeps showing what it was).
+function M.lookOf(e)
+  if e and e.nearShape and e.config then return { config = e.config, shape = e.nearShape, model = e.model } end
+  return nil
 end
 
 -- Is a LOD 0 model ready for this car? (tiers.updateNear)
@@ -97,6 +154,7 @@ end
 -- materials are then loaded by the game itself).
 function M.checkMaterials(pool)
   indexPool(pool or {})
+  M.countFree(pool)
   if M.materialsOk then return true end
   for _, e in ipairs(pool or {}) do
     if e.model == config.SIMPLE_MODEL and e.vid then
@@ -204,7 +262,19 @@ function M.update(set, poseOf, cam, night, frameT, cwOf)
     if not set[car] or car.tier == 'real' or car.removed then hide(it); M.byCar[car] = nil end
   end
   local flip = config.t.nearFlip
+  M.countClaims(set)
+  local horizon = config.v.promoteHorizonFree_s + 2
+  local nowT = frameT or 0
   for car in pairs(set) do
+    -- close to its swap and its soft body is taken: another config of its look, while out of view
+    if car.near and (car.reachT or math.huge) < horizon and cam and (car.relookAt or 0) <= nowT then
+      car.relookAt = nowT + 30           -- frames: about twice a second
+      local x, y, z = poseOf(car)
+      if x then
+        local inView = require('hwTraffic/tiers').view(cam, x, y, (car.zDraw or z) + 0.8)
+        if M.relook(car, inView) then M.release(car) end
+      end
+    end
     local look = car.tier ~= 'real' and not car.removed and M.lookFor(car)
     local it = look and M.byCar[car]
     if look and not it then
@@ -212,7 +282,7 @@ function M.update(set, poseOf, cam, night, frameT, cwOf)
       if it then it.car = car; M.byCar[car] = it end
     end
     local sh = look and M.shapes[look.shape]
-    if it and sh and not sh.ok then hide(it); M.byCar[car] = nil; it = nil end
+    if it and (it.shape ~= look.shape or (sh and not sh.ok)) then hide(it); M.byCar[car] = nil; it = nil end
     local x, y, z, dx, dy
     if it then x, y, z, dx, dy = poseOf(car) end
     if x then

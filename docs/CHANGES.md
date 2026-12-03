@@ -20,6 +20,13 @@
 - **Seamless swaps both ways.** A swap prefers the pool car of exactly the config LOD 0 shows (`matchNearBonus`); a
   demoted soft body becomes LOD 0 in the same frame. Paint is the car's own colour on LOD 0 (`instanceColor`),
   matching the paint thread's plan to recolour the soft body to the LOD colour at bind.
+- **The exact soft body more often.** In game only ~45 % of swaps out of LOD 0 got the pool car of the very model
+  LOD 0 showed: every miss was a forced swap (a car close to the player) whose model had no free pool car. Now LOD 0
+  picks the model with the most free pool cars per LOD 0 car already showing it; a car near its swap whose model has
+  none free takes another of its look while out of view; a demoted soft body shows the model it was; and the pool
+  default is 24 cars (was 17; a config.json saved before 0.8 with 17 takes the new default). Offline with a parked
+  player for 10 min: 53 % before, 58 % with the picks alone, 85 % with pool 24, 92 % with 32. Swap records carry
+  `tier`, `nearCfg`, `nearFree`, `cfg`; `real.stats.nearSwaps` / `nearSame` count them.
 - Unverified in game: a built .dae loads as a TSStatic with the vehicle's materials; `getObjBox`; vehicles face -Y
   (`nearFlip`); `instanceColor` drives the `traffic_paint` palette; `core_vehicle_manager.getVehicleData`,
   `readFile` / `writeFile` on `/settings/...`; spawning with `config = 'vehicles/simple_traffic/<cfg>.pc'`.

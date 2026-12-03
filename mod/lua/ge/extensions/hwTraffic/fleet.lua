@@ -92,7 +92,7 @@ end
 -- shares in config.POOL (largest remainder). Returns { [POOL index] = n }.
 function M.counts(total)
   local P = config.POOL
-  total = math.max(#P, math.floor(total or config.v.poolSize or 17))
+  total = math.max(#P, math.floor(total or config.v.poolSize or 24))
   local base = 0
   for _, k in ipairs(P) do base = base + k.n end
   local out, rem, used = {}, {}, 0

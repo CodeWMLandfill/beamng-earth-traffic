@@ -302,7 +302,7 @@ function S.z_lod0_runs_on_fake_engine()
     if e.own and e.model == 'simple_traffic' then nSimple = nSimple + 1 end
     if e.own then T.ok(not (e.config and e.config:find('parked')), 'never a parked twin') end
   end
-  T.eq(nSimple, 16, 'every pool car but the semi is a simplified traffic model: ' .. nSimple)
+  T.eq(nSimple, config.v.poolSize - 1, 'every pool car but the semi is a simplified traffic model: ' .. nSimple)
   -- one trimmed model file per config, in the user folder, without the other variants
   T.ok(nearbuild.stats.built >= 8, 'LOD 0 models built: ' .. nearbuild.stats.built)
   T.eq(nearbuild.stats.failed, 0, 'none failed: ' .. tostring(next(nearbuild.why)))
@@ -339,9 +339,19 @@ function S.z_lod0_runs_on_fake_engine()
   T.ok(same >= fromNear * 0.6, string.format('most take the same config: %d of %d', same, fromNear))
   print(string.format('      LOD 0: %d built, max %d on screen, %d objects, swaps from LOD 0 %d (same config %d)',
     nearbuild.stats.built, maxNear, nearmodels.stats.objects, fromNear, same))
+  -- the same in heavy use: with the player parked, cars pass close in the next lane and are swapped in view (forced),
+  -- the case the game showed (45 % same config at pool 17, 2026-12-02). Pool 24 + load-aware pick: about 85 %.
+  local n0, s0 = real.stats.nearSwaps or 0, real.stats.nearSame or 0
+  E.player.vel = vec3(0, 0, 0)
+  for f = 1, 60 * 240 do step(60 * 150 + f) end
+  local nS, sS = (real.stats.nearSwaps or 0) - n0, (real.stats.nearSame or 0) - s0
+  T.ok(nS > 40, 'swaps from LOD 0 with the player parked: ' .. nS)
+  T.ok(sS >= nS * 0.7, string.format('parked: the exact model %d of %d', sS, nS))
+  print(string.format('      parked 4 min: %d swaps from LOD 0, %d the exact model; %d re-picks out of view', nS, sS,
+    nearmodels.stats.relooks))
   -- switch off: no LOD 0 cars after the next selection
   config.t.nearTier = false
-  for f = 1, 30 do step(60 * 150 + f) end
+  for f = 1, 30 do step(60 * 400 + f) end
   local n = 0
   for _ in pairs(main.S.nearSet) do n = n + 1 end
   T.eq(n, 0, 'switch off: LOD 1 only')

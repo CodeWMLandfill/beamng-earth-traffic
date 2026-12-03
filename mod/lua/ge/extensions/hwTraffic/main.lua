@@ -408,8 +408,10 @@ local function stepTiers(cam, now)
   end
 end
 
-real.onBound = function(car)
+real.onBound = function(car, e)
   tiers.onPromoted(S.T, car, world.now())
+  -- when it is demoted again, LOD 0 shows the pool car it was, not the look it had before
+  car.near = nearmodels.lookOf(e) or car.near
   puppets.release(car)
   nearmodels.release(car)
   S.puppetSet[car], S.nearSet[car], S.lod1Set[car] = nil, nil, nil
@@ -641,7 +643,12 @@ function M.onExtensionLoaded()
   if type(saved) == 'table' then
     if saved.modEnabled == false then config.modEnabled = false end
     if saved.preset then config.applyPreset(saved.preset) end
-    for k, v in pairs(saved.v or {}) do if config.v[k] ~= nil and type(v) == type(config.v[k]) then config.v[k] = v end end
+    -- 0.8: the pool default went from 17 to 24 (LOD 0 finds its exact soft body 85 % of the time instead of 58 %);
+    -- a file saved before 0.8 (no version) that holds the old default takes the new one
+    local old = saved.version == nil
+    for k, v in pairs(saved.v or {}) do
+      if config.v[k] ~= nil and type(v) == type(config.v[k]) and not (old and k == 'poolSize' and v == 17) then config.v[k] = v end
+    end
     for k, v in pairs(saved.t or {}) do if config.t[k] ~= nil and type(v) == type(config.t[k]) then config.t[k] = v end end
   end
   diag.log('I', 'main', 'hwTraffic %s loaded%s', config.VERSION, config.modEnabled and '' or ' (switched off)')
@@ -652,7 +659,7 @@ end
 
 function M.saveConfig(quiet)
   local ok = world.writeJson(world.userPath('config.json'),
-    { modEnabled = config.modEnabled, preset = config.preset, v = config.v, t = config.t })
+    { version = config.VERSION, modEnabled = config.modEnabled, preset = config.preset, v = config.v, t = config.t })
   if not quiet or not ok then msg(ok and 'settings saved' or 'could not save settings') end
 end
 

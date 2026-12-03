@@ -368,6 +368,15 @@ end
 function M.bind(car, cw, poseOf)
   local pick, cost
   if car.tier ~= 'real' then car.tierBefore = car.tier end     -- for the swap record: LOD 0 or LOD 1 before
+  -- for the swap record: how many pool cars of the config LOD 0 showed were free at this moment
+  car.nearFree, car.nearCfgBefore = nil, car.near and car.near.config
+  if car.near then
+    local n = 0
+    for _, e in ipairs(M.pool) do
+      if e.config == car.near.config and (e.state == 'parked' or e.state == 'standby') then n = n + 1 end
+    end
+    car.nearFree = n
+  end
   if config.t.matchCars then
     local why
     pick, cost, why = match.best(car, M.pool, car.promoteForced)
@@ -503,7 +512,11 @@ function M.finishBind(e)
   recordSwap({ dir = 'in', vid = e.vid, car = car.id, v = speed, s = car.s, lane = car.lane, ms = e.bindMs, x = x, y = y, z = g,
     wait = now() - (e.t0 or now()), slow = e.t0 and now() - e.t0 > 0.02 or false,
     from = before and before.name, to = e.variant and e.variant.name, cost = e.matchCost, forced = car.promoteForced,
-    tier = car.tierBefore, nearCfg = car.near and car.near.config, cfg = e.config })
+    tier = car.tierBefore, nearCfg = car.nearCfgBefore, nearFree = car.nearFree, cfg = e.config })
+  if car.tierBefore == 'near' and car.nearCfgBefore then
+    M.stats.nearSwaps = (M.stats.nearSwaps or 0) + 1
+    if car.nearCfgBefore == e.config then M.stats.nearSame = (M.stats.nearSame or 0) + 1 end
+  end
   if M.onBound then M.onBound(car, e) end
   return true
 end

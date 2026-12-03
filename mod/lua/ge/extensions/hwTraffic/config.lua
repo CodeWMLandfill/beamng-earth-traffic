@@ -46,7 +46,9 @@ M.v = {
   matchRepeatBonus = 1.0,         -- the vehicle that stood in for this car last time
   matchParkedPenalty = 0.5,       -- a parked vehicle needs 2-3 frames to wake (standby is instant)
   -- our own pool of real vehicles (fleet.lua): spawned when the mod turns on, deleted when it turns off
-  poolSize = 17,                  -- vehicles in our pool (POOL shares; each kind keeps at least one); 11..40
+  poolSize = 24,                  -- vehicles in our pool (POOL shares; each kind keeps at least one); 11..40. 0.8: 24 (was
+                                  -- 17): a swap out of LOD 0 finds a free pool car of the exact model 85 % of the time
+                                  -- (17: 58 %, 32: 92 %; offline, parked player, 10 min). Parked cars cost no physics
   matchSemiMismatch = 20,         -- cost of a semi for a car or a car for a semi: only ever taken when forced
   poolSpawnGap_s = 0.5,           -- one spawn at a time (a spawn stalls the game 0.2-1 s)
   semiOverlap_m = 2.4,            -- how far the trailer's front sits over the tractor (hitch geometry, tune in game)
@@ -175,7 +177,7 @@ M.v = {
 }
 
 -- Our pool of real vehicles (fleet.lua): every look the model draws has a stand-in, the semi included (the game's
--- own traffic never spawns semis). n per kind at the default poolSize (17 vehicles; at most realSlots drive at once, the rest
+-- own traffic never spawns semis). n per kind at the default poolSize (24 vehicles; at most realSlots drive at once, the rest
 -- stay parked and cost no physics). models: stock vehicles tried in order (the first the game has is used);
 -- trailer: coupled behind a semi. The variant is the intended look; the game's own body style wins when it has one.
 -- 0.8: the soft-body cars are the game's simplified TRAFFIC models (Aidan, 2026-12-02: "soft body" means the traffic

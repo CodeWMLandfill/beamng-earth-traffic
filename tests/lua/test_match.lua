@@ -90,6 +90,7 @@ function S.bind_adopts_look_and_places_the_trailer()
   local ms = W.mic[cw.id]
   E.player = E.newVehicle(vec3(500, 0, 0.5), vec3(1, 0, 0), 0)
   config.v.poolSpawnGap_s = 0
+  config.v.poolSize = 17
   for _ = 1, 40 do E.frame = E.frame + 1; fleet.update(E.frame) end
   T.eq(fleet.state, 'ready', 'pool spawned')
   T.eq(#real.pool, 17, 'pool size')

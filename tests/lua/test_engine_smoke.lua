@@ -81,8 +81,8 @@ function S.main_runs_on_fake_engine()
   T.eq(config.v.puppetCap, 150, 'preset puts it back')
   T.eq(main.uiSet('nonsense', 1).values.nonsense, nil, 'unknown keys ignored')
   T.eq(fleet.state, 'ready', 'our own pool spawned')
-  T.eq(fleet.stats.spawned, 17, 'pool size 17 by default')
-  T.ok(real.taken and #real.pool == 12 + 17, 'traffic taken over plus our pool: ' .. #real.pool)
+  T.eq(fleet.stats.spawned, 24, 'pool size 24 by default')
+  T.ok(real.taken and #real.pool == 12 + 24, 'traffic taken over plus our pool: ' .. #real.pool)
   local semi
   for _, e in ipairs(real.pool) do if e.trailer then semi = e end end
   T.ok(semi and semi.variant.name == 'truck' and semi.len > 15, 'a semi with its trailer in the pool')
@@ -120,7 +120,7 @@ function S.main_runs_on_fake_engine()
     T.ok(real.stats.reparked >= 1 and (parkedE.state ~= 'parked' or not E.vehicles[parkedE.vid].active),
       're-parked a car the game switched on: ' .. real.stats.reparked)
   end
-  T.ok(#real.pool == 13 + 17 and real.stats.lateTakeovers == 1, 'late traffic car taken over: pool ' .. #real.pool)
+  T.ok(#real.pool == 13 + 24 and real.stats.lateTakeovers == 1, 'late traffic car taken over: pool ' .. #real.pool)
   config.v.standby = standby0
   config.t.noPromotions = false
   local ts = S2.T.stats
