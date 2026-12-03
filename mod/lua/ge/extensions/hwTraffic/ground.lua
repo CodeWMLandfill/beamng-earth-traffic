@@ -110,6 +110,32 @@ local function reacquire(x, y, zExp, band)
   return g
 end
 
+-- Bridges and stacked roads (structures run 2026-12-03, I-5 Ship Canal Bridge / I-90 floating bridge): where the road
+-- has two levels, the profile could follow the wrong one. The game's road graph (map.getMap, what the AI drives on;
+-- BeamNG.Earth has it some 450 m round the player) is the tie-break: where an edge of it lies within GRAPH_XY m of
+-- the line in plan and more than GRAPH_DZ m off the height the profile expects, the sample is measured at the
+-- graph's height instead, if a ray finds the road there. M.GRAPH = false turns it off.
+M.GRAPH = true
+M.GRAPH_XY = 6
+M.GRAPH_DZ = 3
+function M.graphZ(x, y, z)
+  local mp = rawget(_G, 'map')
+  if not (mp and mp.findClosestRoad and mp.getMap) then return nil end
+  local ok, n1, n2 = pcall(mp.findClosestRoad, vec3(x, y, z))
+  if not ok or not n1 or not n2 then return nil end
+  local okm, m = pcall(mp.getMap)
+  local nodes = okm and m and m.nodes
+  local a, b = nodes and nodes[n1], nodes and nodes[n2]
+  if not (a and b and a.pos and b.pos) then return nil end
+  local ax, ay, bx, by = a.pos.x, a.pos.y, b.pos.x, b.pos.y
+  local dx, dy = bx - ax, by - ay
+  local l2 = dx * dx + dy * dy
+  local t = l2 > 0 and max(0, min(1, ((x - ax) * dx + (y - ay) * dy) / l2)) or 0
+  local px, py = ax + dx * t, ay + dy * t
+  if (px - x) ^ 2 + (py - y) ^ 2 > M.GRAPH_XY ^ 2 then return nil end
+  return a.pos.z + (b.pos.z - a.pos.z) * t
+end
+
 local function fill(cw, p, i, from, dirn, now)
   local zPrev = p.z[from]
   local zPrev2 = p.z[from - dirn]
@@ -122,7 +148,22 @@ local function fill(cw, p, i, from, dirn, now)
   p.run = p.run or {}
   if s < 0 or s > cw.line.length then p.z[i], p.est[i], p.t[i], p.run[i] = zExp, true, now, run + 1; return end
   local x, y = geo.sample(cw.line, s, 0)
-  local g = probe(x, y, zExp, M.UP, M.DOWN)
+  local g
+  if M.GRAPH then
+    local gz = M.graphZ(x, y, zExp)
+    if gz and math.abs(gz - zExp) > M.GRAPH_DZ then
+      g = probe(x, y, gz, M.UP, M.DOWN)
+      if g then
+        M.stats.graphFix = (M.stats.graphFix or 0) + 1
+        if not M.graphLogged then
+          M.graphLogged = true
+          require('hwTraffic/diag').log('I', 'ground', '%s s=%.0f: road height %.1f m from the game road graph (profile expected %.1f)',
+            tostring(cw.id), s, g, zExp)
+        end
+      end
+    end
+  end
+  g = g or probe(x, y, zExp, M.UP, M.DOWN)
   if not g and run > 0 then
     g = reacquire(x, y, zExp, min(M.GAP_MAX, M.UP + run * M.GAP_WIDEN))
     if g then M.stats.reacquired = (M.stats.reacquired or 0) + 1 end

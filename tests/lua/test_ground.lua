@@ -49,6 +49,43 @@ end
 
 -- v1 test feedback: "cars jumping up and down, in and out of the ground". The per-car ray alternates between the
 -- road mesh and the terrain 0.5 m under it, and some rays miss: the drawn height must stay steady. Past the end
+
+-- structures run 2026-12-03 (I-90 floating bridge): the car set down on the ground under a bridge deck 10 m up, and
+-- the profile followed it there. The game's road graph runs on the deck: the profile is measured at its height.
+function S.profile_takes_the_deck_the_road_graph_is_on()
+  local saved, savedVec, savedMap = rawget(_G, 'be'), rawget(_G, 'vec3'), rawget(_G, 'map')
+  local function deck(y) return (y >= 400 and y <= 1600) and 10 or nil end
+  be = { getSurfaceHeightBelow = function(_, p)
+    local d = deck(p.y)
+    if d and d <= p.z then return d end
+    return 0
+  end }
+  if not savedVec then vec3 = function(x, y, z) return { x = x, y = y, z = z } end end
+  local nodes = {}
+  for y = 0, 2000, 50 do nodes[y] = { pos = { x = 0, y = y, z = deck(y) or 0 } } end
+  map = { getMap = function() return { nodes = nodes } end,
+    findClosestRoad = function(p)
+      local a = math.max(0, math.min(1950, math.floor(p.y / 50) * 50))
+      return a, a + 50, 0
+    end }
+  local pts = {}
+  for y = 0, 2000, 50 do pts[#pts + 1] = { 0, y, 0 } end
+  local cw = { id = 'EB', line = geo.polyline(pts) }
+  ground.reset()
+  local i0 = ground.seed(cw, 800, 0.5, 0)        -- on the ground under the deck
+  for _ = 1, 20 do ground.update(cw, i0, 700, 700, 0, 40) end
+  T.near(ground.at(cw, 1000), 10, 0.5, 'on the deck, not the ground under it')
+  T.near(ground.at(cw, 300), 0, 0.5, 'before the bridge: the ground road')
+  ground.GRAPH = false
+  ground.reset()
+  i0 = ground.seed(cw, 800, 0.5, 0)
+  for _ = 1, 20 do ground.update(cw, i0, 700, 700, 0, 40) end
+  T.near(ground.at(cw, 1000), 0, 0.5, 'without the graph: the old behaviour (under the deck)')
+  ground.GRAPH = true
+  be, map = saved, savedMap
+  if not savedVec then vec3 = nil end
+end
+
 -- of the profile a car keeps the nearest profile height instead of dropping to the line height 30 m below.
 function S.car_height_is_steady()
   local saved = rawget(_G, 'be')
