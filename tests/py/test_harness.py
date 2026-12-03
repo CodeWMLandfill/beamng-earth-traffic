@@ -297,7 +297,7 @@ class FakeGame(threading.Thread):
             if key:
                 sha = self.read(self.build)
                 t += 0.5
-                hb = {'run': key, 'sha': sha, 'version': 'test', 'level': 'wcusa', 'player': True, 'fps': 60,
+                hb = {'run': key, 'seq': seq - 1, 'sha': sha, 'version': 'test', 'level': 'wcusa', 'player': True, 'fps': 60,
                       'ready': {'ready': True}, 'cars': {'pool': 3}}
                 write_atomic(os.path.join(self.hd, 'heartbeat.json'), json.dumps(hb))
                 p = os.path.join(self.hd, 'inbox', f'{seq}.json')

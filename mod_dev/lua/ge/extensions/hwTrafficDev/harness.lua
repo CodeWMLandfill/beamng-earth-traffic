@@ -14,7 +14,7 @@ local M = {}
 local function clock() return (os.clockhp or os.clock)() end
 
 M.DIR = 'settings/hwTraffic/harness/'
-M.POLL_S = 0.25
+M.POLL_S = 0.1   -- inbox check (one file test); was 0.25 s, ~0.15 s lost per command
 M.BEAT_S = 1.0
 
 local tele = require('hwTrafficDev/tele')
