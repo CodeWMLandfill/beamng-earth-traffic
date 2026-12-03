@@ -32,6 +32,7 @@ M.lod1 = {}          -- config -> { shape, prof } or false (failed)
 M.lod1Why = {}
 M.lod1Stats = { built = 0, cached = 0, failed = 0, ms = 0, frames = 0, tris0 = 0, tris1 = 0 }
 local job            -- the running coroutine { co, config }
+M.boostMs = nil      -- LOD 1 slice per frame while the loading screen is up (main.lua cover), else config.v.lod1BuildMs
 local indexCache = {} -- dae path -> daetrim index (kept for the session: the body files are shared by configs)
 
 local function isTire(mesh) return mesh:find('tire', 1, true) ~= nil end
@@ -269,11 +270,11 @@ local function lod1Job(cfg, lod0)
   local ok, text = pcall(rf, lod0)
   if not ok or type(text) ~= 'string' or #text == 0 then return lod1Fail(cfg, 'cannot read ' .. lod0) end
   coroutine.yield()
-  local budget = (config.v.lod1BuildMs or 3) / 1000
   local t0 = os.clock()
   local sliceStart = t0
+  -- the slice is read each time: behind the pool's loading screen (main.lua) it is M.boostMs
   local function tick()
-    if os.clock() - sliceStart > budget then
+    if os.clock() - sliceStart > (M.boostMs or config.v.lod1BuildMs or 3) / 1000 then
       M.lod1Stats.frames = M.lod1Stats.frames + 1
       coroutine.yield()
       sliceStart = os.clock()
@@ -332,6 +333,18 @@ function M.update(pool)
 end
 
 function M.busy() return job ~= nil end
+
+-- Work left for the pool's configs: a LOD 0 model not yet built or found, or (lod1FromNear) a LOD 1 model.
+function M.pending(pool)
+  if job then return true end
+  for _, e in ipairs(pool or {}) do
+    if e.model == config.SIMPLE_MODEL and e.config and e.vid and M.done[e.config] == nil then return true end
+  end
+  if config.t.lod1FromNear then
+    for cfg, d in pairs(M.done) do if d and M.lod1[cfg] == nil then return true end end
+  end
+  return false
+end
 
 -- a new level: the files stay (cache), the session state goes
 function M.reset()

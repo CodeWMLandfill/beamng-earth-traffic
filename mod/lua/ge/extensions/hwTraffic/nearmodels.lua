@@ -314,6 +314,25 @@ local function acquire(shape)
   return it
 end
 
+-- Behind the pool's loading screen (main.lua): one free object of shape made now, so the engine loads the shape
+-- file there and not on the first frame a car is drawn with it (100-440 ms for a new LOD 0 / LOD 1 model in the
+-- harness runs of 2026-12-03). Kept in the pool for the first car that needs it. true when one was made.
+function M.prewarm(shape)
+  local p = M.pool[shape]
+  if p and #p > 0 then return false end
+  if not p then p = {}; M.pool[shape] = p end
+  local ok, it = pcall(newObject, shape)
+  if not ok then
+    M.shapes[shape] = { ok = false, err = tostring(it) }
+    M.stats.bad = M.stats.bad + 1
+    diag.log('W', 'near', 'creating a %s object failed: %s', shape, tostring(it))
+    return false
+  end
+  p[#p + 1] = it
+  M.stats.objects = M.stats.objects + 1
+  return true
+end
+
 local function hideNow(it)
   local o = scenetree.findObjectById(it.id)
   if o and not it.hidden then o:setHidden(true) end

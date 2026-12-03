@@ -779,7 +779,8 @@ end
 -- about 20 s, while he drove. Like the game's own traffic (freeroam.lua onPlayerCameraReady), the pool now spawns
 -- behind the loading screen: at the level start, and when he turns the mod on or respawns the pool from the menus.
 -- Anything else (no loading screen API) spawns as before. COVER_MAX_S: never hold the screen longer than that.
-local COVER_TAG, COVER_MAX_S = 'hwTrafficPool', 40
+local COVER_TAG, COVER_MAX_S = 'hwTrafficPool', 50
+local coverWork
 local function wall() return (os.clockhp or os.clock)() end
 local function coverStart(why)
   if S.cover or not (config.modEnabled and config.t.ownPool and config.t.poolCover) or fleet.state ~= 'idle' then return end
@@ -791,6 +792,7 @@ local function coverStart(why)
 end
 local function coverEnd(why)
   if not S.cover then return end
+  nearbuild.boostMs = nil
   local gs = rawget(_G, 'core_gamestate')
   if gs and gs.requestExitLoadingScreen then pcall(gs.requestExitLoadingScreen, COVER_TAG) end
   diag.log('I', 'fleet', 'loading screen released: %d vehicles in %.1f s (%s)', fleet.stats.spawned, wall() - S.cover.t0, why)
@@ -798,6 +800,33 @@ local function coverEnd(why)
   S.cover = nil
 end
 M.coverStart, M.coverEnd = coverStart, coverEnd
+
+-- After the pool, the rest of the first-drive loading stays behind the loading screen too (harness first-load and
+-- chaos runs 2026-12-03, after the pool fix: 100-440 ms frames on the first drive from building or first drawing a
+-- car model): the corridor's soft load, the LOD 0 / LOD 1 models of the pool's configs (from the cache, or built
+-- with a bigger slice per frame), then one object of each model shape, one a frame (the engine loads a shape file
+-- the first time an object uses it). true while there is more to do. A corridor that has not started loading
+-- COVER_WAIT_S after the pool is ready (the player is not on a motorway) is not waited for.
+local COVER_WAIT_S = 8
+coverWork = function()
+  local c = S.cover
+  c.poolT = c.poolT or wall()
+  if S.usJob then return true end
+  if not S.W then return wall() - c.poolT < COVER_WAIT_S end
+  if not config.t.nearTier then return false end
+  nearbuild.boostMs = config.v.coverBuildMs
+  if nearbuild.pending(real.pool) then return true end
+  -- LOD 0 files use the materials a simple_traffic vehicle of ours registered: none, no early load of them
+  for cfg, d in pairs(nearmodels.checkMaterials(real.pool) and nearbuild.done or {}) do
+    if d and nearmodels.prewarm(d) then return true end
+    local l1 = config.t.lod1FromNear and nearbuild.lod1[cfg]
+    if l1 and l1.shape and nearmodels.prewarm(l1.shape) then return true end
+  end
+  for _, vr in ipairs(require('hwTraffic/shapes').VARIANTS) do
+    if puppets.prewarm(puppets.shapeFile(vr)) then return true end
+  end
+  return false
+end
 
 -- only where there is road data (as before, a map without any never spawns the pool)
 function M.onPlayerCameraReady()
@@ -820,8 +849,13 @@ function M.onUpdate(dtReal, dtSim, dtRaw)
   pcall(earthcompat.update)
   diag.run('usdata', followUS, t)
   if config.t.ownPool and (S.W or S.cover) then diag.run('fleet', fleet.update, t, S.cover ~= nil) end
-  if S.cover and (fleet.state ~= 'spawning' or wall() - S.cover.t0 > COVER_MAX_S) then
-    coverEnd(fleet.state ~= 'spawning' and 'pool ready' or 'took too long')
+  if S.cover then
+    if wall() - S.cover.t0 > COVER_MAX_S then coverEnd('took too long')
+    elseif fleet.state ~= 'spawning' then
+      local ok, more = pcall(coverWork)
+      if not ok then diag.log('E', 'fleet', 'loading behind the loading screen: %s', tostring(more)) end
+      if not (ok and more) then coverEnd('pool ready') end
+    end
   end
   if S.W and config.t.autoTakeover and not real.gameTaken and S.onCorridor then
     local gt = rawget(_G, 'gameplay_traffic')
