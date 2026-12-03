@@ -62,6 +62,17 @@ This reads every station in the country (a few minutes), saves the profiles to `
 caches the stations in `dist/us_cache/`, so later runs for other states do not need `--tmas` again. The output says how
 many station-days, stations and station locations it read; send me that output if any count is 0.
 
+If FHWA's page refuses you (it blocks many cloud and VPN addresses), the same counts for 2021-2023 are on
+data.transportation.gov, and the builder can fetch the states it builds from there (about 20 minutes a state, one
+query per count station):
+
+```
+python tools/build_us.py --state WA --tmas-api 2023
+```
+
+This gives the state's hourly profiles (grade B roads), but no station locations, so no grade-A stretches at the
+count stations themselves.
+
 ### 3. Several states, or all of them
 
 ```
@@ -80,12 +91,18 @@ python tools/build_us.py --state CA --osm-pbf california-latest.osm.pbf
 
 (https://download.geofabrik.de/north-america/us.html has one `.osm.pbf` per state.)
 
+When Geofabrik is out of reach too and the whole-state Overpass query keeps failing, the builder falls back to asking
+Overpass for 0.5-degree tiles where HPMS has freeways, retrying across the mirrors, and keeps each tile in the cache, so
+a stopped run carries on where it left off. `--osm-tiles` goes straight to tiles. Tiles reach over the state line, so
+the roads are trimmed to those within 150 m of the state's own HPMS sections. Washington took about 5 hours this way
+from a cloud machine with busy mirrors; on a home connection the whole-state query is usually minutes.
+
 ### 4. If the HPMS download fails
 
 The script then carries on with OSM defaults and tells you so. To use HPMS anyway, download it yourself:
 
 1. Open https://data.transportation.gov/d/42um-tgh5 ("HPMS Spatial All Sections - 2024").
-2. Filter `state_code` to your state's FIPS number (Washington is 53) and `f_system` to 1 and 2, then
+2. Filter `stateid` to your state's FIPS number (Washington is 53) and `f_system` to 1 and 2, then
    Export > GeoJSON. The whole country is several GB; filtering first keeps it small.
 3. `python tools/build_us.py --state WA --hpms wa_hpms.geojson`
 
@@ -152,7 +169,7 @@ loads the I-405 pack by hand.
 - Heights: the road starts at your altitude and is calibrated against the ground as you drive; far traffic on long
   climbs can float or sink a little.
 - Express and HOV-only lanes are left out, as before.
-- Written without access to the data hosts: the HPMS field names come from the 2024 dataset's column list and the TMAS
-  layout from FHWA's own conversion tool, but the API query, the station file layout and the Overpass state query have
-  not been run against the real servers. The builder prints what it read at every step, so a problem shows up as a
-  count of 0.
+- Run against the real servers for Washington (2026-12-02): the HPMS API query, Overpass tiles and the TMAS
+  data.transportation.gov reader. Not yet run for real: the whole-state Overpass query (the mirrors were too busy),
+  the TMAS monthly zip and station file layouts from FHWA's page (it refuses cloud machines), and Geofabrik extracts.
+  The builder prints what it read at every step, so a problem shows up as a count of 0.
