@@ -272,6 +272,8 @@ M.t = {
   puppetLights = true,
   simplePool = true,             -- our pool spawns simplified traffic configs (config.POOL[*].bodies); off = full models
   nearTier = true,               -- LOD 0: the game's simplified traffic models on rails (nearmodels.lua); off = LOD 1 only
+  loadShapesAnytime = false,     -- true: a LOD 0 / LOD 1 model file loads the frame a car needs it (a 100-500 ms hitch
+                                  -- the first time mid-drive); false: behind the loading screen or at a calm moment
   nearFlip = false,              -- near models face the other way (the game's vehicles face -Y; probe P11 checks)
   lod1FromNear = true,           -- LOD 1 = the car's LOD 0 model simplified (meshlod.lua); off = the hand-built lookalikes
   fadeMode = 'auto',             -- 'auto' = cross-fade every LOD change (fade.lua), 'off' = instant changes

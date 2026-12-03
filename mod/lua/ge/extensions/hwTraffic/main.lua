@@ -723,6 +723,13 @@ local function update(dtReal, dtSim)
     real.update((S.onCorridor and real.taken) and config.v.standby or 0, S.T.candidates)
     if config.t.nearTier then nearbuild.update(real.pool) end
     nearmodels.checkMaterials(real.pool)
+    if config.t.nearTier then
+      -- a model file not loaded yet waits for a calm moment (nearmodels.loadPending: chaos-i405 400 ms hitches)
+      local pv, sp = world.playerVehicle(), nil
+      if pv then local vel = pv:getVelocity(); sp = math.sqrt(vel.x * vel.x + vel.y * vel.y + vel.z * vel.z) end
+      local sta = rawget(_G, 'simTimeAuthority')
+      nearmodels.loadPending(sta and sta.getPause and sta.getPause() or false, sp, world.now())
+    end
   end)
   -- elevation calibration for packs (US data too): the line heights are moved onto the ground under the player.
   -- 0.8.2 (owner: "floating cars in the sky"; harness audit 2026-12-03: after a teleport Earth holds the player in

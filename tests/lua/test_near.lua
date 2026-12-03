@@ -253,12 +253,38 @@ function S.place_puts_the_box_centre_on_the_car()
   end
 end
 
+-- chaos-i405 2026-12-03: the first object of a model file built mid-drive cost 340-490 ms in one frame. A shape not
+-- loaded yet is not drawn; it is loaded one at a time when the game is paused or the player has stopped CALM_S.
+function S.unloaded_shape_waits_for_a_calm_moment()
+  local config = require('hwTraffic/config')
+  local nearmodels = require('hwTraffic/nearmodels')
+  local was = config.t.loadShapesAnytime
+  config.t.loadShapesAnytime = false
+  nearmodels.loaded, nearmodels.pending = {}, {}
+  local made = {}
+  local prewarm = nearmodels.prewarm
+  nearmodels.prewarm = function(shape) made[#made + 1] = shape; nearmodels.loaded[shape] = true; return true end
+  T.ok(not nearmodels.ready('/a.dae'), 'not loaded: not drawn')
+  T.ok(nearmodels.pending['/a.dae'], 'and wanted')
+  T.eq(nearmodels.loadPending(false, 30, 10), nil, 'driving: nothing loaded')
+  T.eq(nearmodels.loadPending(false, 0.1, 11), nil, 'just stopped: not yet')
+  T.eq(nearmodels.loadPending(false, 0.1, 12.6), '/a.dae', 'stopped 1.6 s: loaded')
+  T.ok(nearmodels.ready('/a.dae'), 'then drawn')
+  nearmodels.ready('/b.dae')
+  T.eq(nearmodels.loadPending(false, 20, 13), nil, 'moving again: the calm time starts over')
+  T.eq(nearmodels.loadPending(true, 20, 13.1), '/b.dae', 'paused: loaded at once')
+  T.eq(#made, 2, 'one load per call')
+  nearmodels.prewarm = prewarm
+  config.t.loadShapesAnytime = was
+end
+
 -- ------------------------------------------------------------------ the whole thing on the fake engine
 function S.z_lod0_runs_on_fake_engine()
   local E = require('engine_stub')
   local config = require('hwTraffic/config')
   local diag = require('hwTraffic/diag')
   config.t.autoLoad = false
+  config.t.loadShapesAnytime = true     -- the gate has its own test (unloaded_shape_waits_for_a_calm_moment)
   -- the game's simplified traffic vehicle: configs per body, a body .dae each (all variants inside), traffic_common
   local dir = '/vehicles/simple_traffic/'
   local bodies = { pessima = 'Sedan', bastion = 'Sedan', fullsize_body = 'Sedan', covet_body = 'Hatchback', roamer = 'SUV',
