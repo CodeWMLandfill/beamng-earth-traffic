@@ -37,6 +37,7 @@ out.near1500, out.stale, out.total = n15, stale, total
 out.lod2, out.lod2Max = imp and imp.stats.drawn, imp and imp.stats.maxD and math.floor(imp.stats.maxD)
 out.lod1 = pup and pup.stats.shown
 out.lod0 = near and near.stats.shown
+out.lod1far = near and near.stats.farShown  -- LOD 1 made from a LOD 0 model (nearmodels.updateFar), not in lod1
 local soft, semis = 0, 0
 for _, e in ipairs(real and real.pool or {}) do
   if e.state == 'bound' then soft = soft + 1; if e.trailer then semis = semis + 1 end end
