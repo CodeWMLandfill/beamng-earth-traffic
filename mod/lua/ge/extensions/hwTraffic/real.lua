@@ -870,7 +870,12 @@ function M.updateBound(e, ms, by, steerNow)
     -- 2026-12-03 harness logs: "slewed 178 deg ... 0.04-0.10 s after the swap", the same angle for every car of a run
     -- (149 deg in another): the heading read in the first frames after the teleport is still the parked one, not a
     -- slew. Those cars were teleported a second time for nothing. Judged from 0.15 s on (a real slew takes longer).
-    local settled = ck.frames > 3 and now() - ck.t0 > 0.15
+    -- i405-reload 2026-12-03: after a level reload the parked heading (149 deg, every car) was still read 0.16-0.60 s
+    -- after the teleport. A stale reading stays exactly the parked one; a real slew turns. So it is judged once the
+    -- heading has moved from its first reading (more than 2 deg), or after 1 s whatever it reads.
+    if not ck.h0x then ck.h0x, ck.h0y = hdx, hdy end
+    local turned = (hdx * ck.h0x + hdy * ck.h0y) / math.max(1e-6, math.sqrt((hdx * hdx + hdy * hdy) * (ck.h0x * ck.h0x + ck.h0y * ck.h0y))) < math.cos(math.rad(2))
+    local settled = ck.frames > 3 and now() - ck.t0 > 0.15 and (turned or now() - ck.t0 > 1.0)
     local seen = false
     if roadErr > config.v.swapYawLimit_deg and settled then
       local cam = world.camera()
@@ -905,6 +910,7 @@ function M.updateBound(e, ms, by, steerNow)
       if okT then
         M.prime(veh, car.v)
         ck.dx, ck.dy, ck.t0, ck.settled, ck.frames = tdx, tdy, now(), nil, 0
+        ck.h0x, ck.h0y = nil, nil
         e.routeKey = nil
         M.route(e, cw, true)
       end
