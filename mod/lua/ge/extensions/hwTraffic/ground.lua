@@ -25,7 +25,7 @@ M.stats = { rays = 0, hits = 0, estimated = 0, seeds = 0, seedFail = 0, budgetHi
 
 local floor, max, min = math.floor, math.max, math.min
 
-function M.reset() M.prof = {} end
+function M.reset() M.prof = {}; M.far = {} end
 
 local function P(cw)
   local p = M.prof[cw.id]
@@ -248,7 +248,7 @@ function M.rawCarZ(cw, car, x, y, zLine, refresh)
   local sc = car.s - (car.len or 4.6) / 2
   local zp = cw and M.at(cw, sc)
   if not zp then
-    local zn = cw and M.near(cw, sc)
+    local zn = cw and (M.near(cw, sc) or M.farAt(cw, sc))
     if zn then return zn + (car.zr or 0) end
     return zLine + (car.zc or 0)
   end
@@ -264,9 +264,54 @@ function M.rawCarZ(cw, car, x, y, zLine, refresh)
   return zp + car.zr
 end
 
--- Profile height or the line height when the profile does not cover s (no ray).
+
+-- ------------------------------------------------------------------ far heights (0.8.2)
+-- The all-US data has no heights: every line runs flat at the player's altitude when it loaded. The profile above
+-- covers the micro window; LOD 2 cars past it were drawn on the flat line, so on I-90 down to the Columbia (250 m
+-- of grade) the far traffic hung in the sky or sank into the hill (owner: "floating cars in the sky", "cars driving
+-- off the road around I-90 near the Columbia river"). Now a sparse far profile: one ray every FAR_STEP m from
+-- FAR_UP m above the line straight down (any surface: at that distance a bridge deck is as good as the road), a few
+-- per frame, each kept FAR_KEEP_S. farAt() interpolates it; nil where nothing was hit (the caller keeps the line).
+M.FAR_STEP = 200
+M.FAR_UP = 800
+M.FAR_KEEP_S = 30
+M.far = {}            -- cwId -> { line, z = {}, t = {} }
+function M.updateFar(cw, sCam, range, now, budget)
+  local f = M.far[cw.id]
+  if not f or f.line ~= cw.line then f = { line = cw.line, z = {}, t = {} }; M.far[cw.id] = f end
+  local n = floor(cw.line.length / M.FAR_STEP)
+  local i0 = floor(sCam / M.FAR_STEP + 0.5)
+  local k = floor(range / M.FAR_STEP) + 1
+  local used = 0
+  for d = 0, k do
+    for _, i in ipairs({ i0 + d, i0 - d }) do
+      if i >= 0 and i <= n and (d > 0 or i == i0) and (not f.t[i] or now - f.t[i] > M.FAR_KEEP_S) then
+        if used >= budget then return used end
+        used = used + 1
+        local x, y, zl = geo.sample(cw.line, i * M.FAR_STEP, 0)
+        local zRef = M.at(cw, i * M.FAR_STEP) or zl
+        local g = world.groundZ(x, y, zRef + M.FAR_UP - 4)
+        M.stats.farRays = (M.stats.farRays or 0) + 1
+        if g and g > zRef - 3 * M.FAR_UP then f.z[i] = g; M.stats.farHits = (M.stats.farHits or 0) + 1 else f.z[i] = false end
+        f.t[i] = now
+      end
+    end
+  end
+  return used
+end
+function M.farAt(cw, s)
+  local f = M.far[cw.id]
+  if not f or f.line ~= cw.line then return nil end
+  local u = s / M.FAR_STEP
+  local i = floor(u)
+  local a, b = f.z[i], f.z[i + 1]
+  if a and b then return a + (b - a) * (u - i) end
+  return nil
+end
+
+-- Profile height, else the far height, else the line height (no ray).
 function M.zAt(cw, s, zLine)
-  return (cw and M.at(cw, s)) or zLine
+  return (cw and (M.at(cw, s) or M.farAt(cw, s))) or zLine
 end
 
 -- Profile coverage for the debug window: samples, estimated share

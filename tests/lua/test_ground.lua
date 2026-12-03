@@ -264,4 +264,24 @@ function S.profile_lands_on_the_road_after_a_gap()
   if not savedVec then vec3 = nil end
 end
 
+-- 0.8.2: the US data lines are flat (no heights). Past the profile, LOD 2 cars stand on the far profile (one ray
+-- every 200 m from high above), not on the flat line: a road falling 250 m to a river 3 km away.
+function S.far_cars_follow_the_terrain_not_the_flat_line()
+  local saved = rawget(_G, 'be')
+  local savedVec = rawget(_G, 'vec3')
+  local function road(y) return 300 - 0.06 * math.max(0, y - 1000) end
+  be = { getSurfaceHeightBelow = function(_, p) local h = road(p.y); return h <= p.z and h or -1e10 end }
+  if not savedVec then vec3 = function(x, y, z) return { x = x, y = y, z = z } end end
+  local pts = {}
+  for y = 0, 8000, 100 do pts[#pts + 1] = { 0, y, 299 } end   -- flat at the player's height
+  local cw = { id = 'EB', line = geo.polyline(pts) }
+  ground.reset()
+  for _ = 1, 40 do ground.updateFar(cw, 500, 6000, 0, 10) end
+  local worst = 0
+  for s = 1000, 6000, 50 do worst = math.max(worst, math.abs(ground.zAt(cw, s, 299) - road(s))) end
+  T.ok(worst < 0.5, string.format('far heights on the road: worst %.2f m (the flat line is up to 300 m off)', worst))
+  be = saved
+  if not savedVec then vec3 = nil end
+end
+
 return S

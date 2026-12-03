@@ -376,6 +376,19 @@ local function stepGround(now)
       if budget <= 0 then break end
     end
   end
+  -- far heights for LOD 2 (ground.updateFar): a few rays a frame out to the LOD 2 range
+  if now - (S.farT or -1) < 0.1 then return end
+  S.farT = now
+  local farBudget = 6
+  local cam = world.camera()
+  for _, id in ipairs(S.cor.order) do
+    local cw = S.cor.cways[id]
+    local sc = geo.project(cw.line, cam.x, cam.y)
+    if sc and farBudget > 0 then
+      farBudget = farBudget - ground.updateFar(cw, sc, math.max(config.v.impostorRangeDay_m, config.v.impostorRangeNight_m),
+        now, farBudget)
+    end
+  end
 end
 
 -- ------------------------------------------------------------------ the frame
