@@ -515,9 +515,16 @@ end
 local function stepTiers(cam, now)
   local T = S.T
   local standby, parked = real.free()
+  -- the cap on physics cars (realSlots) is a cap on cars on the road, not on wanted ones: kept cars (bubble keep,
+  -- wrecks, cars still fading) used to come on top, and with a pool of 24 up to 12-14 were bound at once (harness
+  -- drive-shoulder-jam 2026-12-03 11:48, bound max 12)
+  local onRoad = 0
+  for _, e in ipairs(real.pool) do
+    if e.state == 'bound' or e.state == 'binding' then onRoad = onRoad + 1 end
+  end
   local ctx = { now = now, cam = cam, lists = S.W.mic, posOf = function(c) return poseOf(c) end,
     gapNear = function(c, ahead) local ms = msOf(c); return ms and navgap.first(ms.cw, c.s - 30, c.s + ahead) end,
-    freeSlots = standby + parked,
+    freeSlots = math.min(standby + parked, math.max(0, config.v.realSlots - onRoad)),
     player = S.onCorridor and { car = S.player, cw = S.playerCw, x = S.playerX, y = S.playerY, dx = S.playerDx,
       dy = S.playerDy, onCorridor = true, lat = S.playerMotion.lat, vs = S.playerMotion.vs, vl = S.playerMotion.vl,
       omega = S.playerMotion.omega, omegaT = S.playerMotion.omegaT, headSign = S.playerMotion.headSign } or nil }

@@ -17,7 +17,7 @@ local M = {}
 M.wrapped = nil          -- the collisionfoci table we wrapped
 M.stats = { hidden = 0 }
 
-local ON_ROAD = { bound = true, binding = true, arming = true }
+local ON_ROAD = { bound = true, binding = true }
 
 -- Is vehicle id one of our pool cars that Earth should not treat as a player car?
 function M.offRoadPool(id)
