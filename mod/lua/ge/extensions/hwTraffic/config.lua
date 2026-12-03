@@ -110,6 +110,7 @@ M.v = {
   nearCap = 20,                   -- set by the preset
   nearRange_m = 160,              -- in view; scaled by offscreenWeight / opposingWeight like the puppets
   nearHysteresis = 0.15,          -- a near car keeps its model until 15 % past the range
+  nearHold_s = 1.0,               -- a car stays in LOD 0 this long once there, and does not come back sooner after leaving (lod-cycle flaps)
   matchNearBonus = 2.0,           -- swap cost bonus for the soft-body car of exactly the near car's model and config
   -- LOD 1 from LOD 0 (0.9): each LOD 0 model simplified on the player's PC (meshlod.lua) to this many triangles,
   -- this many ms of each frame while it works (once per config: the files are kept)

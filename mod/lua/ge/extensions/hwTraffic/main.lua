@@ -637,7 +637,19 @@ local function stepPuppets(cam, dt)
     end
     -- LOD 0: the nearest of them get the game's simplified traffic model (the soft body's own look)
     -- (not during a top-down capture: every car is LOD 1 there)
-    local near = tiers.updateNear(S.T, function(c) return not capture.running() and nearmodels.canDraw(c) end, nil, keepNear)
+    -- lod-cycle run 2026-12-03: cars flapped LOD 1 -> LOD 0 -> LOD 1 (and back) within one 0.2 s update at 50-70 m,
+    -- as two cars traded the last LOD 0 places. A car stays in LOD 0 at least nearHold_s after it got there, and
+    -- does not come back for nearHold_s after it left (unless it is the only way to fill the places).
+    local hold = config.v.nearHold_s or 1.0
+    for c in pairs(S.nearSet) do
+      if c.nearAt and now - c.nearAt < hold and set[c] and not c.removed and c.tier ~= 'real' then keepNear[#keepNear + 1] = c end
+    end
+    local near = tiers.updateNear(S.T, function(c)
+      if c.nearLeftAt and now - c.nearLeftAt < hold and not S.nearSet[c] then return false end
+      return not capture.running() and nearmodels.canDraw(c)
+    end, nil, keepNear)
+    for c in pairs(near) do if not S.nearSet[c] then c.nearAt = now end end
+    for c in pairs(S.nearSet) do if not near[c] then c.nearLeftAt = now end end
     -- LOD 1: the car's own LOD 0 model simplified (0.9) when one is made, else the hand-built lookalike
     local lod1, far = {}, {}
     local capturing = capture.running()
