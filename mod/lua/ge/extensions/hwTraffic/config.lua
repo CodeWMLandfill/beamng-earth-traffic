@@ -169,7 +169,8 @@ M.v = {
   usFollowMargin_m = 3000,        -- reload the corridor when the player is this close to its end (only if a move failed)
   usChunk_m = 1000,               -- the corridor moves on in chunks this long (stream.lua): one added ahead, one dropped
   usStreamMax_m = 4000,           -- a jump further than this (a teleport) reloads the corridor instead
-  usPrewarmLead_m = 400,          -- start warming the next chunk this far before the move ...
+  usPrewarmLead_m = 900,          -- start warming the next chunk this far before the move ... (0.8.1: 400; at
+                                  -- 105 km/h the warm-up was not done in time and finished in one 100 ms frame)
   usPrewarmPad_m = 2000,          -- ... together with this much known road next to it (its inflow / queue spill-back)
   usPrewarmBudget_ms = 1.0,       -- ... at most this much time per frame
   timeScale = 1.0,                -- model time per game time (debug)

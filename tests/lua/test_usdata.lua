@@ -36,6 +36,8 @@ function S.window_and_demand()
   T.ok(not usdata.pick(lat, LON, 180), 'heading south does not pick the northbound chain')
   local pack = assert(usdata.buildPack(lat, LON, 0, { ahead = 15000, behind = 5000, h = 10 }))
   T.eq(#pack.carriageways, 2, 'both carriageways')
+  local side = usdata.buildPack(lat, LON, 270, { ahead = 15000, behind = 5000, h = 10 })
+  T.ok(side and #side.carriageways == 2, 'car facing across the road still loads it')
   local A, B = pack.carriageways[1], pack.carriageways[2]
   T.eq(A.opposite, 'B', 'paired')
   T.near(A.chain.s0, 1000, 70, 'window start')

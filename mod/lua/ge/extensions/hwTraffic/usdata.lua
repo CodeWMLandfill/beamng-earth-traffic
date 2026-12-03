@@ -410,6 +410,9 @@ function M.buildPack(lat, lon, heading, opts)
   local ok = M.available()
   if not ok then return nil, 'no US highway data installed (see docs/US_DATA.md)' end
   local ch, s = M.pick(lat, lon, heading, opts.maxDist)
+  -- a car parked or set down facing the other way (BeamNG.Earth's teleport keeps the old heading) is still on this
+  -- road: take the nearest carriageway, the other one comes with it (I-90 Vantage, 2026-12-03: no traffic at all)
+  if not ch and heading then ch, s = M.pick(lat, lon, nil, opts.maxDist) end
   if not ch then return nil, 'no motorway in the US data under the player' end
   local L = ch.s[#ch.s]
   local s0, s1 = M.snap(L, s - (opts.behind or 5000), s + (opts.ahead or 15000), opts.grid)
