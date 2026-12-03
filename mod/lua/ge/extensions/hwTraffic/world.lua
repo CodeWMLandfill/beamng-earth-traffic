@@ -205,6 +205,38 @@ local function drawer()
   return dd
 end
 
+-- Scratch engine values reused by every draw call: the debug drawer copies them when queued, and the impostors make
+-- thousands of draw calls a second (perf-probe 2026-12-02: impostors allocated 5 MB/s of GE Lua garbage, mostly a
+-- vec3 / Point2F / ColorF per box). Built lazily (the engine types do not exist offline).
+-- If a type's fields cannot be written (checked once), that type falls back to a new value per call.
+local sA, sB, sP, sC
+local okV, okP, okC
+local function scratch()
+  if sA ~= nil then return end
+  okV = pcall(function() sA, sB = vec3(0, 0, 0), vec3(0, 0, 0); sA.x, sA.y, sA.z = 1, 2, 3; assert(sA.z == 3) end)
+  okP = pcall(function() sP = Point2F(0, 0); sP.x, sP.y = 1, 2; assert(sP.y == 2) end)
+  okC = pcall(function() sC = ColorF(0, 0, 0, 1); sC.r, sC.g, sC.b, sC.a = 0.5, 0.5, 0.5, 1; assert(math.abs(sC.g - 0.5) < 1e-6) end)
+  sA = sA or false
+end
+local function setV(v, x, y, z)
+  scratch()
+  if not okV then return vec3(x, y, z) end
+  v = v or sA
+  v.x, v.y, v.z = x, y, z
+  return v
+end
+local function setC(c)
+  scratch()
+  if not okC then return ColorF(c[1], c[2], c[3], c[4] or 1) end
+  sC.r, sC.g, sC.b, sC.a = c[1], c[2], c[3], c[4] or 1
+  return sC
+end
+local function setP(x, y)
+  scratch()
+  if not okP then return Point2F(x, y) end
+  sP.x, sP.y = x, y
+  return sP
+end
 local function colF(c) return ColorF(c[1], c[2], c[3], c[4] or 1) end
 local function colI(c) return ColorI(math.floor(c[1] * 255), math.floor(c[2] * 255), math.floor(c[3] * 255), math.floor((c[4] or 1) * 255)) end
 
@@ -214,7 +246,8 @@ function M.drawLine(x1, y1, z1, x2, y2, z2, c)
 end
 function M.drawSphere(x, y, z, r, c)
   local d = drawer(); if not d then return end
-  d:drawSphere(vec3(x, y, z), r, colF(c))
+  local col = setC(c)
+  d:drawSphere(setV(nil, x, y, z), r, col)
 end
 function M.drawText(x, y, z, txt, c, bg)
   local d = drawer(); if not d then return end
@@ -224,11 +257,16 @@ end
 function M.drawBox(x, y, z, dx, dy, len, width, h, c)
   local d = drawer(); if not d then return end
   local hx, hy = dx * len / 2, dy * len / 2
-  d:drawSquarePrism(vec3(x - hx, y - hy, z + h / 2), vec3(x + hx, y + hy, z + h / 2), Point2F(h, width), Point2F(h, width), colF(c))
+  local col = setC(c)
+  local p = setP(h, width)
+  local a = setV(nil, x - hx, y - hy, z + h / 2)
+  local b = setV(okV and sB or nil, x + hx, y + hy, z + h / 2)
+  d:drawSquarePrism(a, b, p, p, col)
 end
 function M.drawDot(x, y, z, size, c)
   local d = drawer(); if not d then return end
-  if d.drawDot then d:drawDot(vec3(x, y, z), size, colF(c)) else d:drawSphere(vec3(x, y, z), size * 0.05, colF(c)) end
+  local col = setC(c)
+  if d.drawDot then d:drawDot(setV(nil, x, y, z), size, col) else d:drawSphere(setV(nil, x, y, z), size * 0.05, col) end
 end
 
 return M

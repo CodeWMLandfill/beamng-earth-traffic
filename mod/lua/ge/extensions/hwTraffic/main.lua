@@ -407,7 +407,7 @@ local function stepTiers(cam, now)
   for _, c in ipairs(T.promote) do
     local ms = msOf(c)
     local ok, why = real.bind(c, ms and ms.cw, poseOf)
-    if not ok then tiers.onPromoteFailed(T, c); diag.log('T', 'tiers', 'promotion of %d failed: %s', c.id, tostring(why)) end
+    if not ok then tiers.onPromoteFailed(T, c, why, world.now()); diag.log('T', 'tiers', 'promotion of %d failed: %s', c.id, tostring(why)) end
   end
 end
 
@@ -428,9 +428,18 @@ real.onSwapFailed = function(car)
   S.puppetSet[car], S.lod1Set[car] = true, true
   diag.event('tier', { car = car.id, to = 'puppet', why = 'swap yaw', s = car.s })
 end
+-- a car blocked by a real one fails its bind every frame until the way clears (Aidan's log, 2026-12-02: 30 lines a
+-- second for the same car, each a synchronous write to beamng.log): one line per car per 5 s, with the count
+local bindFailT = setmetatable({}, { __mode = 'k' })
 real.onBindFailed = function(car, err)
-  tiers.onPromoteFailed(S.T, car)
-  diag.log('W', 'real', 'bind failed for car %d: %s', car.id, tostring(err))
+  local now, b = world.now(), bindFailT[car]
+  tiers.onPromoteFailed(S.T, car, err, now)
+  if not b then b = { t = -1e9, n = 0 }; bindFailT[car] = b end
+  b.n = b.n + 1
+  if now - b.t >= 5 then
+    diag.log('W', 'real', 'bind failed for car %d: %s%s', car.id, tostring(err), b.n > 1 and string.format(' (%d times)', b.n) or '')
+    b.t, b.n = now, 0
+  end
 end
 
 local function stepPuppets(cam, dt)

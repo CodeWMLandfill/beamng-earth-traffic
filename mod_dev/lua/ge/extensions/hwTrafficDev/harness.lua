@@ -18,6 +18,7 @@ M.POLL_S = 0.25
 M.BEAT_S = 1.0
 
 local tele = require('hwTrafficDev/tele')
+local perf = require('hwTrafficDev/perf')
 
 local st = {
   root = nil,        -- real path of the user folder, with a trailing slash
@@ -366,8 +367,15 @@ function C.record(a)
   return tele.start(M.path('runs/' .. (st.key or 'nokey') .. '/tele.jsonl'), a)
 end
 
--- Mark a point in the telemetry stream (a step of the suite starts or ends)
-function C.mark(a) tele.mark(a.name or '?', a); return { ok = true } end
+-- Mark a point in the telemetry stream (a step of the suite starts or ends); also starts a perf phase
+function C.mark(a) tele.mark(a.name or '?', a); perf.mark(a.name or '?'); return { ok = true } end
+
+-- Every-frame frame times (perf.lua): { on = true } / { on = false }
+function C.perf(a)
+  if a.on == false then return perf.stop() end
+  mkdirs('runs/' .. (st.key or 'nokey'))
+  return perf.start(M.path('runs/' .. (st.key or 'nokey') .. '/perf.jsonl'), openAny)
+end
 
 function C.screenshot(a)
   local capture = loaded('capture') or require('hwTraffic/capture')
@@ -404,7 +412,7 @@ function M.checkKey()
   local k = readAll(M.path('key.txt'))
   k = k and k:match('^%s*([%w_%-]+)%s*$') or nil
   if k ~= st.key then
-    if st.key then tele.stop() end
+    if st.key then tele.stop(); perf.stop() end
     st.key, st.nextSeq = k, 1
     if k then mkdirs('runs/' .. k); M.applySha() end
   end
@@ -457,6 +465,7 @@ function M.onUpdate(dtReal, dtSim)
   st.pollT = st.pollT + dtReal
   if st.pollT >= M.POLL_S then st.pollT = 0; M.poll() end
   if tele.on then tele.update(dtReal, mainS()) end
+  if perf.on then perf.update(dtReal, mainS()) end
   st.beatT = st.beatT + dtReal
   if st.beatT >= M.BEAT_S then
     st.beatT = 0
@@ -478,7 +487,7 @@ function M.onExtensionLoaded()
   M.checkKey()
 end
 
-function M.onExtensionUnloaded() tele.stop() end
+function M.onExtensionUnloaded() tele.stop(); perf.stop() end
 
 -- hwTraffic_main's rebase hook does not reach us; BeamNG.Earth calls every extension's hook
 function M.onBeamNGEarthRebased(info) tele.mark('rebase', { lat = info and info.lat, lon = info and info.lon }) end

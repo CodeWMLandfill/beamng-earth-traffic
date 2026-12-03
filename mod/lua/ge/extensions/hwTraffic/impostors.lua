@@ -42,6 +42,10 @@ local function pseudoLook(i, k)
 end
 M.pseudoLook = pseudoLook
 
+-- scratch colours (world.draw* copies them into the engine at once): no table per impostor per frame
+local COL, CAB = { 0, 0, 0, 1 }, { 0, 0, 0, 1 }
+local NIGHT_TOWARDS, NIGHT_AWAY, DAY_GREY = { 1, 0.96, 0.85, 1 }, { 1, 0.08, 0.04, 1 }, { 0.32, 0.33, 0.36, 1 }
+
 local function dayCar(x, y, z, dx, dy, d, len, width, fallback)
   local vr = cur.vr
   if not (config.t.impostorShapes and vr) then
@@ -49,14 +53,16 @@ local function dayCar(x, y, z, dx, dy, d, len, width, fallback)
     return 1
   end
   local p = vr.body == 5 and TRAILER or (cur.col or fallback)
-  local col = { p[1] * 0.9, p[2] * 0.9, p[3] * 0.9, 1 }
+  local col = COL
+  col[1], col[2], col[3], col[4] = p[1] * 0.9, p[2] * 0.9, p[3] * 0.9, 1
   if d < (config.v.impostorCabin_m or 700) and vr.body ~= 5 then
     local h1 = math.min(vr.height * 0.62, vr.height - 0.35)
     world.drawBox(x, y, z + 0.15, dx, dy, len, width, h1 - 0.15, col)
     local cabLen = (vr.body == 2 or vr.body == 4) and len * 0.72 or len * 0.48
     local shift = vr.body == 3 and len * 0.08 or (vr.body == 2 or vr.body == 4) and -len * 0.08 or -len * 0.04
-    world.drawBox(x + dx * shift, y + dy * shift, z + h1, dx, dy, cabLen, width * 0.86, vr.height - h1,
-      { col[1] * 0.55, col[2] * 0.55, col[3] * 0.6, 1 })
+    local cab = CAB
+    cab[1], cab[2], cab[3], cab[4] = col[1] * 0.55, col[2] * 0.55, col[3] * 0.6, 1
+    world.drawBox(x + dx * shift, y + dy * shift, z + h1, dx, dy, cabLen, width * 0.86, vr.height - h1, cab)
     return 2
   end
   world.drawBox(x, y, z, dx, dy, len, width, vr.height, col)
@@ -65,10 +71,10 @@ end
 
 local function colorFor(night, towards)
   if night then
-    if towards then return { 1, 0.96, 0.85, 1 } end
-    return { 1, 0.08, 0.04, 1 }
+    if towards then return NIGHT_TOWARDS end
+    return NIGHT_AWAY
   end
-  return { 0.32, 0.33, 0.36, 1 }
+  return DAY_GREY
 end
 
 -- W = model, cam, playerCw, night, puppetSet

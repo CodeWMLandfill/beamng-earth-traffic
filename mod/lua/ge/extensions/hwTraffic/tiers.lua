@@ -277,6 +277,9 @@ function M.update(T, ctx)
     local must = c.bubble or overlapForced[c]
     local wanted = want[c] or must
     if wanted and c.tier ~= 'real' and not c.promoting then
+      -- a bind that failed because its spot was taken waits a moment before the next try (and takes no slot from
+      -- another real car meanwhile): 0.8.1-test tried again every frame
+      local cooling = c.retryAt and now < c.retryAt
       local x, y, z = 0, 0, 0
       if ctx.posOf then x, y, z = ctx.posOf(c, p.cw) end
       local inView, dist = true, 0
@@ -285,7 +288,7 @@ function M.update(T, ctx)
       local forced = must or (c.reachT or huge) <= v.forceAt_s
       local slot = freeSlots > 0
       c.promoteForced = (must or forced) and true or false    -- real.bind: any stand-in that is not 'never' will do
-      if not slot and not tg.noDemotions then
+      if not slot and not tg.noDemotions and not cooling then
         -- free one. A bubble car takes the slot of the worst real car outside the bubble at once (no residency
         -- wait); any other car only that of an unwanted incumbent, or one whose reach is clearly larger.
         local worst, wk = nil, -huge
@@ -308,6 +311,8 @@ function M.update(T, ctx)
       if must and not slot then st.bubbleWait = st.bubbleWait + 1 end
       if tg.noPromotions then
         st.deferred = st.deferred + 0         -- promotions switched off: keep the reach information only
+      elseif cooling then
+        st.deferred = st.deferred + 1
       elseif slot and must and promotedBubble < v.bubblePromotionsPerFrame then
         T.promote[#T.promote + 1] = c
         c.promoting = true
@@ -352,8 +357,10 @@ function M.onPromoted(T, c, now)
   T.real[c] = true
   T.stats.promotions = T.stats.promotions + 1
 end
-function M.onPromoteFailed(T, c)
+M.RETRY_BLOCKED_S = 0.3
+function M.onPromoteFailed(T, c, why, now)
   c.promoting = nil
+  if why and tostring(why):find('blocked', 1, true) and now then c.retryAt = now + M.RETRY_BLOCKED_S end
 end
 function M.onDemoted(T, c, now)
   T.real[c] = nil

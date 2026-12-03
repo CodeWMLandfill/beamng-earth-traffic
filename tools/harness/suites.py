@@ -263,3 +263,137 @@ SUITES = {
         ] + [{'do': 'record', 'on': False}],
     },
 }
+
+
+# Performance (2026-12-02, 0.8.1-test frame-time report): every-frame frame times (perf.jsonl, mod_dev perf.lua) in
+# phases that switch one thing at a time, on top of what Aidan plays with: preset Medium, debug window and overlays on
+# (his config.json). Each phase gets PERF_SETTLE_S before its mark so the switch's own hitch is not counted.
+PERF_PHASE_S = 90
+PERF_SETTLE_S = 8
+_AIDAN = {'preset': 'Medium', 't': {'showUI': True, 'showOverlays': True, 'nearTier': True}}
+PERF_PHASES = [
+    ('aidan', _AIDAN),
+    ('no_ui', {'t': {'showUI': False, 'showOverlays': False}}),
+    ('no_ui_no_lod0', {'t': {'nearTier': False}}),
+    ('no_ui_b', {'t': {'nearTier': True}}),
+    ('aidan_b', {'t': {'showUI': True, 'showOverlays': True}}),
+]
+
+
+def perf_phases(phases=PERF_PHASES, phase_s=PERF_PHASE_S, mod_off=True):
+    steps = [{'do': 'perf', 'on': True}]
+    # the switch itself (and its hitch) goes into a 'settle' phase the report leaves out
+    for name, cfg in phases:
+        steps += [{'mark': 'settle'}, {'do': 'config', **cfg}, {'sleep': PERF_SETTLE_S}, {'mark': name},
+                  {'sleep': phase_s}]
+    if mod_off:
+        # the engine alone (mod off: our pool, puppets and LOD 0 objects deleted)
+        steps += [{'mark': 'settle'}, {'do': 'enable', 'on': False}, {'sleep': PERF_SETTLE_S + 5}, {'mark': 'mod_off'},
+                  {'sleep': phase_s},
+                  {'do': 'enable', 'on': True}]
+    return steps + [{'mark': 'end'}, {'do': 'perf', 'on': False}]
+
+
+# the pool spawned and every LOD 0 model built (nearbuild idle), so the first phase is not still warming up
+WAIT_WARM = {'do': 'lua', 'timeout': 10, 'code':
+             "local nb = package.loaded['hwTraffic/nearbuild']; local f = package.loaded['hwTraffic/fleet']; "
+             "return { build = nb and nb.busy() or false, pool = f and f.state, stats = nb and nb.stats }"}
+_WARM = [{'sleep': 40}, WAIT_WARM, {'sleep': 20}, WAIT_WARM]
+
+SUITES['perf-parked'] = {
+    # West Coast USA, player parked on the shoulder: the steady cost of each tier with traffic flowing past
+    'steps': stock_start() + [{'do': 'config', **_AIDAN}] + _WARM + perf_phases(),
+}
+SUITES['perf-drive'] = {
+    # West Coast USA, the player drives itself at 100 km/h: swaps, LOD 0 builds of new looks, the corridor moving
+    'steps': stock_start() + [
+        {'do': 'config', **_AIDAN},
+    ] + _WARM + [
+        {'do': 'freeze', 'on': False},
+        {'do': 'teleport', 's': 'here', 'lane': 1, 'ahead': 50},
+        {'do': 'drive', 'mode': 'traffic', 'speed_kmh': 100},
+        {'sleep': 10},
+    ] + perf_phases(mod_off=False) + [{'do': 'drive', 'mode': 'stop'}],
+}
+# with the all-US data (Aidan's WA pack) the corridor is built from the road under the player and has its own
+# carriageway ids and s (not the I-405 pack's 'SB' / 21800): park at the player's own spot
+I405_BUSY_US = {'lat': 47.6499, 'lon': -122.1872, 's': 'here', 'cw': None, 'hour': 17.0}
+
+SUITES['perf-i405'] = {
+    'earth': True,
+    # BeamNG.Earth, the busy I-405 spot at the PM peak with the all-US data (WA pack) when installed: Aidan's setup
+    'steps': earth_start(**I405_BUSY_US) + [{'do': 'config', **_AIDAN}] + _WARM + perf_phases(),
+}
+SUITES['perf-i405-drive'] = {
+    'earth': True,
+    # BeamNG.Earth, the player drives itself along I-405 (Earth tile streaming, corridor chunk moves, swaps at speed)
+    'steps': earth_start(**I405_BUSY_US) + [{'do': 'config', **_AIDAN}] + _WARM + [
+        {'do': 'freeze', 'on': False},
+        {'do': 'teleport', 's': 'here', 'lane': 1, 'ahead': 50},
+        {'do': 'drive', 'mode': 'traffic', 'speed_kmh': 100},
+        {'sleep': 10},
+    ] + perf_phases(phase_s=60, mod_off=False) + [{'do': 'drive', 'mode': 'stop'}],
+}
+
+
+# Pool size (Aidan, 2026-12-03: "how many are really needed?"): the same parked spot with 24, 12, 17 and 24 pool cars.
+# Each phase reads the swap match counters (real.stats) before and after, so the cost in exact stand-ins shows too.
+def _pool(n):
+    return {'do': 'lua', 'timeout': 10, 'code':
+            "local c = require('hwTraffic/config'); c.v.poolSize = %d; require('hwTraffic/fleet').resize(); "
+            "return c.v.poolSize" % n}
+
+
+POOL_STATS = ("local r = package.loaded['hwTraffic/real']; local f = package.loaded['hwTraffic/fleet']; "
+              "local nm = package.loaded['hwTraffic/nearmodels']; "
+              "local m = rawget(_G, 'hwTraffic_main'); local T = m and m.S and m.S.T; "
+              "return { stats = r and r.stats, pool = r and #r.pool, fleet = f and f.state, "
+              "relooks = nm and nm.stats.relooks, tiers = T and T.stats }")
+
+
+def pool_phases(sizes=(24, 12, 17, 24), phase_s=180):
+    steps = [{'do': 'config', **_AIDAN, 't': {'showUI': False, 'showOverlays': False, 'nearTier': True}},
+             {'do': 'perf', 'on': True}]
+    for i, n in enumerate(sizes):
+        name = f'pool{n}' + ('_b' if n in sizes[:i] else '')
+        # resize deletes only parked cars: a second call after 15 s catches the ones that were bound
+        steps += [{'mark': 'settle'}, _pool(n), {'sleep': 15}, _pool(n), {'sleep': 15},
+                  {'do': 'lua', 'code': POOL_STATS, 'save': name + '_start'},
+                  {'mark': name}, {'sleep': phase_s},
+                  {'do': 'lua', 'code': POOL_STATS, 'save': name + '_end'}]
+    return steps + [{'mark': 'end'}, {'do': 'perf', 'on': False}]
+
+
+SUITES['perf-pool'] = {
+    'steps': stock_start() + [{'do': 'config', **_AIDAN}] + _WARM + pool_phases(),
+}
+
+
+# Which tier costs the engine time: perf-parked showed the mod at ~10.6 ms a frame against 4.9 ms off, but only ~1.2 ms
+# of that in our Lua. One tier at a time switched off (West Coast USA, parked, debug window off).
+PARTS_PHASES = [
+    ('all', {**_AIDAN, 't': {'showUI': False, 'showOverlays': False, 'nearTier': True}}),
+    ('no_lod2', {'v': {'impostorCap': 0}}),
+    ('no_lod2_lod1', {'v': {'puppetCap': 0}, 't': {'nearTier': False}}),
+    ('all_b', {'v': {'impostorCap': 2000, 'puppetCap': 100}, 't': {'nearTier': True}}),
+    ('soft5', {'v': {'realSlots': 5}}),
+    ('soft1', {'v': {'realSlots': 1}}),
+    ('soft1_nostandby', {'v': {'standby': 0}}),
+    ('all_c', {'v': {'realSlots': 10, 'standby': 2}}),
+]
+SUITES['perf-parts'] = {
+    'steps': stock_start() + [{'do': 'config', **_AIDAN}] + _WARM + perf_phases(PARTS_PHASES, phase_s=60),
+}
+
+
+# The rest of the mod's engine cost (perf-parts: tiers and debug window ~1 ms, 10 -> 5 soft-body cars ~0.5 ms, yet
+# mod on 11.2 ms vs off 6.5 ms): no soft-body cars at all (no promotions; the real ones are demoted as they pass),
+# and the GE Lua allocation rate (perf.lua kb) for garbage collection time that no module timer sees.
+PROBE_PHASES = [
+    ('all', {**_AIDAN, 't': {'showUI': False, 'showOverlays': False, 'nearTier': True}}),
+    ('soft0', {'t': {'noPromotions': True}, 'v': {'standby': 0}}),
+    ('all_b', {'t': {'noPromotions': False}, 'v': {'standby': 2}}),
+]
+SUITES['perf-probe'] = {
+    'steps': stock_start() + [{'do': 'config', **_AIDAN}] + _WARM + perf_phases(PROBE_PHASES, phase_s=90),
+}

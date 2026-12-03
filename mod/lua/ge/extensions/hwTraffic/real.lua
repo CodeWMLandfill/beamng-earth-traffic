@@ -459,8 +459,12 @@ function M.finishBind(e)
   local blocker = M.blockedAt(x, y, dx, dy, withTrailer and e.tractorLen or car.len, car.width or 1.9, e)
   if blocker then
     M.stats.blocked = M.stats.blocked + 1
-    e.state, e.since, e.heldAt = 'standby', now(), nil
-    hold(e)
+    -- the stand-in has not moved yet (a standby car is still held out of sight, a parked one was woken where it
+    -- lay): teleport it back only when its hold is old (the player has moved on). 0.8.1-test re-teleported it every
+    -- frame while the spot stayed blocked (perf-pool run: 85 blocked binds a second for minutes)
+    local heldAt = e.heldAt
+    e.state, e.since = 'standby', now()
+    if not heldAt or now() - heldAt > 2 then e.heldAt = nil; hold(e) end
     if M.onBindFailed then M.onBindFailed(car, 'blocked by ' .. blocker) end
     return false, 'blocked'
   end
