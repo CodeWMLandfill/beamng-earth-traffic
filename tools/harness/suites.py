@@ -902,3 +902,25 @@ SUITES['chaos-i405'] = {
     'earth': True,
     'steps': earth_start(**I405_BUSY_US) + [{'do': 'config', **_PLAYER}] + _WARM + chaos_steps(),
 }
+
+
+# Long session (approved bug class, 2026-12-03): memory, object and vehicle counts over 20 minutes of driving at
+# midday (corridor moves every km). The Lua heap is read without a collection while driving (a full collection would
+# be a hitch of its own); one at the start and one at the end give the size kept. A leak shows as a kept size that
+# grows, objects (LOD 0 + LOD 1 statics) or vehicles that keep growing, or a pool that shrinks.
+_GC = "collectgarbage('collect'); return { kb = math.floor(collectgarbage('count')), objs = be:getObjectCount() }"
+
+
+def long_steps(minutes=20, every=30):
+    steps = [{'do': 'lua', 'code': _GC, 'timeout': 30, 'save': 'gc_start'},
+             {'do': 'freeze', 'on': False}, {'do': 'perf', 'on': True}, {'mark': 'drive'},
+             {'do': 'autopilot', 'on': True, 'speed_kmh': 105, 'launch': True}]
+    steps += hop_samples('long', int(minutes * 60 // every), every)
+    return steps + [{'do': 'autopilot', 'on': False}, {'mark': 'end'}, {'do': 'perf', 'on': False},
+                    {'sleep': 5}, {'do': 'lua', 'code': _GC, 'timeout': 30, 'save': 'gc_end'}]
+
+
+SUITES['long-i405'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=12.5)) + [{'do': 'config', **_PLAYER}] + _WARM + long_steps(),
+}
