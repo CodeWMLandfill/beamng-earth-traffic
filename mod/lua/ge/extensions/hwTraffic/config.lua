@@ -2,7 +2,7 @@
 -- change all of them. Values follow the v1 plan (Traffic mod v1: programming plan, 2026-12-01).
 local M = {}
 
-M.VERSION = '0.9.2-test+data'
+M.VERSION = '0.9.2-test+playtest2'
 M.seed = nil          -- fixed traffic seed (test harness); nil = from the clock
 M.GIT_SHA = nil       -- set by the test harness (tools/harness) to the installed commit
 
@@ -35,9 +35,10 @@ M.v = {
   besideRange_m = 500,            -- off the lanes but this near a carriageway: still traffic round the player (main)
   shoulderClear_m = 0.8,          -- a player on the shoulder: bubble only cars within this side gap (tiers.inBubble)
   auxRun_m = 1600,                -- a wider stretch this short is auxiliary lanes on the right (corridor.anchorLanes)
+  besideMax_s = 30,               -- ... for at most this long at a time (main.locatePlayer)
   easeNear_m = 120,               -- after the first load, no car is spawned this close to the camera (micro.spawnCell)
-  easeView_m = 500,               -- ... nor this close inside the camera's view: traffic drives in instead
-  wreckDamage = 1000,             -- a soft body with more damage than this is a wreck (map.objects damage, real.updateBound)
+  easeView_m = 300,               -- ... nor this close inside the camera's view: traffic drives in instead
+  wreckDamage = 4000,             -- a soft body with more damage than this is a wreck (map.objects damage, real.updateBound)
   wreckKeep_m = 300,              -- a wreck stays a soft body until the player is this far away (tiers.update)
   bubbleKeepBelow_ms = 8,         -- (bubbleKeep_s only while the player is slower than this: queues)
   displacedCool_s = 2.0,          -- churned every second); a displaced one waits this long before it may come back

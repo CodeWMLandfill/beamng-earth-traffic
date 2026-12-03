@@ -171,7 +171,7 @@ function M.clearWindow(W, id, env)
     elseif env and env.onRemove then env.onRemove(c, 'window') end
   end
   ms.cars = keep
-  ms.ghost = {}
+  ms.ghost, ms.eased = {}, {}
   if ms.wa <= 1 then st.upQ = st.upQ + st.pendingIn end
   st.pendingIn, st.inflowToWindow, st.outflowFromWindow = 0, 0, 0
   ms.wa, ms.wb, ms.sA, ms.sB = nil, nil, nil, nil
@@ -221,7 +221,7 @@ function M.update(W, dt, env)
             { playerS = env.playerS and env.playerS[id], onRemove = env.onRemove, canSpawnAt = env.canSpawnAt,
               noSpawnNear = env.noSpawnNear })
           micro.step(ms, st, mdt, { playerS = env.playerS and env.playerS[id], onRemove = env.onRemove,
-            canSpawnAt = env.canSpawnAt })
+            canSpawnAt = env.canSpawnAt, noSpawnNear = env.noSpawnNear })
         elseif ms.wa then
           M.clearWindow(W, id, env)
         end

@@ -32,7 +32,7 @@ local function pursue(veh, S1, dt)
   local latT
   if M.shoulder then
     local nl = math.max(1, math.floor(micro.lanesSmooth(cw, sT) + 0.5))
-    latT = micro.laneLat(cw, M.shoulder == 'left' and -1 or nl, sT)
+    latT = micro.laneLat(cw, M.shoulder == 'right' and -1 or nl, sT)   -- lane 0 is the rightmost
   else
     latT = micro.laneLat(cw, M.lane, sT)
   end

@@ -15,7 +15,7 @@ local min, max, abs, floor, huge, sqrt = math.min, math.max, math.abs, math.floo
 
 function M.new(cw, seed)
   return { cw = cw, cars = {}, by = {}, t = 0, r = cars.rng(seed or 7), blocks = {}, slow = {},
-    sA = nil, sB = nil, wa = nil, wb = nil, ghost = {}, decided = {},
+    sA = nil, sB = nil, wa = nil, wb = nil, ghost = {}, eased = {}, decided = {},
     stats = { lc = 0, inserted = 0, rampIn = 0, exited = 0, leftWindow = 0, spawned = 0, returned = 0,
       capped = 0, insertFail = 0, forcedMerge = 0 },
     -- semi share from the road's data (usdata demand), else config.v.truckShare
@@ -430,7 +430,7 @@ end
 M.macroSetWindow = macroSetWindow
 
 -- Spawn the cars of macro cell i into the micro window (cell just entered the window).
-local function spawnCell(ms, st, i, by, env)
+local function spawnCell(ms, st, i, by, env, fresh)
   local cw = ms.cw
   local c = cw.cells
   local n = st.k[i] * c.len
@@ -453,8 +453,10 @@ local function spawnCell(ms, st, i, by, env)
       local s = s0 + (k - 0.5 + (ms.r() - 0.5) * 0.6) * c.len / max(nl, 1)
       -- after the first load (main.lua, env.noSpawnNear): nothing appears near the camera; the car stays a ghost
       -- in its cell and the traffic around drives into the gap (owner 2026-12-03: "it should ease in")
-      if env and env.noSpawnNear and env.noSpawnNear(cw, s) then
+      -- only in a window that opens (fresh): cells entering at the edge of a moving window spawn as before
+      if fresh and env and env.noSpawnNear and env.noSpawnNear(cw, s) then
         ms.stats.eased = (ms.stats.eased or 0) + 1
+        ms.eased[i] = (ms.eased[i] or 0) + 1
       else
         local d = tryInsert(ms, l, s, vCell, true, by)
         if d then placed = placed + 1 end
@@ -500,7 +502,7 @@ function M.setWindow(ms, st, sCenter, ahead, behind, _by, env)
       end
     end
     ms.cars = keep
-    for i = oa, ob do if i < wa or i > wb then ms.ghost[i] = nil end end
+    for i = oa, ob do if i < wa or i > wb then ms.ghost[i], ms.eased[i] = nil, nil end end
   end
   -- the entry queue: a window at the corridor start holds real queued cars in pendingIn
   if st then
@@ -513,7 +515,7 @@ function M.setWindow(ms, st, sCenter, ahead, behind, _by, env)
   local by = M.sortLanes(ms)
   if st then
     for i = wa, wb do
-      if not oa or i < oa or i > ob then spawnCell(ms, st, i, by, env) end
+      if not oa or i < oa or i > ob then spawnCell(ms, st, i, by, env, not oa) end
     end
     macroSetWindow(ms, st)
   end
@@ -529,6 +531,22 @@ function M.step(ms, st, dt, env)
   ms.t = ms.t + dt
   local by = M.sortLanes(ms)
   insertArrivals(ms, st, by, env)
+  -- eased cars (spawnCell) come back twice a second each where their spot is no longer near or in view
+  if next(ms.eased) and ((ms.t % 0.5) < dt) then
+    for i, n in pairs(ms.eased) do
+      if n >= 1 and (ms.ghost[i] or 0) >= 1 then
+        local c = cw.cells
+        local s = (i - 1 + ms.r()) * c.len
+        local lane = floor(ms.r() * c.lanes[i])
+        if not (env and env.noSpawnNear and env.noSpawnNear(cw, s)) and tryInsert(ms, lane, s, st and st.v[i] or 25, true, by) then
+          ms.eased[i], ms.ghost[i] = n - 1, ms.ghost[i] - 1
+          ms.stats.spawned = ms.stats.spawned + 1
+        end
+      else
+        ms.eased[i] = nil
+      end
+    end
+  end
   by = M.sortLanes(ms)
   -- lane-change decisions (each driver about once per second; urgent ones every step)
   for _, d in ipairs(ms.cars) do

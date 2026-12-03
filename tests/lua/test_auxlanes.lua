@@ -1,7 +1,7 @@
 -- Owner 2026-12-03: "Cars often still aren't in their correct lanes. I-40 West of Albuquerque". The US data there
 -- has 2 and 3 lanes every few hundred metres (auxiliary lanes at the ramps, OSM lanes tag). Centred on the line,
--- every lane jumped half a lane left on each 3-lane stretch. corridor.anchorLanes keeps the through lanes in place
--- and adds the auxiliary lane on the right.
+-- every lane jumped half a lane on each 3-lane stretch. corridor.anchorLanes keeps the through lanes in place and
+-- leaves the auxiliary lane to the ramp zone.
 local config = require('hwTraffic/config')
 local corridor = require('hwTraffic/corridor')
 local micro = require('hwTraffic/micro')
@@ -34,7 +34,8 @@ function S.through_lanes_stay_put_past_an_auxiliary_lane()
     local a, b = micro.laneLat(cw, lane, 100), micro.laneLat(cw, lane, 700)
     T.ok(math.abs(a - b) < 1e-6, string.format('lane %d: %.2f before, %.2f on the auxiliary stretch', lane, a, b))
   end
-  T.ok(math.abs(micro.laneLat(cw, 2, 700) - (micro.laneLat(cw, 1, 700) - w)) < 1e-6, 'the auxiliary lane is on the right')
+  T.eq(cw.cells.lanes[3], 2, 'the auxiliary lane is out of the model (the ramp zone is the acceleration lane)')
+  T.ok(w > 0, 'lane width')
 end
 
 return S

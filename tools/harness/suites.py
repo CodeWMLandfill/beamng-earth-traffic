@@ -12,8 +12,8 @@ Suites marked earth=True need BeamNG.Earth (the Earth app started with the test 
 import hashlib
 import os
 
-# Owner 2026-12-03: "the tests take way too long". QUICK (run.py --quick, the default for day runs): drives and
-# perf phases at half length. The overnight runs keep the full length (run.py --full).
+# Owner 2026-12-03: "the tests take way too long". QUICK (the run.py default; --full for overnight): drives and
+# perf phases at half length. 
 QUICK = os.environ.get('HWT_QUICK') == '1'
 
 
@@ -360,11 +360,11 @@ _LOD1_STAMP = '/settings/hwTraffic/near/l1code.txt'
 _LOD1_CLEAR = (
     "local want = '" + _builder_hash() + "'; local have = readFile('" + _LOD1_STAMP + "'); "
     "if have == want then return { removed = 0, kept = want } end; "
-    "writeFile('" + _LOD1_STAMP + "', want); "
     "local n = 0; "
     "for _, pat in ipairs({ {'/settings/hwTraffic/near/', '*_l1v*.dae'}, {'/settings/hwTraffic/lod1/', '*.json'}, "
     "{'/settings/hwTraffic/near/', '*.json'} }) do "
     "for _, f in ipairs(FS:findFiles(pat[1], pat[2], 0, false, false) or {}) do FS:removeFile(f); n = n + 1 end end; "
+    "writeFile('" + _LOD1_STAMP + "', want); "      # after the old files are gone (an aborted clear clears again)
     "return { removed = n }")
 _LOD1_BUILT = (
     "local nb = package.loaded['hwTraffic/nearbuild']; local lod0, lod1 = 0, 0; "

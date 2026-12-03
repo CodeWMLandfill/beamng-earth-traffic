@@ -44,6 +44,11 @@ function S.window_opened_later_eases_in()
   T.ok(near(ms2.cars, 3400, 4000) > 10, 'eased: cars further on are there ' .. near(ms2.cars, 3400, 4000))
   T.ok(ms2.stats.eased > 0, 'eased count')
   T.ok(math.abs(model.balance(W2, 'test')) < 1e-6, 'ghosts conserve: ' .. model.balance(W2, 'test'))
+  -- the eased cars come back once their spot is no longer near (the camera moved on): none left over
+  local env3 = { centre = { test = 3000 }, playerS = { test = 3000 } }
+  for _ = 1, 50 do model.update(W2, 0.2, env3) end
+  T.ok(near(ms2.cars, 2800, 3200) > 5, 'eased cars back once allowed ' .. near(ms2.cars, 2800, 3200))
+  T.ok(math.abs(model.balance(W2, 'test')) < 1e-6, 'still conserved: ' .. model.balance(W2, 'test'))
   -- and the gap fills from behind as the traffic drives on (a minute later)
   for _ = 1, 60 * 5 do model.update(W2, 0.2, env2) end
   T.ok(near(ms2.cars, 2800, 3200) > 0, 'a minute later cars have driven into the gap ' .. near(ms2.cars, 2800, 3200))

@@ -64,6 +64,11 @@ function S.shoulder_driver_is_in_no_lane()
     inB = 0
     for _, c in ipairs(q) do if tiers.inBubble(c, pm) then inB = inB + 1 end end
     T.ok(inB > 0, case[1] .. ': a car right beside the player is in the bubble')
+    -- and the queue ahead in the edge lane is not "about to be reached" (it would be promoted and demoted again)
+    pm.lat = lat
+    local soon = 0
+    for _, c in ipairs(q) do if tiers.reach(c, pm) < 5 then soon = soon + 1 end end
+    T.eq(soon, 0, case[1] .. ': queued cars with a reach time under 5 s')
   end
   -- a car on the edge of its lane, not past the line, is still in the lane
   local W, cw = setup()

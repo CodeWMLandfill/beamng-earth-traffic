@@ -104,10 +104,10 @@ function M.buildCarriageway(spec)
   for _, r in ipairs(cw.ramps) do
     if r.kind == 'on' then c.bneck[r.cell] = math.min(c.bneck[r.cell], v.mergeCapFactor) end
   end
+  M.anchorLanes(c, v.auxRun_m)
   for i = 2, nCells do
     if c.lanes[i] < c.lanes[i - 1] then c.bneck[i] = math.min(c.bneck[i], v.laneDropCapFactor) end
   end
-  M.anchorLanes(c, v.auxRun_m)
   for _, b in ipairs(spec.bottlenecks or {}) do
     local i = clamp(math.floor((b.s_m or 0) / cl) + 1, 1, nCells)
     c.bneck[i] = math.min(c.bneck[i], b.factor or 0.9)
@@ -200,12 +200,13 @@ end
 
 -- Lane centre offset (m right of the carriageway's reference line) for lane index (0 = rightmost) of n lanes.
 -- The reference line is the OSM way, drawn at the carriageway's centre.
--- Lane count the lateral positions are laid out for (c.lanesRef). The OSM lanes tag counts an auxiliary lane
--- (an on-ramp's acceleration lane, an exit lane) on a short stretch, but the way's line does not move: centred on
--- the line, every lane jumped half a lane to the left there and back after it (owner 2026-12-03: "Cars often still
--- aren't in their correct lanes", I-40 west of Albuquerque: 2 and 3 lanes every few hundred metres). A wider run of
--- at most auxRun_m between narrower ones keeps the through lanes where they were; the extra lanes are added on the
--- right (lanes are numbered from the left).
+-- Auxiliary lanes out of the lane count. The OSM lanes tag counts an auxiliary lane (an on-ramp's acceleration
+-- lane, an exit lane) on a short stretch, but the way's line does not move: centred on the line, every lane jumped
+-- half a lane sideways there and back after it (owner 2026-12-03: "Cars often still aren't in their correct lanes",
+-- I-40 west of Albuquerque: 2 and 3 lanes every few hundred metres). A wider run of at most auxRun_m between
+-- narrower ones keeps the narrower count: the through lanes stay where they are, and the ramp zones (lane -1, right
+-- of lane 0) are the acceleration and deceleration lanes. (Lane 0 is the rightmost and the model drops the highest
+-- lane, so keeping the extra lane would have put it on the median side.) c.lanesRef keeps the count as laid out.
 function M.anchorLanes(c, auxRun_m)
   c.lanesRef = {}
   for i = 1, c.n do c.lanesRef[i] = c.lanes[i] end
@@ -218,7 +219,10 @@ function M.anchorLanes(c, auxRun_m)
       while j < c.n and c.lanes[j + 1] > base do j = j + 1 end
       if j < c.n and j - i + 1 <= maxCells then
         local ref = math.max(base, c.lanes[j + 1])
-        for k = i, j do c.lanesRef[k] = math.min(c.lanes[k], ref) end
+        for k = i, j do
+          c.lanesRef[k] = math.min(c.lanes[k], ref)
+          c.lanes[k] = c.lanesRef[k]
+        end
       end
       i = j + 1
     else

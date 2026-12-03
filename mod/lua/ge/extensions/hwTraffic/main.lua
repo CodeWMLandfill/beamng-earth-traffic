@@ -378,9 +378,15 @@ local function locatePlayer()
   -- shoulder: in no lane, no bubble unless something is right beside him). The traffic keeps being drawn near him and
   -- the corridor is not thrown away and reloaded 8 s later.
   S.beside = nil
-  if not best and near and math.abs(nearLat) < v.besideRange_m then
+  -- at most besideMax_s at a time: then the off-corridor path looks for a motorway under him (another motorway
+  -- near this one, review 2026-12-03); the same stretch is not loaded again (sameStretch)
+  local besideOk = now - (S.besideSince or now) < v.besideMax_s
+  if not best and near and math.abs(nearLat) < v.besideRange_m and besideOk then
     best, bestS, bestLat = near, nearS, nearLat
     S.beside = true
+    S.besideSince = S.besideSince or now
+  elseif best then
+    S.besideSince = nil                     -- back on the road
   end
   if not best then
     S.onCorridor = false
@@ -775,7 +781,8 @@ function M.onVehicleResetted(vid) real.onVehicleResetted(vid); if probes then pr
 function M.onVehicleDestroyed(vid) real.vehicleDestroyed(vid) end
 function M.onBeamNGEarthRebased(info)
   S.usJob = nil   -- a soft load in progress has the old game coordinates: start again
-  S.lastPos = nil -- (not a teleport)
+  S.lastPos = nil
+  S.jumpT = world.now()   -- a long teleport rebases: the new place fills at once
   if S.cor then corridorLoad.replace(S.cor); S.cor.zCal = nil end
   ground.reset()
   navgap.reset()

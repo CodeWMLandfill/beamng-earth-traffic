@@ -576,7 +576,7 @@ function M.finishBind(e)
   -- prime in the same frame: parking brake off, gear, wheels spun up to rolling speed (hwTrafficVE)
   M.prime(veh, speed)
   M.applyLights(e, veh, true)
-  e.state, e.car, e.since, e.routeT, e.lastSpeed = 'bound', car, now(), -1e9, nil
+  e.state, e.car, e.since, e.routeT, e.lastSpeed, e.wreckAiOff = 'bound', car, now(), -1e9, nil, nil
   e.w, e.trafficOn, e.routeKey = nil, nil, nil
   e.bindMs = t and t:stop() or nil
   car.vid = e.vid
@@ -803,16 +803,21 @@ function M.updateBound(e, ms, by, steerNow)
   local c = world.vehCentre(veh)
   local vel = veh:getVelocity()
   car.wx, car.wy = c.x, c.y
+  -- a wreck's AI goes off once it has slowed down (switched off at speed it would coast on uncontrolled)
+  if car.wrecked and not e.wreckAiOff and vel.x * vel.x + vel.y * vel.y < 9 then
+    veh:queueLuaCommand('ai.setMode("disabled")')
+    e.wreckAiOff = true
+  end
   -- a crashed car (owner 2026-12-03: crashed-into cars stay soft bodies until he leaves; tiers.keepWreck): from now
   -- on it is left where it lies, AI off, no rescue teleport, no re-routing
-  if not car.wrecked then
+  -- (not in the first 1.5 s after the bind: map.objects may still carry the pool car's old damage)
+  if not car.wrecked and now() - (e.since or 0) > 1.5 then
     local o = rawget(_G, 'map') and map.objects and map.objects[e.vid]
     local dmg = o and tonumber(o.damage)
     if dmg and dmg > config.v.wreckDamage then
       car.wrecked = now()
       e.check = nil
       M.stats.wrecks = (M.stats.wrecks or 0) + 1
-      veh:queueLuaCommand('ai.setMode("disabled")')
       diag.log('I', 'real', 'car %d is a wreck (damage %.0f): kept as a soft body until the player leaves', e.vid, dmg)
       diag.event('wreck', { vid = e.vid, damage = dmg, x = c.x, y = c.y, v = car.v })
     end

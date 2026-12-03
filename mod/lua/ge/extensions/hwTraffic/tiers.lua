@@ -87,6 +87,15 @@ M.predictContact = predictContact
 --     lanes, and cars the player is about to steer into).
 function M.reach(c, pm)
   local v = config.v
+  -- beside the road (main.locatePlayer): nothing is about to reach him. On the shoulder (in no lane): only a car on
+  -- the path he is steering (the stopped queue beside him is not "ahead" of him, contractor review 2026-12-03)
+  if pm.offRoad then return huge, huge end
+  if pm.shoulder then
+    local ds = (c.s - c.len / 2) - pm.s
+    local gap = abs(ds) - (c.len + pm.len) / 2 - v.contactGap_m
+    local tp = pm.path and predictContact(c, pm)
+    return tp or huge, gap
+  end
   local laneDiff = abs((c.lane or 0) - (pm.lane or 0))
   local extra = max(0, laneDiff - 1) * v.laneChange_s
   local ds = (c.s - c.len / 2) - pm.s
