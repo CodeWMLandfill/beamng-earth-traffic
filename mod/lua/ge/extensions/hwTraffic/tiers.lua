@@ -93,7 +93,11 @@ function M.reach(c, pm)
   if pm.shoulder then
     local ds = (c.s - c.len / 2) - pm.s
     local gap = abs(ds) - (c.len + pm.len) / 2 - v.contactGap_m
-    local tp = pm.path and predictContact(c, pm)
+    -- predictContact pads the side generously (a car in the next lane); beside a queue that is every car ahead,
+    -- 4.5 s out, swapped in and out as he passes (O1 probe 2026-12-03, 2.4 swaps/s): only within the shoulder side gap
+    local clear = (c.width or 1.9) / 2 + pm.width / 2 + v.shoulderClear_m
+    local side = c.lat and (abs(c.lat - pm.lat) < clear or (pm.lat1 and abs(c.lat - (pm.lat + pm.lat1)) < clear))
+    local tp = side and pm.path and predictContact(c, pm)
     return tp or huge, gap
   end
   local laneDiff = abs((c.lane or 0) - (pm.lane or 0))

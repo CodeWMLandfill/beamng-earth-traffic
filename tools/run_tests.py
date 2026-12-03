@@ -6,6 +6,8 @@
     python tools/run_tests.py macro      # only files whose name contains "macro"
     python tools/run_tests.py --quick    # leave out the long whole-sim tests (LONG below): seconds, for a quick check
     python tools/run_tests.py --serial   # one file after another (the old way)
+    python tools/run_tests.py --known    # known-bug probes (tests/lua/known_*.lua): expected to FAIL until fixed;
+                                         # rename a probe to test_*.lua when its bug is fixed
 
 Each test file returns a table of test functions. tests/lua/stub.lua provides the few engine globals the pure
 modules touch (log, os.clockhp). Exit code 1 if anything fails. Every file gets a fresh VM (modules keep state), so
@@ -79,7 +81,8 @@ def main():
     args = [a for a in sys.argv[1:] if not a.startswith('--')]
     quick, serial = '--quick' in sys.argv, '--serial' in sys.argv
     filt = args[0] if args else ''
-    files = sorted(glob.glob(os.path.join(ROOT, 'tests', 'lua', 'test_*.lua')))
+    prefix = 'known_' if '--known' in sys.argv else 'test_'
+    files = sorted(glob.glob(os.path.join(ROOT, 'tests', 'lua', prefix + '*.lua')))
     files = [f for f in files if filt in os.path.basename(f)]
     t0 = time.time()
     results = []
