@@ -1,5 +1,19 @@
 -- LOD 0 in-game check (0.8.0-test): one chunk for the harness `lua {code}` command, run after the pool is ready and
--- traffic has flowed past the parked player for a while. Returns a table; changes nothing.
+-- traffic has flowed past the parked player for a while. Returns a table; changes nothing. Suite: `lod0` (WCUSA).
+-- PASS when all hold (checks 1 and 2):
+--   1 pool: >= 12 items with model simple_traffic and no err
+--   2 build.stats.failed == 0, built + cached >= 6
+--   3 every shapes entry ok = true, len 3.5-6.5, width 1.5-2.4, height 1.2-2.4
+--   4 standIns empty (no grey stand-in .json the game wrote next to our files)
+--   5 tiers.near > 0 and <= cap
+--   6 placement: dxy < 0.5 m, bottomMinusRoad within +-0.3 m, the extents' long axis along the heading
+--   7 log.moduleErrors empty
+--   8 screenshots lod0_a/b: near cars are whole cars (body, wheels, paint colour), no doubled bumpers / wheels, facing
+--     their direction of travel
+--   9 frameMs with LOD 0 on at most 2 ms above the off phase (lod0_check_off)
+-- Informational: swaps.sameConfig / swaps.fromNear (expect >= 0.6; a parked player sees few swaps).
+-- Reading a failure: a zero box in (3) or nothing in (8) = the built .dae does not load as a TSStatic (send the near
+-- log lines); cars facing backwards = config.t.nearFlip (note it, no rerun needed).
 local out = {}
 local function try(name, f) local ok, r = pcall(f); out[name] = ok and r or ('ERROR: ' .. tostring(r)) end
 local nb = package.loaded['hwTraffic/nearbuild']
