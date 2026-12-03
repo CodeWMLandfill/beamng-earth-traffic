@@ -924,3 +924,34 @@ SUITES['long-i405'] = {
     'earth': True,
     'steps': earth_start(**dict(I405_BUSY_US, hour=12.5)) + [{'do': 'config', **_PLAYER}] + _WARM + long_steps(),
 }
+
+
+# Game traffic off the highways (PR #26, owner 2026-12-03: "test beamng traffic on surface streets too. I'm worried it
+# might also randomly spawn on the highways our mod is controlling"). I-405 at the 17:00 peak: drive in lane, then
+# stop on the shoulder, then Bellevue downtown streets (NE 8th St, 600 m off I-405), then beside the NE 8th St
+# interchange (on-ramps), then back on I-405. world_probe.lua every 5 s: game cars on our carriageways, our soft
+# bodies + the game's active cars against the 10-car cap, the game's traffic state.
+_WORLD = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'world_probe.lua'), encoding='utf-8').read()
+
+
+def world_samples(tag, n, every=5):
+    return [s for k in range(n) for s in ({'sleep': every}, {'do': 'lua', 'code': _WORLD, 'timeout': 30,
+                                                                'save': f'world_{tag}_{k:02d}'})]
+
+
+def world_steps():
+    steps = [{'do': 'lua', 'code': _WORLD, 'timeout': 30, 'save': 'world_start'},
+             {'do': 'freeze', 'on': False}, {'do': 'perf', 'on': True}, {'mark': 'drive'},
+             {'do': 'autopilot', 'on': True, 'speed_kmh': 100, 'launch': True}]
+    steps += world_samples('drive', 24)
+    steps += [{'do': 'autopilot', 'on': False}, {'mark': 'stop'}] + world_samples('stop', 12)
+    for tag, (lat, lon) in (('downtown', (47.617240, -122.200830)), ('ramps', (47.617300, -122.190600)),
+                            ('back', (47.632023, -122.188205))):
+        steps += [{'mark': tag}, {'do': 'lua', 'code': EARTH_GO % (lat, lon), 'timeout': 30}] + world_samples(tag, 24)
+    return steps + [{'mark': 'end'}, {'do': 'perf', 'on': False}]
+
+
+SUITES['world-traffic'] = {
+    'earth': True,
+    'steps': earth_start(**I405_BUSY_US) + [{'do': 'config', **_PLAYER}] + _WARM + world_steps(),
+}
