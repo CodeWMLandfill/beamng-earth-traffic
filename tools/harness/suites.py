@@ -9,6 +9,8 @@ A step is one of:
   {'from_reply': 'teleport', 'of': <step index>}  see FREEWAY below: send the previous lua result as teleport args
 Suites marked earth=True need BeamNG.Earth (the Earth app started with the test user folder, docs/HARNESS.md).
 """
+import os
+
 
 LEVEL_WCUSA = '/levels/west_coast_usa/main.level.json'
 LEVEL_EARTH = '/levels/beamng_earth/main.level.json'
@@ -93,6 +95,8 @@ EARTH_START = COMMON_SETUP + [
 ]
 
 
+_LOD0_CHECK = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lod0_check.lua'), encoding='utf-8').read()
+
 SUITES = {
     # only the setup (level, freeway, corridor, shoulder, freeze): use with --keep-game to look around by hand
     'setup': {'steps': stock_start()},
@@ -157,6 +161,28 @@ SUITES = {
             {'sleep': 5},
             {'do': 'lua', 'code': "local p = require('hwTraffic/puppets'); return p.matInfo"},
             {'do': 'screenshot', 'name': 'lineup'},
+        ],
+    },
+    # 0.8 LOD 0: the game's simplified traffic models on rails. The pool spawns simple_traffic configs, LOD 0 model files
+    # are built into settings/hwTraffic/near/, cars pass the parked player; tools/harness/lod0_check.lua reads it all
+    # back (twice), two pictures for the look, then the same 60 s with LOD 0 off for the frame-time comparison.
+    'lod0': {
+        'steps': stock_start() + [
+            {'sleep': 40},                      # pool spawn (17 x 0.5 s) + model builds (one file read per frame)
+            {'do': 'record', 'on': True, 'near_m': 300, 'nearHz': 10, 'farHz': 1},
+            {'mark': 'lod0_on'},
+            {'sleep': 60},
+            {'do': 'lua', 'code': _LOD0_CHECK, 'save': 'lod0_check_1'},
+            {'do': 'screenshot', 'name': 'lod0_a'},
+            {'sleep': 4},
+            {'do': 'screenshot', 'name': 'lod0_b'},
+            {'sleep': 60},
+            {'do': 'lua', 'code': _LOD0_CHECK, 'save': 'lod0_check_2'},
+            {'do': 'config', 't': {'nearTier': False}},
+            {'mark': 'lod0_off'},
+            {'sleep': 60},
+            {'do': 'lua', 'code': _LOD0_CHECK, 'save': 'lod0_check_off'},
+            {'do': 'record', 'on': False},
         ],
     },
     # BeamNG.Earth, one spot on I-405 (downtown Bellevue, capture.lua's default), 3 min: the first Earth check
