@@ -291,11 +291,15 @@ function S.far_cars_follow_the_terrain_not_the_flat_line()
   local zg = ground.zAt(cw, 3000, road(1500) - 1)
   T.ok(math.abs(zg - road(3000)) < 0.25 * math.abs(road(1500) - road(3000)),
     string.format('past the ground the road goes on at its grade: %.0f (road %.0f)', zg, road(3000)))
-  -- the player drives on: what was measured stays when the ground behind is unloaded
-  local zKept = ground.farAt(cw, 1500)
+  -- owner 2026-12-03: cars "visible past the map load distance". A LOD 2 car is drawn only on loaded ground
+  -- (zShown): on the far samples hit, not on the guess kilometres past them
+  T.ok(ground.zShown(cw, 1500) ~= nil, 'a car on the loaded ground is drawn')
+  T.eq(ground.zShown(cw, 3000), nil, 'no car drawn 1.5 km past the loaded ground')
+  -- the player drives on and the ground behind unloads: the far heights there go, and the cars on them
   be = { getSurfaceHeightBelow = function(_, p) return 0 <= p.z and 0 or -1e10 end }
   for _ = 1, 40 do ground.updateFar(cw, 4000, 6000, 100, 10) end
-  T.ok(zKept and ground.farAt(cw, 1500) == zKept, 'a measured far height is kept')
+  T.eq(ground.farAt(cw, 1500), nil, 'a far height is dropped once its ground is unloaded')
+  T.eq(ground.zShown(cw, 1500), nil, 'no car drawn on unloaded ground')
   be = saved
   if not savedVec then vec3 = nil end
 end

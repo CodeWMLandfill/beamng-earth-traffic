@@ -306,10 +306,12 @@ function M.updateFar(cw, sCam, range, now, budget)
         if M.farOk(g, zRef, math.abs(i * M.FAR_STEP - sCam)) then
           if f.z[i] ~= g then f.gc = nil end
           f.z[i] = g; M.stats.farHits = (M.stats.farHits or 0) + 1
-        elseif f.z[i] == nil then
+        else
+          -- owner 2026-12-03: cars "visible past the map load distance". 0.8.2 kept a hit after BeamNG.Earth
+          -- unloaded the ground there (behind the player), and LOD 2 cars drove on in the void: now a miss drops it
+          if f.z[i] then f.gc = nil end
           f.z[i] = false
         end
-        -- a hit is kept (BeamNG.Earth unloads the ground behind the player: the road driven stays measured)
         f.t[i] = now
       end
     end
@@ -362,6 +364,27 @@ function M.farGuess(cw, s)
   if not c then return nil end
   local D = math.abs(s - c[1])
   return c[2] + c[3] * (s - c[1]) * max(0, 1 - D / (2 * M.FAR_FADE_M))
+end
+
+-- Height for a drawn LOD 2 car, or nil where there is no ground to put it on (owner 2026-12-03: cars "visible past
+-- the map load distance"; BeamNG.Earth has ground only some 600 m round the player). Only a measured profile sample
+-- (not an estimate), a far sample hit on the last ray, or the far guess within one FAR_STEP of such a sample. A
+-- carriageway never measured at all (no rays yet, or a test without an engine) keeps the line height zLine.
+function M.zShown(cw, s, zLine)
+  if not cw or s ~= s then return nil end
+  local p = M.prof[cw.id]
+  if not p and not M.far[cw.id] then return zLine end
+  if p and p.line == cw.line then
+    local i = floor(s / M.STEP + 0.5)
+    if p.z[i] and not p.est[i] then return M.at(cw, s) end
+  end
+  local z = M.farAt(cw, s)
+  if z then return z end
+  local f = M.far[cw.id]
+  if not f or f.line ~= cw.line then return nil end
+  local i = floor(s / M.FAR_STEP + 0.5)
+  if f.z[i] or f.z[i - 1] or f.z[i + 1] then return M.farGuess(cw, s) end
+  return nil
 end
 
 -- Profile height, else the far height, else the far guess, else the line height (no ray).

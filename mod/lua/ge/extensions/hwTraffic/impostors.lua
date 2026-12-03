@@ -206,7 +206,8 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
         cur.vr, cur.col, cur.alpha = c.variant, c.color, a
         local l1 = nearbuild and c.near and nearbuild.lod1[c.near.config]
         cur.prof = l1 and l1.prof or nil
-        if d > 30 and d < range then draw(x, y, ground.zAt(ms.cw, c.s - c.len / 2, z) + (c.zr or 0), dx, dy, d, c.len, c.width or 1.9) end
+        local zg = d > 30 and d < range and ground.zShown(ms.cw, c.s - c.len / 2, z)
+        if zg then draw(x, y, zg + (c.zr or 0), dx, dy, d, c.len, c.width or 1.9) end
       end
     end
   end
@@ -251,7 +252,8 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
                 local x, y, z, dx, dy = geo.sample(line, s, micro.laneLat(cw, lane, s))
                 local d = math.sqrt((x - cam.x) ^ 2 + (y - cam.y) ^ 2)
                 cur.vr, cur.col = pseudoLook(i, k)
-                if d < range and d > 30 then draw(x, y, ground.zAt(cw, s, z), dx, dy, d, cur.vr.len, cur.vr.width, sc) end
+                local zg = d < range and d > 30 and ground.zShown(cw, s, z)     -- none past the loaded ground
+                if zg then draw(x, y, zg, dx, dy, d, cur.vr.len, cur.vr.width, sc) end
               end
             end
           end
