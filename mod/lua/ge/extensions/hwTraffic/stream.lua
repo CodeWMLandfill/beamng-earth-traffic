@@ -29,7 +29,7 @@ local floor, max, min, abs = math.floor, math.max, math.min, math.abs
 -- docs/CALIBRATION.md). Used to lay a queue held at a corridor end out onto road that joins the window.
 M.QUEUE_VPM = 0.030
 
-M.stats = { moves = 0, reloads = 0, lastMs = 0, lastWarmMs = 0, lastKm = 0, carried = 0, dropped = 0 }
+M.stats = { moves = 0, reloads = 0, deferred = 0, lastMs = 0, lastWarmMs = 0, lastKm = 0, carried = 0, dropped = 0 }
 
 local function clamp(x, a, b) if x < a then return a elseif x > b then return b end return x end
 

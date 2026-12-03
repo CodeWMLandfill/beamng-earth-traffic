@@ -222,6 +222,20 @@ local function followUS(now)
       S.streamJob = nil
       if math.abs(s0 - S.cor.us.s0) > v.usStreamMax_m then stream.stats.reloads = stream.stats.reloads + 1; M.loadUSSoft(); return end
       if not (job and job.s0 == s0 and job.s1 == s1) then job = stream.prepare(S.cor, S.W, s0, s1) end
+      -- A move due before its warm-up is done (straight after a load or a BeamNG.Earth rebase, when no prewarm ran)
+      -- used to finish the warm-up in one frame: 100-220 ms hitches in the harness runs of 2026-12-03. Keep warming
+      -- in usPrewarmBudget_ms slices and move once it is done; the window still reaches far ahead, so only when the
+      -- player is within usDeferMin_m of its end (and the road goes on) is the rest done at once.
+      if job and not job.done then
+        local us = S.cor.us
+        local atEnd = (dir >= 0 and us.s1 >= (us.length or math.huge) - 1) or (dir < 0 and us.s0 <= 1)
+        local left = atEnd and math.huge or (dir >= 0 and us.s1 - cP or cP - us.s0)
+        if left > v.usDeferMin_m then
+          S.streamJob = job
+          stream.stats.deferred = stream.stats.deferred + 1
+          return
+        end
+      end
       local ok, why = false, 'no plan'
       if job then ok, why = moveCorridor(job) end
       if not ok then
