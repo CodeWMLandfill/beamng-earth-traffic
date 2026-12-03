@@ -1011,7 +1011,9 @@ SUITES['lod-cycle'] = {
 # carriageway the car is put on), then I-5 on the Ship Canal Bridge (the express lanes run on a lower deck under the
 # main lanes: stacked carriageways). LOD trace + hop samples (far cars, ground) while driving; the recorder's sky /
 # no-ground / bounce checks cover the near cars.
-I90_BRIDGE = {'lat': 47.5895, 'lon': -122.2650, 's': 'here', 'cw': None, 'hour': 13.0, 'us': True}
+# Run 20261203_151748: started ON the bridge, Earth set the car down on the ground under its deck and the traffic
+# followed it there. Now from Mercer Island (land), so the car drives onto the deck as a player would.
+I90_BRIDGE = {'lat': 47.5880, 'lon': -122.2330, 's': 'here', 'cw': None, 'hour': 13.0, 'us': True}
 I5_SHIPCANAL = (47.6480, -122.3215)
 
 
