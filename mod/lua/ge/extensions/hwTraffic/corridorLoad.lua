@@ -9,6 +9,7 @@ local config = require('hwTraffic/config')
 local diag = require('hwTraffic/diag')
 local world = require('hwTraffic/world')
 local usdata = require('hwTraffic/usdata')
+local worldflow = require('hwTraffic/worldflow')
 
 local M = {}
 
@@ -215,6 +216,29 @@ local function toSpec(id, name, nodes, rampsFromBranches)
     demand = { tier = 4 } }
 end
 
+-- Volume for a map road with no data: the world fallback model (worldflow.lua) from BeamNG.Earth's position, lanes
+-- and whether the road is divided. Off Earth, or without the file, the demand stays tier 4 (flowdefaults).
+local wfInit = false
+local function worldDemand(spec, divided)
+  if not wfInit then
+    worldflow.init(function(path) return world.readJson(path) end)
+    wfInit = true
+  end
+  if not world.earthReady() then return end
+  local p = world.pose()
+  if not p or not p.lat or not p.lon then return end
+  local ls = {}
+  for i, l in ipairs(spec.lanes) do ls[i] = l end
+  table.sort(ls)
+  local lanes = ls[math.floor((#ls + 1) / 2)] or 2
+  local aadt = worldflow.twoWay(p.lat, p.lon, lanes, divided)
+  if not aadt then return end
+  spec.demand = { tier = 4, aadt = math.floor(aadt / 100 + 0.5) * 100, roadClass = divided and 'motorway' or 'trunk',
+    provenance = string.format('no data: world model from position, %d lanes per direction%s', lanes,
+      divided and ', divided' or '') }
+end
+M.worldDemand = worldDemand
+
 -- Build a corridor from the road under the player: `ahead` m forward, `behind` m back, plus the opposite direction
 -- (the other side of a two-way road, or a parallel one-way road within 45 m to the left).
 function M.buildHere(ahead, behind)
@@ -295,6 +319,8 @@ function M.buildHere(ahead, behind)
       end
     end
   end
+  worldDemand(specA, oneWay)
+  if specB then worldDemand(specB, oneWay) end
   local cwA, errA = corridor.buildCarriageway(specA)
   if not cwA then return nil, errA end
   if specB then

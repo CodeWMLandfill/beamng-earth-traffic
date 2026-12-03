@@ -14,6 +14,11 @@ Two parts:
 - **Game** (`mod/lua/ge/extensions/hwTraffic/flowdefaults.lua`): for road with no pack at all, a table of HPMS
   medians by lanes, motorway or not, and urban or rural when known. It replaces `DEFAULT_AADT_PER_LANE` in
   `corridor.lua` and `usdata.lua`. It also holds semi shares and weekend factors by class.
+- **Game, anywhere in the world** (`worldflow.lua`, `mod/hwTraffic/worldflow.json`, 790 KB, about 250 KB zipped):
+  when a corridor is built from the map's road under the player (`corridorLoad.buildHere`) on BeamNG.Earth, the
+  road's volume comes from a small model (300 trees of 15 leaves) on its lanes per direction, whether it is divided,
+  and the buildings within about 25, 75, 125 and 275 km. The buildings are a 0.25° world grid of Overture building
+  counts shipped in the file. Off Earth, or without the file, the table above is used.
 
 ## Indicators
 
@@ -128,6 +133,25 @@ model is no better than a constant 5 %. In Britain, where HGVs are 4.5 % of traf
 - Weekends relative to a weekday: rural motorways barely drop (Sat 0.98, Sun 0.97). Urban motorways do (0.88, 0.75).
   Rural arterials sit at 0.91 and 0.80, urban arterials at 0.86 and 0.71. The mod's single `DAY_FACTOR` sits in
   between. The values are in `flowdefaults.WEEKEND`, not wired.
+
+### World fallback in the game
+
+The in-game model can't carry the population and network grids the builder uses, so it works from buildings on a
+0.25° grid (Overture 2026-11-18, 2.5 billion buildings) and the road itself. Median error on roads it never saw
+(US by held-out state, other countries left out of training), against the lanes table it replaces:
+
+| | world model | lanes table (`flowdefaults`) |
+|---|---|---|
+| US freeways | 39 % | 54 % |
+| GB motorways | 21 % | 39 % |
+| NZ motorways | 39 % | 52 % |
+| AU-NSW motorways | 49 % | 92 % |
+| GB other dual carriageways | 89 % | 154 % |
+| NZ other | 85 % | 138 % |
+| AU-NSW other | 36 % | 38 % |
+
+Motorways land within the builder model's range. Other roads abroad stay poor: the model is mostly US arterials, and
+the station files' roads are a different mix. A country pack with counts beats both by far.
 
 ## Limits
 

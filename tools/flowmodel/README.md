@@ -20,3 +20,4 @@ Network: data.transportation.gov and the public S3 buckets of Meta (dataforgood-
 | 11 | `fetch_region.py`, `fetch_buildings.py`, `validate_stations.py` | outside the US: grids for a region, station files from the country builder |
 | 12 | `station_feats.py <region> <stations.jsonl> <pack folder> <pop npz> <places npz>` | features for a country's stations (`st_<region>.parquet`) |
 | 13 | `multi.py`, `multi2.py` | leave-one-country-out and within-country block CV; `FOREIGN=GB,NZ,AU-NSW export.py` trains the shipped model |
+| 14 | `world_buildings.py`, `liteplus.py` | the game's world fallback: Overture buildings counted on a 0.05° world grid (~35 min), then a small model on a 0.25° grid -> `mod/hwTraffic/worldflow.json` (`OUT=`, `MORE=DE` adds a country's `st_<region>.parquet`). It prints held-out errors and the REF rows `tests/lua/test_worldflow.lua` checks |
