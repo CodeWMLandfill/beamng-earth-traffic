@@ -72,6 +72,7 @@ function S.telemetry_and_reload_on_fake_engine()
   local E = require('engine_stub')
   local config = require('hwTraffic/config')
   config.t.autoLoad = false
+  config.t.worldTraffic = false     -- the takeover path (E.spawnTraffic); test_worldtraffic covers the game traffic
   -- the game's extension manager, as far as the harness uses it
   _G.extensions = {
     unload = function(n) local m = rawget(_G, n); if m then m.onExtensionUnloaded() end; _G[n] = nil end,

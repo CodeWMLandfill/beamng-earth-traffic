@@ -2,7 +2,7 @@
 -- change all of them. Values follow the v1 plan (Traffic mod v1: programming plan, 2026-12-01).
 local M = {}
 
-M.VERSION = '0.9.2-test+playtest2'
+M.VERSION = '0.9.2-test+playtest2+world'
 M.seed = nil          -- fixed traffic seed (test harness); nil = from the clock
 M.GIT_SHA = nil       -- set by the test harness (tools/harness) to the installed commit
 
@@ -16,6 +16,17 @@ M.modEnabled = true
 M.v = {
   -- real cars (tier 1)
   realSlots = 10,
+  -- the game's own traffic off the highways (worldtraffic.lua, config.t.worldTraffic). Aidan: physics cars are always
+  -- capped at 10, so our soft bodies and the game's active traffic cars share physicsCap (the mod first on highways)
+  physicsCap = 10,
+  worldMax = 8,                   -- the game's traffic cars active away from our highways
+  worldNearHighway = 2,           -- ... at most this many while the player is on or beside one of our highways
+  worldLaneMargin_m = 1.5,        -- a game car within the lanes + this of one of our carriageways is on our highway
+  worldAlongCos = 0.85,           -- ... when it heads along it (|cos| above this: not a bridge or a crossing road)
+  worldOnHighway_s = 1.0,         -- ... for this long: then it is parked (out of the game's traffic) at a hidden moment
+  worldRespawnDist_m = 150,       -- farther than this from the camera counts as hidden even in view
+  worldUnparkCool_s = 3,          -- away from our highways, one parked game car goes back to the game this often
+  worldPinRange_m = 400,          -- a game car on our highway this close is pinned into our model (model cars follow it)
   -- 0.8.2 (owner: "be more picky about what cars are loaded near the player"): LOD 0 is the soft body's own
   -- look now, so a car goes soft body later (7 -> 4.5 s, busy 4 -> 3 s) and back sooner (9 -> 6 s): fewer
   -- soft bodies running physics at once (~0.2 ms each), the pool stays 24 for the variety
@@ -254,7 +265,9 @@ M.t = {
   debugMode = false,
   showUI = true,                 -- the debug window, when debugMode is on (console: hwTraffic_main.toggleUI())
   autoLoad = true,               -- load the first corridor pack when BeamNG.Earth is ready
-  autoTakeover = true,           -- take over the game's traffic cars once the player is on the corridor
+  autoTakeover = true,           -- take over the game's traffic cars once the player is on the corridor (never while
+                                 -- worldTraffic runs with our own pool: those cars are the game's traffic off highways)
+  worldTraffic = true,           -- the game's own traffic on every road that is not one of our highways (worldtraffic.lua)
   adaptiveRange = true,          -- LOD 2 range shrinks while its count cap is full (nearest first), up to the max
   viewCull = true,               -- LOD 2 cars off screen (beyond 400 m) are not drawn: more range for the same time
   ownPool = true,                -- spawn our own pool (fleet.lua) when the mod turns on; off = only the game's traffic

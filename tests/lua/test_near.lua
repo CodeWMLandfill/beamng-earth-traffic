@@ -285,6 +285,7 @@ function S.z_lod0_runs_on_fake_engine()
   local diag = require('hwTraffic/diag')
   config.t.autoLoad = false
   config.t.loadShapesAnytime = true     -- the gate has its own test (unloaded_shape_waits_for_a_calm_moment)
+  config.t.worldTraffic = false     -- the takeover path (E.spawnTraffic); test_worldtraffic covers the game traffic
   -- the game's simplified traffic vehicle: configs per body, a body .dae each (all variants inside), traffic_common
   local dir = '/vehicles/simple_traffic/'
   local bodies = { pessima = 'Sedan', bastion = 'Sedan', fullsize_body = 'Sedan', covet_body = 'Hatchback', roamer = 'SUV',
