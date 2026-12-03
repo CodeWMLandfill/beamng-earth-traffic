@@ -118,6 +118,13 @@ function S.game_traffic_runs_beside_ours_on_fake_engine()
   T.ok(real.stats.binds > 0, 'our soft bodies still bound: ' .. real.stats.binds)
   T.ok(smuggled and calls.removed[smuggled], 'our own car taken out of the game list again')
   T.ok(main.uiState().world.state == 'on', 'the Traffic tab shows it')
+  -- a parked car that comes back on by itself (retest 20261203_133701) is switched off again and counted meanwhile
+  behind.active = true
+  local cam0 = { x = 0, y = 0, z = 2, fx = 0, fy = 1, fz = 0 }
+  local before = worldtraffic.stats.reparked or 0
+  worldtraffic.update({ W = main.S.W, cor = main.S.cor, onHighway = true, ourNeed = 8, playerVid = E.player.id,
+    ownVid = function(id) return real.byVid[id] ~= nil end, cam = cam0 })
+  T.ok(not behind.active and (worldtraffic.stats.reparked or 0) == before + 1, 'a parked car switched back off')
   -- away from our highways: parked cars go back to the game, one per worldUnparkCool_s
   local nParked = 0
   for _ in pairs(worldtraffic.parked) do nParked = nParked + 1 end

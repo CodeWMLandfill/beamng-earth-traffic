@@ -323,9 +323,19 @@ function M.update(ctx)
       if unpark(id) then M.unparkT = t; break end
     end
   end
-  local n = 0
-  for _ in pairs(M.parked) do n = n + 1 end
-  M.active, M.total = #actives, #actives + n
+  -- retest 20261203_133701: 2 parked cars still reported active late in the run (setActive(0) did not stick, or
+  -- the game switched them back on). Switch them off again, and count them in the budget while they are on.
+  local n, stuck = 0, 0
+  for id in pairs(M.parked) do
+    n = n + 1
+    local veh = world.getObj(id)
+    if veh and vehActive(veh, id) then
+      stuck = stuck + 1
+      pcall(function() veh:setActive(0) end)
+      M.stats.reparked = (M.stats.reparked or 0) + 1
+    end
+  end
+  M.active, M.total = #actives + stuck, #actives + n
   for _, id in ipairs(ids) do
     if not M.parked[id] and id ~= ctx.playerVid and not (ctx.ownVid and ctx.ownVid(id)) then
       local veh = world.getObj(id)
