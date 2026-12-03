@@ -269,7 +269,7 @@ end
 function S.far_cars_follow_the_terrain_not_the_flat_line()
   local saved = rawget(_G, 'be')
   local savedVec = rawget(_G, 'vec3')
-  local function road(y) return 300 - 0.06 * math.max(0, y - 1000) end
+  local function road(y) return 300 - 0.05 * math.max(0, y - 1000) end
   be = { getSurfaceHeightBelow = function(_, p) local h = road(p.y); return h <= p.z and h or -1e10 end }
   if not savedVec then vec3 = function(x, y, z) return { x = x, y = y, z = z } end end
   local pts = {}
@@ -280,6 +280,22 @@ function S.far_cars_follow_the_terrain_not_the_flat_line()
   local worst = 0
   for s = 1000, 6000, 50 do worst = math.max(worst, math.abs(ground.zAt(cw, s, 299) - road(s))) end
   T.ok(worst < 0.5, string.format('far heights on the road: worst %.2f m (the flat line is up to 300 m off)', worst))
+  -- BeamNG.Earth: past some 600 m from the player every ray hits a placeholder at 0 (I-90 probe 2026-12-03)
+  be = { getSurfaceHeightBelow = function(_, p) local h = math.abs(p.y - 1500) < 600 and road(p.y) or 0; return h <= p.z and h or -1e10 end }
+  pts = {}
+  for y = 0, 8000, 100 do pts[#pts + 1] = { 0, y, road(1500) - 1 } end   -- flat at this player's height
+  cw = { id = 'EB', line = geo.polyline(pts) }
+  ground.reset()
+  for _ = 1, 40 do ground.updateFar(cw, 1500, 6000, 0, 10) end
+  T.eq(ground.farAt(cw, 3000), nil, 'the placeholder is no far height')
+  local zg = ground.zAt(cw, 3000, road(1500) - 1)
+  T.ok(math.abs(zg - road(3000)) < 0.25 * math.abs(road(1500) - road(3000)),
+    string.format('past the ground the road goes on at its grade: %.0f (road %.0f)', zg, road(3000)))
+  -- the player drives on: what was measured stays when the ground behind is unloaded
+  local zKept = ground.farAt(cw, 1500)
+  be = { getSurfaceHeightBelow = function(_, p) return 0 <= p.z and 0 or -1e10 end }
+  for _ = 1, 40 do ground.updateFar(cw, 4000, 6000, 100, 10) end
+  T.ok(zKept and ground.farAt(cw, 1500) == zKept, 'a measured far height is kept')
   be = saved
   if not savedVec then vec3 = nil end
 end

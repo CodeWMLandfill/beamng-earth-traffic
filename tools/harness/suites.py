@@ -461,3 +461,12 @@ SUITES['drive-i405'] = {
     'earth': True,
     'steps': earth_start(**I405_BUSY_US) + [{'do': 'config', **_PLAYER}] + _WARM + drive_steps(),
 }
+
+_GAPS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gap_probe.lua'), encoding='utf-8').read()
+# road-graph gaps and far heights round the I-90 start (drive-i90 2026-12-03 findings)
+SUITES['gap-i90'] = {
+    'earth': True,
+    'steps': earth_start(**I90_VANTAGE) + [{'do': 'config', **_PLAYER}] + _WARM + [
+        {'do': 'lua', 'code': _GAPS, 'timeout': 60, 'save': 'gaps'},
+        {'do': 'screenshot', 'name': 'gaps'}],
+}

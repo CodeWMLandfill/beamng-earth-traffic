@@ -248,7 +248,7 @@ function M.rawCarZ(cw, car, x, y, zLine, refresh)
   local sc = car.s - (car.len or 4.6) / 2
   local zp = cw and M.at(cw, sc)
   if not zp then
-    local zn = cw and (M.near(cw, sc) or M.farAt(cw, sc))
+    local zn = cw and (M.near(cw, sc) or M.farAt(cw, sc) or M.farGuess(cw, sc))
     if zn then return zn + (car.zr or 0) end
     return zLine + (car.zc or 0)
   end
@@ -276,6 +276,17 @@ M.FAR_STEP = 200
 M.FAR_UP = 800
 M.FAR_KEEP_S = 30
 M.far = {}            -- cwId -> { line, z = {}, t = {} }
+-- I-90 gap probe 2026-12-03: BeamNG.Earth has ground to hit only some 600 m round the player; past that every ray
+-- hits a flat placeholder at z 0, and LOD 2 cars were drawn 470 m under the road. A far hit counts only within a
+-- road grade of the road height it is checked against (FAR_GRADE x distance from the player + FAR_SLACK), and never
+-- the placeholder (0 exactly) unless the road itself is near 0.
+M.FAR_GRADE = 0.08
+M.FAR_SLACK = 20
+function M.farOk(g, zRef, dist)
+  if not g then return false end
+  if math.abs(g) < 0.01 and math.abs(zRef) > M.FAR_SLACK then return false end
+  return math.abs(g - zRef) <= M.FAR_GRADE * (dist or 0) + M.FAR_SLACK
+end
 function M.updateFar(cw, sCam, range, now, budget)
   local f = M.far[cw.id]
   if not f or f.line ~= cw.line then f = { line = cw.line, z = {}, t = {} }; M.far[cw.id] = f end
@@ -289,10 +300,16 @@ function M.updateFar(cw, sCam, range, now, budget)
         if used >= budget then return used end
         used = used + 1
         local x, y, zl = geo.sample(cw.line, i * M.FAR_STEP, 0)
-        local zRef = M.at(cw, i * M.FAR_STEP) or zl
+        local zRef = M.at(cw, i * M.FAR_STEP) or M.near(cw, i * M.FAR_STEP) or zl
         local g = world.groundZ(x, y, zRef + M.FAR_UP - 4)
         M.stats.farRays = (M.stats.farRays or 0) + 1
-        if g and g > zRef - 3 * M.FAR_UP then f.z[i] = g; M.stats.farHits = (M.stats.farHits or 0) + 1 else f.z[i] = false end
+        if M.farOk(g, zRef, math.abs(i * M.FAR_STEP - sCam)) then
+          if f.z[i] ~= g then f.gc = nil end
+          f.z[i] = g; M.stats.farHits = (M.stats.farHits or 0) + 1
+        elseif f.z[i] == nil then
+          f.z[i] = false
+        end
+        -- a hit is kept (BeamNG.Earth unloads the ground behind the player: the road driven stays measured)
         f.t[i] = now
       end
     end
@@ -309,9 +326,47 @@ function M.farAt(cw, s)
   return nil
 end
 
--- Profile height, else the far height, else the line height (no ray).
+-- Past the measured heights (BeamNG.Earth has ground only round the player, the US data no heights): the road goes
+-- on at the grade of the last measured kilometre, the grade fading out over FAR_FADE_M, for at most FAR_EXTRA_M.
+-- A long descent (I-90 down to the Columbia, 6 %) is then drawn going down instead of flat in the air.
+M.FAR_EXTRA_M = 4000
+M.FAR_FADE_M = 6000
+-- per far index: the measured sample it goes on from (index, height, grade) or false; cleared when the far
+-- profile changes (a few hundred LOD 2 cars ask every frame)
+local function guessFrom(f, i)
+  local span = floor(M.FAR_EXTRA_M / M.FAR_STEP)
+  local back = floor(1000 / M.FAR_STEP)
+  for k = 1, span do
+    for _, dirn in ipairs({ -1, 1 }) do          -- dirn: which way the measured sample lies from s
+      local j = i + dirn * k
+      local z0 = f.z[j]
+      if z0 then
+        local g = 0
+        for b = back, 1, -1 do
+          local z1 = f.z[j + dirn * b]
+          if z1 then g = max(-M.FAR_GRADE, min(M.FAR_GRADE, (z0 - z1) / (-dirn * b * M.FAR_STEP))); break end
+        end
+        return { j * M.FAR_STEP, z0, g }
+      end
+    end
+  end
+  return false
+end
+function M.farGuess(cw, s)
+  local f = M.far[cw.id]
+  if not f or f.line ~= cw.line then return nil end
+  local i = floor(s / M.FAR_STEP + 0.5)
+  f.gc = f.gc or {}
+  local c = f.gc[i]
+  if c == nil then c = guessFrom(f, i); f.gc[i] = c end
+  if not c then return nil end
+  local D = math.abs(s - c[1])
+  return c[2] + c[3] * (s - c[1]) * max(0, 1 - D / (2 * M.FAR_FADE_M))
+end
+
+-- Profile height, else the far height, else the far guess, else the line height (no ray).
 function M.zAt(cw, s, zLine)
-  return (cw and (M.at(cw, s) or M.farAt(cw, s))) or zLine
+  return (cw and (M.at(cw, s) or M.farAt(cw, s) or M.farGuess(cw, s))) or zLine
 end
 
 -- Profile coverage for the debug window: samples, estimated share

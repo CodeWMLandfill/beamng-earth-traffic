@@ -15,6 +15,7 @@ local geo = require('hwTraffic/geo')
 local ground = require('hwTraffic/ground')
 local match = require('hwTraffic/match')
 local paints = require('hwTraffic/paints')
+local navgap = require('hwTraffic/navgap')
 
 local M = {}
 
@@ -667,8 +668,13 @@ function M.route(e, cw, force)
   -- the road width of the line, near the sampled distance): v1 sometimes picked a ramp or the other carriageway,
   -- and the AI then crossed lanes to reach it (seen as weaving).
   local halfW = (micro.lanesSmooth(cw, car.s) * config.v.laneWidth_m) / 2 + 2.5
+  -- no waypoint at or past a gap in the game's road graph (navgap.lua): the AI would be sent round by another road.
+  -- tiers.lua hands a car to the model before it reaches one.
+  local gapS = navgap.first(cw, car.s, car.s + 760)
+  e.gapAhead = gapS
   for _, d in ipairs({ 150, 300, 450, 600, 750 }) do
     local s = math.min(cw.line.length - 5, car.s + d)
+    if gapS and s > gapS - 20 then break end
     local x, y, z = geo.sample(cw.line, s, 0)
     local zRoad = ground.at(cw, s) or z
     local ok, n1, n2 = pcall(map.findClosestRoad, vec3(x, y, zRoad + 1))

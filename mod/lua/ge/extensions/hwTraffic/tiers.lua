@@ -231,8 +231,14 @@ function M.update(T, ctx)
   table.sort(cands, function(a, b) return key(a) < key(b) end)
   local want = {}
   local nWant = 0
+  -- a gap in the game's road graph just ahead (navgap.lua): the game AI cannot drive there, the model can
+  local gapNear = ctx.gapNear or function() return nil end
+  local blocked = {}
   for _, c in ipairs(cands) do
-    if (c.bubble or key(c) < T.horizon) and nWant < v.realSlots then nWant = nWant + 1; want[c] = nWant end
+    if gapNear(c, v.gapAhead_m) then blocked[c] = true end
+  end
+  for _, c in ipairs(cands) do
+    if (c.bubble or key(c) < T.horizon) and nWant < v.realSlots and not blocked[c] then nWant = nWant + 1; want[c] = nWant end
   end
   -- 2) demotions: real cars no longer wanted (min residency, out of the bubble, and at a hidden moment unless far
   -- in reach time), or cars that left the carriageway
@@ -245,14 +251,18 @@ function M.update(T, ctx)
       local gone = not own or c.cwId ~= p.cw or c.removed
       if gone then
         T.demote[#T.demote + 1] = c
-        st.demGone = (st.demGone or 0) + 1
+        st.demGone = (st.demGone or 0) + 1; c.demWhy = 'gone'
+      elseif gapNear(c, v.gapDemote_m) then
+        -- seen or not: its route ends before the gap, and the LOD 0 model it becomes looks the same
+        T.demote[#T.demote + 1] = c
+        st.demGap = (st.demGap or 0) + 1; c.demWhy = 'road graph gap'
       elseif resident and not want[c] and not c.bubble and (c.reachT or huge) * (c.pref or 1) > v.demoteAt_s then
         local hidden = true
         if ctx.cam and ctx.posOf then
           local x, y, z = ctx.posOf(c, p.cw)
           if x then local inView, d = view(ctx.cam, x, y, z + 0.8); hidden = (not inView) or d > v.hiddenDist_m end
         end
-        if hidden then T.demote[#T.demote + 1] = c; st.demFar = (st.demFar or 0) + 1 end
+        if hidden then T.demote[#T.demote + 1] = c; st.demFar = (st.demFar or 0) + 1; c.demWhy = 'far' end
       end
     end
   end
@@ -274,7 +284,7 @@ function M.update(T, ctx)
     end
   end
   for _, c in ipairs(cands) do
-    local must = c.bubble or overlapForced[c]
+    local must = (c.bubble or overlapForced[c]) and not blocked[c]
     local wanted = want[c] or must
     if wanted and c.tier ~= 'real' and not c.promoting then
       -- a bind that failed because its spot was taken waits a moment before the next try (and takes no slot from
@@ -305,6 +315,7 @@ function M.update(T, ctx)
         if worst and wk > -huge then
           T.demote[#T.demote + 1] = worst
           demoting[worst] = true
+          worst.demWhy = 'displaced by ' .. tostring(c.id) .. (must and ' (bubble)' or '')
           st.demDisplaced = (st.demDisplaced or 0) + 1
         end
       end

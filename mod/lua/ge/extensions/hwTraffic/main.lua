@@ -24,6 +24,7 @@ local motion = require('hwTraffic/motion')
 local fleet = require('hwTraffic/fleet')
 local pausetab = require('hwTraffic/pausetab')
 local stream = require('hwTraffic/stream')
+local navgap = require('hwTraffic/navgap')
 
 local M = {}
 M.dependencies = { 'ui_imgui' }
@@ -57,6 +58,7 @@ end
 local function startModel(cor)
   S.cor = cor
   ground.reset()
+  navgap.reset()
   S.groundSeed = {}
   local hour = world.todHour()
   S.W = model.new(cor, { hour = hour, dayType = world.dayType(), seed = config.seed or (os.time() % 100000) })
@@ -376,6 +378,11 @@ local function stepGround(now)
       if budget <= 0 then break end
     end
   end
+  -- gaps in the game's road graph along each carriageway (navgap.lua): a few checks a frame round the player
+  for _, id in ipairs(S.cor.order) do
+    local s = env.centre[id]
+    if s then navgap.update(S.cor.cways[id], s, 3) end
+  end
   -- far heights for LOD 2 (ground.updateFar): a few rays a frame out to the LOD 2 range
   if now - (S.farT or -1) < 0.1 then return end
   S.farT = now
@@ -396,6 +403,7 @@ local function stepTiers(cam, now)
   local T = S.T
   local standby, parked = real.free()
   local ctx = { now = now, cam = cam, lists = S.W.mic, posOf = function(c) return poseOf(c) end,
+    gapNear = function(c, ahead) local ms = msOf(c); return ms and navgap.first(ms.cw, c.s - 30, c.s + ahead) end,
     freeSlots = standby + parked,
     player = S.onCorridor and { car = S.player, cw = S.playerCw, x = S.playerX, y = S.playerY, dx = S.playerDx,
       dy = S.playerDy, onCorridor = true, lat = S.playerMotion.lat, vs = S.playerMotion.vs, vl = S.playerMotion.vl,
@@ -405,6 +413,8 @@ local function stepTiers(cam, now)
   for _, c in ipairs(T.demote) do
     if c.vid then real.unbind(c) end
     tiers.onDemoted(T, c, now)
+    diag.event('tier', { car = c.id, to = 'model', why = c.demWhy, reach = c.reachT, s = c.s })
+    c.demWhy = nil
     -- shown in this same frame (no gap): as LOD 0, the same simplified model as the soft body, when one is ready
     S.puppetSet[c] = true
     local nNear = 0
@@ -625,6 +635,7 @@ function M.onVehicleDestroyed(vid) real.vehicleDestroyed(vid) end
 function M.onBeamNGEarthRebased(info)
   if S.cor then corridorLoad.replace(S.cor); S.cor.zCal = nil end
   ground.reset()
+  navgap.reset()
   S.groundSeed = {}
   S.calibT = 0
   diag.event('rebase', { lat = info and info.lat, lon = info and info.lon, purpose = info and info.purpose })
