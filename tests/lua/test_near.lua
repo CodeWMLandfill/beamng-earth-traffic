@@ -398,4 +398,35 @@ function S.z_lod0_runs_on_fake_engine()
   T.eq(nearmodels.stats.shown, 0, 'nothing drawn by LOD 0')
 end
 
+-- 2026-12-03 chaos-i405: LOD 0 models of 14-16 MB were indexed / assembled in one go (frames of 100-220 ms). Inside
+-- the coroutine nearbuild names, daetrim yields once its slice is spent, and the result is the same.
+function S.collada_index_and_build_yield_inside_the_build_job_only()
+  local d = require('hwTraffic/daetrim')
+  local xml = bodyDae('pessima')
+  local straight = d.index(xml)
+  local co
+  local yields = 0
+  co = coroutine.create(function()
+    local ix = d.index(xml)
+    local text = d.build({ { ix = ix, mesh = 'traffic_pessima_body' }, { ix = ix, mesh = 'traffic_pessima_tires_01a' } })
+    return ix, text
+  end)
+  d.sliceCo, d.sliceMs = co, -1          -- every tick yields (the tiny file is parsed within one clock tick)
+  local ok, ix, text = coroutine.resume(co)
+  while ok and coroutine.status(co) ~= 'dead' do
+    yields = yields + 1
+    d.sliceStart()
+    ok, ix, text = coroutine.resume(co)
+  end
+  d.sliceCo, d.sliceMs = nil, nil
+  T.ok(ok, 'no error: ' .. tostring(ix))
+  T.ok(yields > 3, 'it yielded (' .. yields .. ' times)')
+  T.eq(#ix.nodeList, #straight.nodeList, 'the same nodes as in one go')
+  T.ok(text and text:find('f1_traffic_pessima_body-mesh', 1, true), 'built')
+  -- outside the build job (no slice coroutine) it runs straight through
+  d.sliceMs = -1
+  T.eq(#d.index(xml).nodeList, #straight.nodeList, 'no yield outside the job')
+  d.sliceMs = nil
+end
+
 return S

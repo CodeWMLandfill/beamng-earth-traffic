@@ -74,6 +74,20 @@ function M.flexMatrix(pos, rot, scl)
 end
 
 -- ------------------------------------------------------------------ parsing helpers
+-- Time slicing (2026-12-03 chaos-i405: game traffic taken over mid-drive needed LOD 0 models of 14-16 MB; each file
+-- was indexed or assembled in one go, frames of 100-220 ms for 10 s). Inside the coroutine nearbuild names
+-- (M.sliceCo) the long loops yield once M.sliceMs is spent; anywhere else (tests, tools) they run straight through.
+M.sliceMs, M.sliceCo = nil, nil
+local sliceT0 = os.clock()
+function M.sliceStart() sliceT0 = os.clock() end
+local function tick()
+  if M.sliceMs and M.sliceCo and coroutine.running() == M.sliceCo and os.clock() - sliceT0 > M.sliceMs / 1000 then
+    coroutine.yield()
+    sliceT0 = os.clock()
+  end
+end
+M.tick = tick
+
 local function attr(tag, name)
   return tag:match('%s' .. name .. '%s*=%s*"([^"]*)"') or tag:match('%s' .. name .. "%s*=%s*'([^']*)'")
 end
@@ -122,6 +136,7 @@ function M.index(xml)
       local id = attr(text:match('<geometry[^>]*>') or '', 'id')
       if id then ix.geometries[id] = text end
       i = e + 1
+      tick()
     end
   end
   for _, L in ipairs({ { 'library_materials', 'material', 'materials' }, { 'library_effects', 'effect', 'effects' },
@@ -140,6 +155,7 @@ function M.index(xml)
         local id = attr(t:match('<' .. tag .. '[^>]*>') or '', 'id')
         if id and not ix[out][id] then ix[out][id] = t; list[#list + 1] = id end
         i = e + 1
+        tick()
       end
     end
   end
@@ -183,6 +199,7 @@ function M.index(xml)
         end
       end
       i = e + 1
+      tick()
     end
   end
   return ix
@@ -248,7 +265,7 @@ function M.build(parts)
         local src = ix.geometries[g.url]
         if src then
           local gid = pre .. g.url
-          if not used[gid] then used[gid] = true; geoms[#geoms + 1] = prefixIds(src, pre) end
+          if not used[gid] then used[gid] = true; geoms[#geoms + 1] = prefixIds(src, pre); tick() end
           n = n + 1
           nodes[#nodes + 1] = string.format(
             '<node id="n%d" name="%s_%d"><matrix sid="transform">%s</matrix><instance_geometry url="#%s">%s</instance_geometry></node>',

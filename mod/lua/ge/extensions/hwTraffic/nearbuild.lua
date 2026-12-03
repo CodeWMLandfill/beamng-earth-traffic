@@ -301,7 +301,11 @@ end
 -- running one. Sets e.nearShape on the pool entries whose config is done.
 function M.update(pool)
   if job then
+    -- the Collada index / assembly inside the job yields once this slice is spent (daetrim.tick)
+    daetrim.sliceCo, daetrim.sliceMs = job.co, M.boostMs or config.v.lod1BuildMs or 3
+    daetrim.sliceStart()
     local ok, err = coroutine.resume(job.co)
+    daetrim.sliceCo = nil
     if not ok then
       if job.lod1 then lod1Fail(job.cfg, 'error: ' .. tostring(err)) else fail(job.cfg, 'error: ' .. tostring(err)) end
       job = nil
