@@ -144,6 +144,40 @@ class ReadersTest(unittest.TestCase):
         self.assertEqual(tmas.parse_fc('12'), (2, True))
         self.assertIsNone(tmas.parse_volume_line('3|53|header'))
 
+    def test_hpms_api_state_field(self):
+        # the 2024 dataset on data.transportation.gov names the state column stateid, not state_code
+        s = hpms.normalise(dict(stateid='53', f_system='1', aadt='131538', facility_type='2'),
+                           [[(48.0, -122.17), (48.01, -122.17)]])
+        self.assertEqual(s['state'], 'WA')
+
+    def test_tmas_api(self):
+        # rows as data.transportation.gov's TMAS dataset returns them, after the server-side group by
+        hourly, days = [], []
+        for dow in range(1, 8):
+            for h in range(24):
+                for m in (1, 2):
+                    v = 4 * (300 if 7 <= h <= 8 and 2 <= dow <= 6 else 100)   # 4 days of each weekday per month
+                    hourly.append(dict(station_id='0B02AA', direction='1', fsystem_cd='1', rural_urban='U',
+                                       month=str(m), day_of_week=str(dow), hours=f'{h:02d}:00', v=str(v)))
+            for m in (1, 2):
+                days.append(dict(station_id='0B02AA', direction='1', month=str(m), day_of_week=str(dow), nd='4'))
+        old = tmas._soql
+        def soql(ds, select, where, group):   # the station list, then one query per station
+            if 'station_id=' not in where:
+                return [dict(station_id='0B02AA', n='2')]
+            return hourly if 'sum(' in select else days
+        tmas._soql = soql
+        try:
+            acc = tmas.download_state_volumes('WA', 2023, None)
+        finally:
+            tmas._soql = old
+        a = acc[('WA', 'B02AA', 1, 0)]
+        self.assertEqual((a.cls, a.urban), (1, True))
+        self.assertEqual(a.days['saturday'], 2 * 4)  # 4 per month
+        p = tmas.station_profiles(acc)[('WA', 'B02AA', 1)]
+        self.assertAlmostEqual(sum(p['profile']['saturday']), 2400 / (5 / 7 * 2800 + 2 / 7 * 2400), places=3)
+        self.assertGreater(p['profile']['weekday'][7], 2.5 * p['profile']['weekday'][3])
+
     def test_quality(self):
         self.assertEqual(quality.score('detector', 'own', 2025, 2026), (100, 'A'))
         self.assertEqual(quality.score('aadt', 'state', 2024, 2026)[1], 'B')

@@ -72,15 +72,6 @@ def chain_file(c, state, cid, built):
 
 def build_state(st, a, groups, station_prof, station_loc, dets, built, now_year):
     print(f'\n== {st} ({STATES[st][1]})')
-    if a.osm_file:
-        nodes, ways = osm.load_json(a.osm_file)
-    elif a.osm_pbf:
-        nodes, ways = osm.load_pbf(a.osm_pbf, a.trunk)
-    else:
-        nodes, ways = osm.load_overpass(st, a.trunk, a.cache)
-    print(f'  OSM: {len(nodes)} nodes, {len(ways)} ways')
-    chains = osm.build_chains(nodes, ways, a.trunk, a.simplify)
-    print(f'  chains: {len(chains)}, {sum(c["length_m"] for c in chains) / 1000:.0f} km')
     classes = [int(x) for x in a.classes.split(',')]
     sections = []
     if not a.no_hpms:
@@ -95,6 +86,31 @@ def build_state(st, a, groups, station_prof, station_loc, dets, built, now_year)
                       '(see docs/US_DATA.md) and pass --hpms <file>. Carrying on with OSM defaults.')
         sections = [s for s in sections if (s['state'] in (None, st)) and (s['f_system'] or 9) in classes]
     print(f'  HPMS: {len(sections)} sections ({sum(1 for s in sections if s["aadt"])} with AADT)')
+    tiled = False
+    if a.osm_file:
+        nodes, ways = osm.load_json(expand(a.osm_file))
+        tiled = len(a.osm_file) > 1 or any(ch in ''.join(a.osm_file) for ch in '*?')
+    elif a.osm_pbf:
+        nodes, ways = osm.load_pbf(a.osm_pbf, a.trunk)
+    else:
+        try:
+            if a.osm_tiles:
+                raise NetError('tiles asked for')
+            nodes, ways = osm.load_overpass(st, a.trunk, a.cache, quiet_fail=bool(sections))
+        except NetError as e:
+            if not sections:
+                raise
+            print(f'  OSM {st}: the whole-state query did not come through ({str(e).splitlines()[0]}); '
+                  'asking for small tiles instead')
+            nodes, ways = osm.load_overpass_tiles(st, osm.tile_cells(sections), a.trunk, a.cache)
+            tiled = True
+    if tiled and sections:
+        n0 = len(ways)
+        nodes, ways = osm.near_sections(nodes, ways, sections)
+        print(f'  OSM: kept {len(ways)} of {n0} ways near {st} HPMS sections (tiles reach over the state line)')
+    print(f'  OSM: {len(nodes)} nodes, {len(ways)} ways')
+    chains = osm.build_chains(nodes, ways, a.trunk, a.simplify)
+    print(f'  chains: {len(chains)}, {sum(c["length_m"] for c in chains) / 1000:.0f} km')
     sidx = conflate.SectionIndex(sections)
     stations = conflate.station_list(station_prof, station_loc, st, groups)
     detectors = conflate.detector_list(dets)
@@ -130,7 +146,10 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--state', action='append', help='two-letter state code; repeat for several')
     ap.add_argument('--all', action='store_true', help='every state and DC')
-    ap.add_argument('--osm-file', help='a saved Overpass answer (JSON) for the one state given')
+    ap.add_argument('--osm-file', action='append',
+                    help='saved Overpass answer(s) (JSON, globs ok: tiles are merged) for the one state given')
+    ap.add_argument('--osm-tiles', action='store_true',
+                    help='skip the whole-state Overpass query and ask for 0.5-degree tiles where HPMS has roads')
     ap.add_argument('--osm-pbf', help='a Geofabrik .osm.pbf for the one state given (pip install osmium)')
     ap.add_argument('--trunk', action='store_true', help='also divided trunk roads (expressways tagged trunk)')
     ap.add_argument('--hpms', action='append', help='HPMS file(s): GeoJSON, or a WGS84 shapefile (.shp/.zip); a '
@@ -140,6 +159,9 @@ def main(argv=None):
     ap.add_argument('--classes', default='1,2', help='HPMS functional classes to use (1 interstate, 2 other '
                     'freeway/expressway, 3 other principal arterial)')
     ap.add_argument('--tmas', action='append', help='TMAS monthly volume zips / folders (globs ok)')
+    ap.add_argument('--tmas-api', type=int, metavar='YEAR',
+                    help='download TMAS volumes for the states built from data.transportation.gov (2021-2023), '
+                         'when FHWA\'s TMAS page is out of reach; gives state profiles, no station locations')
     ap.add_argument('--tmas-stations', action='append', help='TMAS station files / zips, for station locations')
     ap.add_argument('--detectors', action='append', help='detector CSV(s) (see tools/usdata/feeds.py)')
     ap.add_argument('--simplify', type=float, default=1.0, help='geometry simplification tolerance, m')
@@ -159,9 +181,11 @@ def main(argv=None):
     # profiles: every state's stations feed the national fallback, so read TMAS once for all states
     profiles = load_json(os.path.join(a.out, 'profiles.json'), {'v': 1, 'groups': {}})
     station_prof, station_loc = {}, {}
-    if a.tmas:
+    if a.tmas or a.tmas_api:
         print('Reading TMAS volumes...')
-        acc = tmas.read_volumes(expand(a.tmas))
+        acc = tmas.read_volumes(expand(a.tmas)) if a.tmas else {}
+        for st in states if a.tmas_api else []:
+            acc.update(tmas.download_state_volumes(st, a.tmas_api, a.cache))
         station_prof = tmas.station_profiles(acc)
         groups = tmas.group_profiles(station_prof)
         profiles['groups'].update(groups)

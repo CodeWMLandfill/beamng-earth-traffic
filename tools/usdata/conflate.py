@@ -12,7 +12,7 @@ Runs of equal data are stored as [s0, s1, info index]; infos carry source, resol
 """
 import math
 
-from .common import Grid, angle_diff, bearing, dist_m, seg_project, to_xy
+from .common import STATES, Grid, angle_diff, bearing, dist_m, seg_project, to_xy
 from .osm import heading_at, point_at
 from .quality import score
 from .tmas import group_key
@@ -45,7 +45,10 @@ class SectionIndex:
         pad = max_m / 111000 * 1.5
         best, bkey = None, None
         for k, a, b, h in self.grid.near(lat, lon, pad):
-            if min(angle_diff(head, h), angle_diff(head, (h + 180) % 360)) > max_deg:
+            if self.sections[k].get('directed'):   # one carriageway only (GB count points): same direction
+                if angle_diff(head, h) > max_deg:
+                    continue
+            elif min(angle_diff(head, h), angle_diff(head, (h + 180) % 360)) > max_deg:
                 continue
             _, d, _ = seg_project((0.0, 0.0), to_xy(a, lat, lon), to_xy(b, lat, lon))
             if d > max_m:
@@ -73,10 +76,17 @@ def _dir_aadt(sec):
     return sec['aadt'] if sec['facility'] == 1 else sec['aadt'] * 0.5
 
 
+def national_of(state):
+    """'US' for a US state; the country for any other region ('GB' for 'GB', 'AU' for 'AU-NSW')."""
+    return 'US' if len(state) == 2 and state in STATES else state.split('-')[0]
+
+
 def _profile_ref(groups, state, cls, urban):
     cls = cls if cls in (1, 2, 3) else 2
     urban = True if urban is None else urban
-    for key, kind in ((group_key(state, cls, urban), 'state'), (group_key('US', cls, urban), 'national')):
+    nat = national_of(state)
+    keys = ((group_key(state, cls, urban), 'state'),) + (((group_key(nat, cls, urban), 'national'),) if nat != state else ())
+    for key, kind in keys:
         if key in groups:
             return key, kind, groups[key]['label']
     return None, 'default', 'typical urban interstate profile (no TMAS data loaded)'
@@ -136,8 +146,9 @@ def conflate_chain(chain, sidx, groups, stations, detectors, state, now_year):
         per[i] = add(('aadt', k), lambda sec=sec, pkey=pkey, pkind=pkind, plabel=plabel, route=route: _info(
             'aadt', pkind, sec['aadt_year'], now_year, aadt=round(sec['aadt']), dirAadt=round(_dir_aadt(sec)),
             fclass=sec['f_system'], urban=sec['urban'], dataLanes=sec['lanes'], dirLanes=sec['dir_lanes'],
-            truckPct=sec['truck_pct'], speedMph=sec['speed_mph'], oneWay=sec['facility'] == 1, prof=pkey,
-            profSrc=plabel, src=f"HPMS {sec['aadt_year'] or ''} {state} section".strip() + (f' (route {route})' if route else '')))
+            truckPct=sec['truck_pct'], semiPct=sec.get('semi_pct'), speedMph=sec['speed_mph'], oneWay=sec['facility'] == 1,
+            prof=pkey, profSrc=plabel,
+            src=sec.get('src') or f"HPMS {sec['aadt_year'] or ''} {state} section".strip() + (f' (route {route})' if route else '')))
     # 1 detectors and stations
     for det in list(stations) + list(detectors):
         best, bd = None, MATCH_M
@@ -152,7 +163,8 @@ def conflate_chain(chain, sidx, groups, stations, detectors, state, now_year):
         reach = int(3000 / STEP_M) if secs[best] is not None else int(1500 / STEP_M)
         idx = add(('det', det['src']), lambda det=det: _info(
             'detector', 'own', det.get('year'), now_year, dirAadt=det['aadt_dir'], profile=det['profile'],
-            src=det['src'], date=det.get('date'), prof='own', profSrc=f"measured at {det['src']}"))
+            src=det['src'], date=det.get('date'), prof='own', profSrc=f"measured at {det['src']}",
+            truckPct=det.get('truck_pct'), semiPct=det.get('semi_pct')))
         for j in range(max(0, best - reach), min(n, best + reach + 1)):
             if secs[j] == secs[best]:
                 per[j] = idx
@@ -170,6 +182,7 @@ def conflate_chain(chain, sidx, groups, stations, detectors, state, now_year):
                 'transfer', src['profKind'] if src['profKind'] != 'own' else 'state', src.get('year'), now_year,
                 dirAadt=src['dirAadt'], aadt=src.get('aadt'), fclass=src.get('fclass'), urban=src.get('urban'),
                 prof=src.get('prof'), profile=src.get('profile'), profSrc=src.get('profSrc'),
+                truckPct=src.get('truckPct'), semiPct=src.get('semiPct'),
                 src=f"{src['src']}, borrowed from within {km:.0f} km along this road"))
             continue
         k, d = sidx.nearest_similar(pts[i][0], pts[i][1], chain.get('fclass') or 2)
@@ -178,11 +191,12 @@ def conflate_chain(chain, sidx, groups, stations, detectors, state, now_year):
             pkey, pkind, plabel = _profile_ref(groups, state, sec['f_system'], sec['urban'])
             per[i] = add(('trs', k), lambda sec=sec, d=d, pkey=pkey, pkind=pkind, plabel=plabel: _info(
                 'transfer', pkind, sec['aadt_year'], now_year, aadt=round(sec['aadt']), dirAadt=round(_dir_aadt(sec)),
-                fclass=sec['f_system'], urban=sec['urban'], prof=pkey, profSrc=plabel,
-                src=f"HPMS {sec['aadt_year'] or ''} route {sec['route'] or '?'}, {d / 1000:.1f} km away (similar road)"))
+                fclass=sec['f_system'], urban=sec['urban'], prof=pkey, profSrc=plabel, truckPct=sec['truck_pct'],
+                semiPct=sec.get('semi_pct'),
+                src=(sec['src'] + f", {d / 1000:.1f} km away (similar road)") if sec.get('src') else f"HPMS {sec['aadt_year'] or ''} route {sec['route'] or '?'}, {d / 1000:.1f} km away (similar road)"))
             continue
         ln = lanes_at(i)
-        pkey, pkind, plabel = _profile_ref(groups, state, 1, True)
+        pkey, pkind, plabel = _profile_ref(groups, state, chain.get('fclass') or 1, True)
         per[i] = add(('def', ln), lambda ln=ln, pkey=pkey, pkind=pkind, plabel=plabel: _info(
             'default', 'default' if pkind == 'default' else pkind, None, now_year,
             dirAadt=round(ln * DEFAULT_AADT_PER_LANE[True] * 0.5), prof=pkey, profSrc=plabel,
