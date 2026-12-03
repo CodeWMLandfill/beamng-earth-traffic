@@ -117,6 +117,22 @@ function S.parts_of_a_driving_config_include_wheel_props_on_their_tire()
   T.ok(nb.key('a', parts) ~= nb.key('a', nb.partsOf(vdataOf('roamer'))), 'and follows the parts')
 end
 
+-- the game's vehicle data names each further use of a mesh with an added 'D' (probe on Earth, 2026-12-03)
+function S.parts_use_the_source_mesh_of_the_games_renamed_copies()
+  local nb = require('hwTraffic/nearbuild')
+  local vd = { nodes = { [9] = { pos = { x = 0.73, y = -1.25, z = 0.3 } }, [11] = { pos = { x = -0.73, y = -1.25, z = 0.3 } } },
+    flexbodies = {
+      { mesh = 'traffic_covet_tires_01a', pos = { x = -0.725, y = -1.25, z = 0.31 }, rot = { x = 0, y = 0, z = 0 } },
+      { mesh = 'traffic_covet_tires_01aD', originalMesh = 'traffic_covet_tires_01a', pos = { x = 0.725, y = -1.25, z = 0.31 },
+        rot = { x = 0, y = 0, z = 180 } } },
+    props = { { mesh = 'traffic_covet_wheels_01a', idRef = 11 }, { mesh = 'traffic_covet_wheels_01aD', idRef = 9 } } }
+  local by = {}
+  for _, p in ipairs(nb.partsOf(vd)) do by[p.mesh] = (by[p.mesh] or 0) + 1 end
+  T.eq(by.traffic_covet_tires_01a, 2, 'both tires from the one mesh in the body file')
+  T.eq(by.traffic_covet_wheels_01a, 2, 'both wheels (a prop has no originalMesh: the D dropped)')
+  T.eq(by.traffic_covet_tires_01aD, nil, 'no renamed copy left to look up')
+end
+
 function S.catalogue_groups_configs_by_body_and_skips_special_ones()
   local fleet = require('hwTraffic/fleet')
   local pcs = {
