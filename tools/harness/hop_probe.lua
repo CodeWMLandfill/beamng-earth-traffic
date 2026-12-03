@@ -65,4 +65,17 @@ out.frameMs = S.frameMs and math.floor(S.frameMs) or nil
 out.vehicles = be:getObjectCount()
 local gt = rawget(_G, 'gameplay_traffic')
 out.gameTraffic = gt and gt.getTrafficList and #(gt.getTrafficList() or {}) or nil
+-- beside-road (2026-12-03): what the LOD 1 / LOD 0 choice saw
+local n, minD = 0, nil
+for c in pairs(S.puppetSet or {}) do n = n + 1 end
+out.pset = n
+for _, id in ipairs(S.W and S.W.cor.order or {}) do
+  for _, c in ipairs(S.W.mic[id].cars) do
+    if c.camD and (not minD or c.camD < minD) then minD = c.camD end
+  end
+end
+out.minCamD = minD and math.floor(minD)
+local cam = world.camera and world.camera()
+if cam and cam.x then out.camOff = math.floor(math.sqrt((cam.x - pp.x) ^ 2 + (cam.y - pp.y) ^ 2)); out.camFwd = { math.floor(cam.fx * 100) / 100, math.floor(cam.fy * 100) / 100 } end
+out.waitGround = S.waitGround
 return out

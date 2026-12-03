@@ -262,10 +262,13 @@ local function followUS(now)
     end
   else
     S.streamJob = nil
-    if now - (S.usFollowT or 0) < 2 then return end
+    -- just after a teleport the new place loads within a second or two (harness teleport-sweep 2026-12-03: Seattle to
+    -- Albuquerque, nothing drawn for 12 s while the old corridor waited out the 8 s meant for driving off a motorway)
+    local jumped = now - (S.jumpT or -math.huge) < 20
+    if now - (S.usFollowT or 0) < (jumped and 0.5 or 2) then return end
     S.usFollowT = now
     S.usOffT = S.usOffT or now
-    if now - S.usOffT > 8 then
+    if now - S.usOffT > (jumped and 1 or 8) then
       S.usOffT = now
       S.easeNext = now - (S.jumpT or -math.huge) > 30    -- drove off (a teleport loads the new place at once)
       M.loadUSSoft()

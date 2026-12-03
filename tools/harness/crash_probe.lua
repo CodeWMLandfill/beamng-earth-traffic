@@ -26,12 +26,19 @@ if mode == 'kick' then
   local d = v:getDirectionVector()
   local side = vec3(d.y, -d.x, 0):normalized()                  -- to its right
   local dir = (vec3(d.x, d.y, 0):normalized() * 0.5 + side):normalized()
-  -- one velocity kick on the whole vehicle (its reference node's cluster); UNVERIFIED call, 'look' reads the speed
-  local ok, err = pcall(function() v:queueLuaCommand(string.format(
-    'obj:applyClusterVelocityScaleAdd(v.data.refNodes[0].ref, 1, %f, %f, 0)', dir.x * 25, dir.y * 25)) end)
+  -- one velocity kick on the whole vehicle. 2026-12-03: the vehicle-Lua obj:applyClusterVelocityScaleAdd does not
+  -- exist (beamng.log "attempt to call method ... (a nil value)"); the GE object's method of that name is tried, and
+  -- the car's breakgroups are broken too so that it is a wreck either way (damage well over the wreck threshold)
+  local how = {}
+  local ok, err = pcall(function()
+    v:applyClusterVelocityScaleAdd(v:getRefNodeId(), 1, dir.x * 25, dir.y * 25, 0)
+  end)
+  how.geKick = ok or tostring(err)
+  pcall(function() v:queueLuaCommand('beamstate.breakAllBreakgroups()') end)
+  how.broke = true
   local vel = v:getVelocity()
   rawset(_G, '__hwtCrash', { vid = best.vid, car = best.car, t = world.now(), d0 = bd })
-  return { done = true, kicked = true, queued = ok, err = err and tostring(err), vid = best.vid, dist = bd,
+  return { done = true, kicked = true, how = how, vid = best.vid, dist = bd,
     speed0 = math.sqrt(vel.x ^ 2 + vel.y ^ 2) }
 end
 local c = rawget(_G, '__hwtCrash')
