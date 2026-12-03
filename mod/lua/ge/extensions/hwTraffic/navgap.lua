@@ -12,8 +12,10 @@ M.STEP = 25
 M.GAP_M = 8
 -- Only round the player: the game's road graph is there only about 450 m round the player, so a sample checked
 -- farther out found no road and was marked a gap for good (I-405 drive 2026-12-03: every car ahead was kept off
--- soft-body physics, none was bound in 8 minutes). Was 1500.
-M.RANGE_M = 350
+-- soft-body physics, none was bound in 8 minutes). Was 1500. A sample first checked near the edge of that and
+-- found bad is checked once more when the player is within RECHECK_M of it (the graph there may have been filling).
+M.RANGE_M = 250
+M.RECHECK_M = 120
 M.state = {}          -- cwId -> { line, bad = { [i] = true | false } }
 M.stats = { checks = 0, gaps = 0 }
 
@@ -21,7 +23,7 @@ local floor = math.floor
 
 local function st(cw)
   local g = M.state[cw.id]
-  if not g or g.line ~= cw.line then g = { line = cw.line, bad = {} }; M.state[cw.id] = g end
+  if not g or g.line ~= cw.line then g = { line = cw.line, bad = {}, sure = {} }; M.state[cw.id] = g end
   return g
 end
 
@@ -43,6 +45,8 @@ function M.update(cw, sCentre, budget, closest)
   local used = 0
   for k = 0, floor(M.RANGE_M / M.STEP) do
     for _, i in ipairs(k == 0 and { i0 } or { i0 + k, i0 - k }) do
+      local again = g.bad[i] and not g.sure[i] and math.abs(i * M.STEP - sCentre) < M.RECHECK_M
+      if again then g.sure[i] = true; g.bad[i] = nil; M.stats.gaps = M.stats.gaps - 1 end
       if i >= 0 and i <= n and g.bad[i] == nil then
         if used >= budget then return used end
         used = used + 1
@@ -50,6 +54,7 @@ function M.update(cw, sCentre, budget, closest)
         local zr = require('hwTraffic/ground').at(cw, i * M.STEP) or z
         local d = closest(x, y, zr + 1)
         M.stats.checks = M.stats.checks + 1
+        if math.abs(i * M.STEP - sCentre) < M.RECHECK_M then g.sure[i] = true end
         if d == nil then
           g.bad[i] = false                 -- no road graph at all (a stock map without one): not a gap
         else

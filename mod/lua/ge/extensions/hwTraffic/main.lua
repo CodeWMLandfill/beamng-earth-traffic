@@ -120,9 +120,10 @@ function M.loadUSSoft()
   job.co = coroutine.create(function()
     local cor, err = corridorLoad.loadUS()
     if not cor then job.err = err; return end
-    if sameStretch(S.cor and S.cor.us, cor.us) then job.same = true; return end
+    if sameStretch(S.cor and S.cor.us, cor.us) then return end
     coroutine.yield()
     local W = newModel(cor)
+    coroutine.yield()
     W.warmYield = job.yieldIfLate
     local wm = model.warmStart(W)
     W.warmYield = nil

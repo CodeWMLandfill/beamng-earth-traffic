@@ -15,6 +15,12 @@ local M = {}
 
 M.stats = { drawn = 0, cells = 0, ms = 0, capped = false, softCap = nil }
 M.TIME_CAP_MS = 0.6
+-- View culling (owner 2026-12-03, after the I-405 drive: only a third of the LOD 2 cars drawn were on screen, and
+-- the draw-time cap held the count, so the range pulled in to ~600 m). Off-screen LOD 2 cars are not drawn and do
+-- not count against the cap: the range reaches out further for the same time. They are drawn afresh every frame,
+-- so turning the camera costs nothing. Within VIEW_ALL_M all are drawn (mirrors, a quick glance back).
+M.VIEW_ALL_M = 400
+M.VIEW_MARGIN = 0.15   -- on the cosine of the half view angle: the screen's edges and a little more
 -- The time cap used to cut drawing off part way through each frame, so a different number of impostors was drawn
 -- every frame (they flashed). Now it only adjusts a count cap slowly: down after 0.5 s over the time cap, up after
 -- 2 s well under it. The same impostors are drawn from frame to frame.
@@ -121,16 +127,23 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
   M.lastT = t
   local function budgetLeft() return drawn < cap end
   local fadeFrom = range * (1 - M.EDGE_FADE)
-  local inView = 0
+  local inView, culled = 0, 0
+  -- the view cone in plan view; none when the camera looks steeply up or down (or view culling is off)
+  local hf = math.sqrt((cam.fx or 0) ^ 2 + (cam.fy or 0) ^ 2)
+  local cull = config.t.viewCull ~= false and hf > 0.3
+  local fxh, fyh = cull and cam.fx / hf or 0, cull and cam.fy / hf or 0
+  local cosEdge = (cam.cosHalfFov or 0.5) - M.VIEW_MARGIN
+  -- pad: half the size of what is tested (a macro cell) in metres
+  local function visible(x, y, d, pad)
+    if not cull or d < M.VIEW_ALL_M then return true end
+    return ((x - cam.x) * fxh + (y - cam.y) * fyh) / d > cosEdge - (pad or 0) / d
+  end
   local function draw(x, y, z, dx, dy, d, len, width, sc)
     sc = sc or 1
     if d > fadeFrom then sc = sc * math.max(0, (range - d) / (range - fadeFrom)) end
     if sc < 0.05 then return end
-    -- measure only (owner 2026-12-03: would drawing only what the camera sees buy range?): in the view cone, with
-    -- a margin for the edges of the screen and mirrors
-    local ex, ey = x - cam.x, y - cam.y
-    local hd = math.sqrt(ex * ex + ey * ey)
-    if hd < 1 or (ex * (cam.fx or 0) + ey * (cam.fy or 0)) / hd > (cam.cosHalfFov or 0.5) - 0.2 then inView = inView + 1 end
+    if not visible(x, y, d) then culled = culled + 1; return end
+    inView = inView + 1
     local towards = (dx * (cam.x - x) + dy * (cam.y - y)) > 0
     if night then
       local c = colorFor(true, towards)
@@ -177,7 +190,9 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
             local sMid = (i - 0.5) * c.len
             local cx, cy = geo.sample(line, sMid, 0)
             local dc = math.sqrt((cx - cam.x) ^ 2 + (cy - cam.y) ^ 2)
-            if dc < range + c.len then
+            if dc < range + c.len and not visible(cx, cy, dc, c.len) then
+              any = true                     -- off screen: skipped, the walk outward goes on
+            elseif dc < range + c.len then
               any = true
               cells = cells + 1
               local lanes = c.lanes[i]
@@ -217,7 +232,7 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
     end
   end
   M.stats.drawn, M.stats.cells, M.stats.ms = drawn, cells, (world.now() - t0) * 1000
-  M.stats.inView = inView
+  M.stats.inView, M.stats.culled = inView, culled
   M.stats.capped = drawn >= cap
   if config.t.adaptiveRange then
     if drawn >= cap then M.effRange = math.max(v.impostorNear_m + 200, range * 0.97)

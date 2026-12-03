@@ -347,6 +347,7 @@ function M.update(dtReal)
   line.pup = pp and pp.stats and pp.stats.shown
   line.imp = imp and imp.stats and imp.stats.drawn
   line.impView = imp and imp.stats and imp.stats.inView
+  line.impCull = imp and imp.stats and imp.stats.culled
   line.impRange = imp and imp.stats and imp.stats.range
   line.moves, line.reloads = st and st.stats.moves, st and st.stats.reloads
   -- soft-body crashes: damage of each of our bound cars (map.objects[vid].damage), new damage since last second

@@ -482,3 +482,40 @@ SUITES['drive-i405-night'] = {
     'steps': earth_start(**dict(I405_BUSY_US, hour=21.5)) + [{'do': 'config', **_PLAYER}] + _WARM + drive_steps(minutes=6),
 }
 
+
+# Owner 2026-12-03: "I went up an on ramp and it slowed the game way down for a few seconds while it loaded in the
+# traffic data". Frame times while the road is loaded afresh with the data files not cached (as on a new motorway),
+# twice, then the I-405 drive with the swap watch.
+_RELOAD_COLD = ("local cl = package.loaded['hwTraffic/corridorLoad']; if cl then cl.usReload() end "
+                "if hwTraffic_main then hwTraffic_main.unloadCorridor() end return true")
+
+
+def load_steps():
+    steps = [{'do': 'freeze', 'on': False}, {'do': 'perf', 'on': True}, {'mark': 'idle'}, {'sleep': 15}]
+    for k in (1, 2):
+        steps += [{'mark': f'reload{k}'}, {'do': 'lua', 'code': _RELOAD_COLD, 'timeout': 10}, {'sleep': 2},
+                  {'wait': 'corridor', 'timeout': 120}, {'sleep': 15}]
+    return steps + [{'mark': 'loaded'}, {'sleep': 5}, {'do': 'perf', 'on': False}]
+
+
+SUITES['load-i405'] = {
+    'earth': True,
+    'steps': earth_start(**I405_BUSY_US) + [{'do': 'config', **_PLAYER}] + _WARM + load_steps() + drive_steps(minutes=6),
+}
+
+# Owner 2026-12-03: "do driving tests of a variety of different traffic situations". With the existing drive-i405
+# (17:00 jam), drive-i405-night and drive-i90 (rural, 13:00): midday free flow, the empty early morning, and I-5
+# through downtown Seattle at the morning peak (lane drops, left exits, ramps every few hundred metres).
+I5_DOWNTOWN_US = {'lat': 47.620563, 'lon': -122.328659, 's': 'here', 'cw': None, 'hour': 8.0, 'us': True}
+SUITES['drive-i405-noon'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=12.5)) + [{'do': 'config', **_PLAYER}] + _WARM + drive_steps(minutes=6),
+}
+SUITES['drive-i405-early'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=4.5)) + [{'do': 'config', **_PLAYER}] + _WARM + drive_steps(minutes=5),
+}
+SUITES['drive-i5-am'] = {
+    'earth': True,
+    'steps': earth_start(**I5_DOWNTOWN_US) + [{'do': 'config', **_PLAYER}] + _WARM + drive_steps(minutes=6),
+}

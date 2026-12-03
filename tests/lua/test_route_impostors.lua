@@ -65,6 +65,8 @@ function S.lod2_range_adapts_to_traffic()
   local impostors = require('hwTraffic/impostors')
   config.v.cell_m = 200
   config.t.adaptiveRange = true
+  local cull0 = config.t.viewCull
+  config.t.viewCull = false     -- the cap and range logic alone (culling: see lod2_draws_only_what_the_camera_sees)
   local box, sph = world.drawBox, world.drawSphere
   world.drawBox, world.drawSphere = function() end, function() end
   local cap0, rng0 = config.v.impostorCap, config.v.impostorRangeDay_m
@@ -84,11 +86,55 @@ function S.lod2_range_adapts_to_traffic()
   local ruralR, ruralN = run(8000, 12)
   world.drawBox, world.drawSphere = box, sph
   config.v.impostorCap, config.v.impostorRangeDay_m = cap0, rng0
+  config.t.viewCull = cull0
   print(string.format('      LOD 2 range: busy road %.1f km (%d cars), quiet road %.1f km (%d cars)', cityR / 1000, cityN,
     ruralR / 1000, ruralN))
   T.ok(cityR < 8000 and cityN <= 600 and cityN > 500, 'busy road: range pulled in to fit the cap')
   T.ok(ruralR > 9000 and ruralN > 0 and ruralN < 600, 'quiet road: range out to the max, under the cap')
   T.ok(cityR < ruralR, 'range shrinks with traffic')
+end
+
+-- 2026-12-03 view culling: LOD 2 cars behind the camera (beyond 400 m) are not drawn and free the cap for the view
+function S.lod2_draws_only_what_the_camera_sees()
+  local config = require('hwTraffic/config')
+  local corridor = require('hwTraffic/corridor')
+  local model = require('hwTraffic/model')
+  local world = require('hwTraffic/world')
+  local impostors = require('hwTraffic/impostors')
+  config.v.cell_m = 200
+  local cw = T.straightCorridor(8000, 3, {}, { demand = { aadt = 60000 } })
+  local cor = corridor.new('cull', 'cull')
+  corridor.add(cor, cw)
+  local W = model.new(cor, { hour = 12, seed = 3 })
+  model.warmStart(W, 0.5)
+  local pts = {}
+  local box, sph = world.drawBox, world.drawSphere
+  world.drawBox = function(x, y) pts[#pts + 1] = { x, y } end
+  world.drawSphere = function(x, y) pts[#pts + 1] = { x, y } end
+  local cam = { x = 4000, y = -30, z = 20, fx = 1, fy = 0, fz = 0, cosHalfFov = 0.5 }
+  local function count()
+    pts = {}
+    impostors.effRange = nil
+    impostors.update(W, cam, nil, false, {}, 5000)
+    local ahead, behind = 0, 0
+    for _, p in ipairs(pts) do
+      if p[1] > cam.x + 400 then ahead = ahead + 1 elseif p[1] < cam.x - 400 then behind = behind + 1 end
+    end
+    return ahead, behind
+  end
+  local saved = config.t.viewCull
+  config.t.viewCull = false
+  local a0, b0 = count()
+  config.t.viewCull = true
+  local a1, b1 = count()
+  cam.fz = -0.99; cam.fx = 0.1                       -- looking straight down: nothing culled
+  local a2, b2 = count()
+  config.t.viewCull = saved
+  world.drawBox, world.drawSphere = box, sph
+  T.ok(b0 > 10 and a0 > 10, string.format('without culling both ways are drawn: %d ahead, %d behind', a0, b0))
+  T.eq(b1, 0, 'with culling nothing far behind the camera')
+  T.ok(a1 >= a0, string.format('and at least as much ahead: %d (was %d)', a1, a0))
+  T.ok(b2 > 10, 'looking down: nothing culled')
 end
 
 return S

@@ -67,6 +67,7 @@ function M.loadUS()
   local pack, err = u.buildPack(p.lat, p.lon, (not p.camera) and p.heading or nil,
     { ahead = config.v.usAhead_m, behind = config.v.usBehind_m, h = p.alt and (p.alt - 1) or 0, grid = config.v.cell_m })
   if not pack then return nil, err end
+  if M.readYield then M.readYield() end   -- soft load: building the pack and placing it in separate frames
   local cor, e2 = corridor.fromPack(pack, function(lat, lon, h) return world.toGame(lat, lon, h) end)
   if not cor then return nil, e2 end
   cor.path, cor.pack, cor.us, cor.zOffset = string.format('US data %s %s', pack.us.state or '?', pack.us.chain or '?'),
