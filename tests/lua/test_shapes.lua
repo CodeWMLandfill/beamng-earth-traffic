@@ -71,7 +71,12 @@ function S.puppets_use_variant_mesh_and_lod_switch()
   local function poseOf(c) return c.id * 10, 50, 0, 0, 1 end
   local cam = { x = 0, y = 0, z = 2 }
   config.t.puppetLodShapes = false
+  -- new objects are made a few a frame (owner 2026-12-03: lag spikes on the first load): 30 cars take 8 frames
+  local per = config.v.newObjectsPerFrame
   puppets.update(set, poseOf, cam, false, 1, nil)
+  T.eq(puppets.stats.shown, per, 'first frame: newObjectsPerFrame cars drawn')
+  for f = 2, math.ceil(#list / per) do puppets.update(set, poseOf, cam, false, f, nil) end
+  T.eq(puppets.stats.shown, #list, 'all drawn after a few frames')
   for _, c in ipairs(list) do
     local it = puppets.byCar[c]
     T.eq(it.shape, puppets.SHAPE_DIR .. c.variant.name .. '.dae', 'one-level mesh of its variant')
@@ -81,7 +86,7 @@ function S.puppets_use_variant_mesh_and_lod_switch()
     if math.abs(want - 1) >= 0.005 then T.near(o.scale.y, want, 1e-6, 'stretched to the car length') end
   end
   config.t.puppetLodShapes = true
-  puppets.update(set, poseOf, cam, false, 2, nil)
+  for f = 20, 20 + math.ceil(#list / per) do puppets.update(set, poseOf, cam, false, f, nil) end
   for _, c in ipairs(list) do
     T.eq(puppets.byCar[c].shape, puppets.SHAPE_DIR .. c.variant.name .. '_lod.dae', 'two-level mesh after the switch')
   end

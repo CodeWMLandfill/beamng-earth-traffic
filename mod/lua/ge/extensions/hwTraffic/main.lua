@@ -6,6 +6,7 @@ local config = require('hwTraffic/config')
 local diag = require('hwTraffic/diag')
 local world = require('hwTraffic/world')
 local corridorLoad = require('hwTraffic/corridorLoad')
+local earthcompat = require('hwTraffic/earthcompat')
 local model = require('hwTraffic/model')
 local micro = require('hwTraffic/micro')
 local cars = require('hwTraffic/cars')
@@ -752,6 +753,41 @@ local function tryAutoLoad()
   end
 end
 
+-- Owner 2026-12-03: "huge lag spikes when first loading in a highway, these should load in gentler and without
+-- stuttering". The pool's spawns (each stalls the game 0.2-1 s) ran one every 0.5 s from the first corridor on, for
+-- about 20 s, while he drove. Like the game's own traffic (freeroam.lua onPlayerCameraReady), the pool now spawns
+-- behind the loading screen: at the level start, and when he turns the mod on or respawns the pool from the menus.
+-- Anything else (no loading screen API) spawns as before. COVER_MAX_S: never hold the screen longer than that.
+local COVER_TAG, COVER_MAX_S = 'hwTrafficPool', 40
+local function wall() return (os.clockhp or os.clock)() end
+local function coverStart(why)
+  if S.cover or not (config.modEnabled and config.t.ownPool and config.t.poolCover) or fleet.state ~= 'idle' then return end
+  local gs = rawget(_G, 'core_gamestate')
+  if not (gs and gs.requestEnterLoadingScreen and gs.requestExitLoadingScreen) then return end
+  if not pcall(gs.requestEnterLoadingScreen, COVER_TAG) then return end
+  S.cover = { t0 = wall(), why = why }
+  diag.log('I', 'fleet', 'spawning the pool behind the loading screen (%s)', why)
+end
+local function coverEnd(why)
+  if not S.cover then return end
+  local gs = rawget(_G, 'core_gamestate')
+  if gs and gs.requestExitLoadingScreen then pcall(gs.requestExitLoadingScreen, COVER_TAG) end
+  diag.log('I', 'fleet', 'loading screen released: %d vehicles in %.1f s (%s)', fleet.stats.spawned, wall() - S.cover.t0, why)
+  diag.event('poolCover', { why = S.cover.why, spawned = fleet.stats.spawned, s = wall() - S.cover.t0, ended = why })
+  S.cover = nil
+end
+M.coverStart, M.coverEnd = coverStart, coverEnd
+
+-- only where there is road data (as before, a map without any never spawns the pool)
+function M.onPlayerCameraReady()
+  pcall(function()
+    if not S.alive then return end
+    lazy()
+    if not (corridorLoad.usAvailable() or #corridorLoad.listPacks() > 0) then return end
+    coverStart('level start')
+  end)
+end
+
 function M.onUpdate(dtReal, dtSim, dtRaw)
   if S.alive then pcall(pausetab.update, world.now()) end   -- the ESC menu tab, also while the mod is off
   if not S.alive or not config.modEnabled then return end
@@ -760,8 +796,12 @@ function M.onUpdate(dtReal, dtSim, dtRaw)
   if S.lastFrameT then S.frameMs = (t - S.lastFrameT) * 1000 end
   S.lastFrameT = t
   tryAutoLoad()
+  pcall(earthcompat.update)
   diag.run('usdata', followUS, t)
-  if S.W and config.t.ownPool then diag.run('fleet', fleet.update, t) end
+  if config.t.ownPool and (S.W or S.cover) then diag.run('fleet', fleet.update, t, S.cover ~= nil) end
+  if S.cover and (fleet.state ~= 'spawning' or wall() - S.cover.t0 > COVER_MAX_S) then
+    coverEnd(fleet.state ~= 'spawning' and 'pool ready' or 'took too long')
+  end
   if S.W and config.t.autoTakeover and not real.gameTaken and S.onCorridor then
     local gt = rawget(_G, 'gameplay_traffic')
     if gt and gt.getTrafficList and #(gt.getTrafficList() or {}) > 0 then real.takeover() end
@@ -815,6 +855,7 @@ end
 function M.onAiReport(vid, tag, mode) if probes then probes.onAiReport(vid, tag, mode) end end
 
 local function teardown()
+  pcall(coverEnd, 'teardown')
   pcall(capture.cancel)
   pcall(M.releaseTraffic)
   pcall(fleet.reset)
@@ -846,6 +887,7 @@ function M.setEnabled(on)
     S.nearSet, S.lod1Set, S.farSet = {}, {}, {}
   end
   config.modEnabled = on
+  if on then pcall(coverStart, 'mod on') end
   S.autoTried, S.usFollowT, S.usOffT = 0, nil, nil
   msg(on and 'traffic mod on' or 'traffic mod off (turn it back on with the "Traffic: On/Off" app or hwTraffic_main.setEnabled(true))')
   diag.event('modEnabled', { on = on })
@@ -984,6 +1026,7 @@ end
 function M.respawnPool()
   M.releaseTraffic()
   fleet.reset()
+  pcall(coverStart, 'respawn')
   msg('respawning the traffic pool')
 end
 

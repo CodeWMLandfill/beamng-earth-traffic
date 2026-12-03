@@ -68,6 +68,7 @@ M.v = {
                                   -- (17: 58 %, 32: 92 %; offline, parked player, 10 min). Parked cars cost no physics
   matchSemiMismatch = 20,         -- cost of a semi for a car or a car for a semi: only ever taken when forced
   poolSpawnGap_s = 0.5,           -- one spawn at a time (a spawn stalls the game 0.2-1 s)
+  newObjectsPerFrame = 4,         -- new LOD 0 / LOD 1 static objects made a frame (each module); the first corridor wanted ~60 at once
   semiOverlap_m = 2.4,            -- how far the trailer's front sits over the tractor (hitch geometry, tune in game)
   -- the player's motion (motion.lua) and how tiers use it: everything follows the motion vector, not the heading
   motionMinSpeed_ms = 1.5,        -- below this the body heading stands in for the direction of travel
@@ -254,6 +255,8 @@ M.t = {
   adaptiveRange = true,          -- LOD 2 range shrinks while its count cap is full (nearest first), up to the max
   viewCull = true,               -- LOD 2 cars off screen (beyond 400 m) are not drawn: more range for the same time
   ownPool = true,                -- spawn our own pool (fleet.lua) when the mod turns on; off = only the game's traffic
+  poolCover = true,              -- spawn the pool behind the loading screen (level start, mod on, respawn): no spawn stalls while driving
+  earthHidePool = true,          -- parked pool cars count as props for BeamNG.Earth (earthcompat.lua): not deleted as far player cars
   recolourSoftBody = true,       -- the stand-in soft body takes the puppet's paint at the swap (real.repaint)
   matchCars = true,              -- pick the stand-in by look (match.lua); off = the first free vehicle (0.5 behaviour)
   -- how the game AI drives a real car (A/B for lane weaving, debug window > Config > Switches):

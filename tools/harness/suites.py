@@ -771,3 +771,42 @@ SUITES['audit-i40-hops'] = {
                                                                 'save': f'audit_h{k}'},
                                               {'do': 'screenshot', 'name': f'audit_h{k}'}]],
 }
+
+
+# Owner 2026-12-03: "I've noticed huge lag spikes when first loading in a highway, these should load in gentler and
+# without stuttering". Every other suite turns perf on after the pool is spawned and the LOD 0 models are loaded, so
+# none saw this. Frame times from the moment the player exists: the map start, the first corridor, the pool spawn and
+# the first LOD 0 / LOD 1 models (phase 'first'), then a jump to another motorway (the I-40 data is not cached:
+# 'second'), sitting still both times, then 60 s of driving.
+def first_load_steps(old=False):
+    # old: the loading as it was before (pool spawned while driving, LOD objects all in one frame), for the comparison
+    was = [{'do': 'config', 'v': {'newObjectsPerFrame': 100000}, 't': {'poolCover': False}}] if old else []
+    return COMMON_SETUP + was + [
+        {'do': 'lua', 'code': LOAD_LEVEL % LEVEL_EARTH, 'timeout': 60},
+        {'wait': 'player', 'timeout': 600},
+        {'do': 'perf', 'on': True}, {'mark': 'start'},
+        {'do': 'config', **_PLAYER},
+        {'do': 'setTime', 'hour': 17.0, 'play': False},
+        {'mark': 'first'},
+        {'do': 'lua', 'code': EARTH_GO % (I405_BUSY_US['lat'], I405_BUSY_US['lon']), 'timeout': 30},
+        {'sleep': 8},
+        {'poll': EARTH_HERE % (I405_BUSY_US['lat'], I405_BUSY_US['lon']), 'every': 3, 'max_s': 120, 'save': 'earth_here'},
+        {'wait': 'corridor', 'timeout': 300},
+        {'poll': _WARM_DONE, 'every': 3, 'max_s': 120, 'save': 'warm'},
+        {'sleep': 10},
+        {'mark': 'second'},
+        {'do': 'lua', 'code': EARTH_GO % (I40_ABQ['lat'], I40_ABQ['lon']), 'timeout': 30},
+        {'sleep': 8},
+        {'poll': EARTH_HERE % (I40_ABQ['lat'], I40_ABQ['lon']), 'every': 3, 'max_s': 120, 'save': 'earth_here2'},
+        {'wait': 'corridor', 'timeout': 300},
+        {'sleep': 20},
+        {'do': 'teleport', 's': 'here', 'shoulder': True},
+        {'mark': 'drive'},
+        {'do': 'autopilot', 'on': True, 'speed_kmh': 105, 'launch': True},
+        {'sleep': 60},
+        {'do': 'autopilot', 'on': False}, {'mark': 'end'}, {'do': 'perf', 'on': False},
+    ]
+
+
+SUITES['first-load'] = {'earth': True, 'steps': first_load_steps()}
+SUITES['first-load-old'] = {'earth': True, 'steps': first_load_steps(old=True)}

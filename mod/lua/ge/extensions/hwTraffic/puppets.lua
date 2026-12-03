@@ -135,10 +135,16 @@ local function newObject(shape)
   return { id = o:getID(), hidden = true, shape = shape }
 end
 
+-- Owner 2026-12-03 "huge lag spikes when first loading in a highway": the first frame of a corridor made every
+-- LOD 1 object at once (about 60). New objects are made newObjectsPerFrame a frame (M.newLeft, set in update); a car
+-- with none yet is drawn from the next frames on. Free objects of the pool are always taken.
+M.newLeft = math.huge
 local function acquire(shape)
   local p = M.pool[shape]
   if not p then p = {}; M.pool[shape] = p end
   for _, it in ipairs(p) do if not it.car then return it end end
+  if M.newLeft <= 0 then M.stats.deferred = (M.stats.deferred or 0) + 1; return nil end
+  M.newLeft = M.newLeft - 1
   local it = newObject(shape)
   p[#p + 1] = it
   M.stats.objects = M.stats.objects + 1
@@ -255,6 +261,7 @@ function M.update(set, poseOf, cam, night, frameT, cwOf)
   local now = world.now()
   local dt = math.max(0, math.min(0.25, now - (M.lastNow or now)))
   M.lastNow = now
+  M.newLeft = v.newObjectsPerFrame or math.huge
   -- release cars no longer in the set (or now real)
   for car, it in pairs(M.byCar) do
     if not set[car] or car.tier == 'real' or car.removed then letGo(car, it) end
@@ -271,12 +278,15 @@ function M.update(set, poseOf, cam, night, frameT, cwOf)
           if gc == car and g.shape == shape then M.ghosts[g] = nil; g.ghost = nil; it = g; break end
         end
         it = it or acquire(shape)
-        it.car = car
-        M.byCar[car] = it
-        if car.fadeSkip or not fade.staticOn() then it.a, it.fadeDir = 1, nil else fade.start(it, 1) end
+        if it then
+          it.car = car
+          M.byCar[car] = it
+          if car.fadeSkip or not fade.staticOn() then it.a, it.fadeDir = 1, nil else fade.start(it, 1) end
+        end
       end
-      car.fadeSkip = nil
-      local ok, x, y, z, dx, dy = drawOne(it, car, vr, poseOf, cam, flip, frameT, cwOf, dt, v)
+      if it then car.fadeSkip = nil end
+      local ok, x, y, z, dx, dy
+      if it then ok, x, y, z, dx, dy = drawOne(it, car, vr, poseOf, cam, flip, frameT, cwOf, dt, v) end
       if ok then
         shown = shown + 1
         if config.t.puppetLights then

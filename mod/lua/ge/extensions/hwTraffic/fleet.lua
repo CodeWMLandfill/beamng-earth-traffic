@@ -205,11 +205,12 @@ local function spawnOne(it)
     trailer = rec.trailerModel })
 end
 
--- every frame while the mod is on and a corridor is loaded
-function M.update(now)
+-- every frame while the mod is on and a corridor is loaded. covered: the loading screen is up (main.lua, the level
+-- start): one spawn a frame, nobody is driving
+function M.update(now, covered)
   if M.state == 'idle' then M.start() end
   if M.state ~= 'spawning' then return end
-  if now - (M.lastT or -1e9) < config.v.poolSpawnGap_s then return end
+  if not covered and now - (M.lastT or -1e9) < config.v.poolSpawnGap_s then return end
   M.lastT = now
   local it = table.remove(M.queue, 1)
   if it then spawnOne(it) end

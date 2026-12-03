@@ -299,6 +299,9 @@ local function acquire(shape)
   local p = M.pool[shape]
   if not p then p = {}; M.pool[shape] = p end
   for _, it in ipairs(p) do if not it.car then return it end end
+  -- a few new objects a frame (puppets.lua acquire): the first frame of a corridor wanted them all at once
+  if M.newLeft <= 0 then M.stats.deferred = (M.stats.deferred or 0) + 1; return nil end
+  M.newLeft = M.newLeft - 1
   local ok, it = pcall(newObject, shape)
   if not ok then
     M.shapes[shape] = { ok = false, err = tostring(it) }
@@ -493,7 +496,9 @@ M.levels = { { level = 0, byCar = {}, ghosts = {} }, { level = 1, byCar = {}, gh
 M.byCar = M.levels[1].byCar            -- LOD 0 (older callers and tests)
 M.far = M.levels[2]
 
+M.newLeft = math.huge
 function M.update(set, poseOf, cam, night, frameT, cwOf)
+  M.newLeft = config.v.newObjectsPerFrame or math.huge
   M.stats.shown = updateLevel(M.levels[1], set, poseOf, cam, night, frameT, cwOf)
   if config.t.puppetLights then M.updateBeams(cam, night, poseOf) end
 end
