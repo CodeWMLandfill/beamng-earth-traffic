@@ -43,7 +43,7 @@ tests/lua/                        Lua tests (test_*.lua) and engine stubs
 tests/py/                         Python tests (corridor builder)
 tests/golden/                     Golden data for trace tests
 tools/                            make_zip.py, run_tests.py, build_us.py + usdata/ (all-US data, docs/US_DATA.md),
-                                  build_gb.py / build_au.py / build_de.py (other countries, docs/COUNTRY_DATA.md)
+                                  build_gb/au/de/nz/fi.py (other countries, docs/COUNTRY_DATA.md)
 .github/                          Issue forms, labels, workflows
 ```
 
