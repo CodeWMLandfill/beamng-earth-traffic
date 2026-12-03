@@ -97,8 +97,9 @@ def place_points(chains, points, by_ref=True, snap_m=SNAP_M):
                 best_for[k] = (d, ci)
     out = {}
     for ci, lst in placed.items():
-        keep = sorted(((s, p) for s, d, p in lst if p['both'] or best_for[(p['id'], p['dir'])][1] == ci or
-                       d <= best_for[(p['id'], p['dir'])][0] + 5), key=lambda x: x[0])
+        keep = sorted(((s, p) for s, d, p in lst if (p['both'] and not p.get('nearest_only')) or
+                       best_for[(p['id'], p['dir'])][1] == ci or d <= best_for[(p['id'], p['dir'])][0] + 5),
+                      key=lambda x: x[0])
         if keep:
             out[ci] = keep
     print(f'  count points: {len(used)} of {len(points)} station / count point directions placed on {len(out)} carriageways')

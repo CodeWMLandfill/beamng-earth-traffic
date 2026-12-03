@@ -20,7 +20,7 @@ from datetime import date, timedelta
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 import build_gb  # noqa: E402
-from usdata import bast, conflate, dft, nsw, osm, webtris  # noqa: E402
+from usdata import bast, conflate, digitraffic, dft, nsw, nzta, osm, webtris  # noqa: E402
 
 LAT0, LAT1, LON = 52.00, 52.18, -1.30   # 20 km of a north-south motorway
 DLON = 0.0004                            # ~27 m between the carriageways
@@ -238,6 +238,41 @@ class TestCountries(unittest.TestCase):
         pts, dets = bast.points(stations, hourly)
         self.assertEqual(sorted(p['bearing'] for p in pts), [0, 180])
         self.assertIn('DE|1|U', bast.group_profiles(stations, hourly))
+
+
+class NztaTest(unittest.TestCase):
+    def test_points(self):
+        def ft(ref, lane, **a):
+            return dict(attributes=dict(siteref=ref, sh='001', lane=lane, description='x, y', **a),
+                        geometry=dict(x=174.7, y=-36.8))
+        pts = nzta.points([ft('A', 'Both', aadt1yearago=40000, percentheavy=6.5),
+                           ft('B', 'Inc', aadt1yearago=None, aadt2yearsago=12000),
+                           ft('C', 'Ramp', aadt1yearago=5000), ft('D', 'Dec')], 2025)
+        by = {p['id']: p for p in pts}
+        self.assertEqual(sorted(by), ['A', 'B'])
+        self.assertEqual((by['A']['road'], by['A']['aadf'], by['A']['truck_pct'], by['A']['both'], by['A']['year']),
+                         ('SH1', 40000.0, 6.5, True, 2025))
+        self.assertEqual((by['B']['both'], by['B']['nearest_only'], by['B']['year']), (False, True, 2024))
+        self.assertNotIn(',', by['A']['src'])
+
+
+class DigitrafficTest(unittest.TestCase):
+    def test_parse_and_summarise(self):
+        def line(hr, d, cl, faulty=0):
+            return f'101;25;280;{hr};0;0;0;4.0;1;{d};{cl};80;{faulty};0;0;0'
+        rows = [line(h, 1, 1) for h in range(24) for _ in range(10)] + [line(8, 1, 4), line(8, 1, 2), line(9, 2, 5), line(9, 2, 1, 1)]
+        day = digitraffic.parse_raw('\n'.join(rows))
+        self.assertEqual((day[1]['n'], day[1]['truck'], day[1]['semi'], day[1]['h'][8]), (242, 2, 1, 12))
+        self.assertEqual((day[2]['n'], day[2]['semi']), (1, 1))            # the faulty row is left out
+        self.assertEqual(digitraffic.parse_raw('\n'.join(r for r in rows if not r.startswith(('101;25;280;0;', '101;25;280;1;')))), {})   # no vehicle in the first two hours
+        days = digitraffic.sample_days(2025)
+        self.assertTrue(all(d.year == 2025 for d in days))
+        self.assertGreaterEqual(sum(d.isoweekday() <= 5 for d in days), 20)
+        lst = [(d, day[1]) for d in days]
+        out = digitraffic.summarise({(101, 1): lst})[(101, 1)]
+        self.assertEqual((out['aadt_dir'], out['truck_pct'], out['semi_pct'], out['year']), (242, 0.8, 0.4, 2025))
+        self.assertAlmostEqual(sum(out['profile']['weekday']), 1.0, places=3)
+        self.assertEqual(digitraffic.summarise({(101, 1): lst[:5]}), {})    # too few days
 
 
 if __name__ == '__main__':
