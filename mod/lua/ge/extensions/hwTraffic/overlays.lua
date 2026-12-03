@@ -18,6 +18,7 @@ local recorder = require('hwTraffic/recorder')
 
 local M = {}
 
+local CYAN = { 0.1, 0.9, 0.9, 0.9 }
 local GREEN, BLUE, GREY, ORANGE, RED, WHITE, YELLOW = { 0.1, 0.9, 0.2, 0.9 }, { 0.2, 0.5, 1, 0.9 },
   { 0.6, 0.6, 0.6, 0.7 }, { 1, 0.55, 0.1, 0.95 }, { 1, 0.15, 0.1, 0.95 }, { 1, 1, 1, 1 }, { 1, 0.9, 0.1, 0.9 }
 
@@ -87,7 +88,7 @@ function M.draw(S, cam)
           z = c.zDraw or z
           if near(cam, x, y, 250) then
             if o.tiers then
-              local col = c.tier == 'real' and GREEN or c.tier == 'puppet' and BLUE or GREY
+              local col = c.tier == 'real' and GREEN or c.tier == 'near' and CYAN or c.tier == 'puppet' and BLUE or GREY
               if c.yieldTo then col = ORANGE end
               if c.promoting then col = YELLOW end
               world.drawSphere(x, y, z + 2.6, 0.25, col)

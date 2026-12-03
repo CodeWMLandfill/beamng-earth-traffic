@@ -2,8 +2,11 @@
 -- own mix, so a swap often had no stand-in of the right kind. When the mod is on and a corridor is loaded, the fleet
 -- spawns config.POOL (every look the model draws, a semi with its trailer included) one vehicle at a time out of
 -- sight; real.adopt parks each one. Turning the mod off deletes them (real.release) and fleet.reset starts over.
+-- 0.8: the cars are the game's simplified traffic configs (simple_traffic + a .pc per kind, M.pickSimple), the same
+-- model LOD 0 draws; full models only as a fallback and for the semi.
 -- Engine calls (UNVERIFIED, all pcall'd): core_vehicles.getModel(name), core_vehicles.spawnNewVehicle(name,
--- { pos, rot, autoEnterVehicle = false }), be:enterVehicle(0, veh) if the spawn took the player out of their car.
+-- { pos, rot, autoEnterVehicle = false, config = 'vehicles/<model>/<config>.pc' }), be:enterVehicle(0, veh) if the
+-- spawn took the player out of their car.
 local config = require('hwTraffic/config')
 local diag = require('hwTraffic/diag')
 local world = require('hwTraffic/world')
@@ -28,6 +31,61 @@ end
 local function pickModel(list)
   for _, m in ipairs(list or {}) do if modelExists(m) then return m end end
   return nil
+end
+
+-- The game's simplified traffic models (0.8, "soft body" = the traffic models, Aidan 2026-12-02). The catalogue maps
+-- each body slot value of config.SIMPLE_MODEL (parts.simple_traffic_model in its .pc files, without the
+-- 'simple_traffic_' prefix) to its config names, sorted, minus the parked twins and special vehicles
+-- (config.SIMPLE_SKIP). Read once from the player's install. readPc(path) -> table is injectable for tests.
+M.catalogue = nil
+function M.buildCatalogue(names, readPc)
+  local cat = {}
+  local prefix = config.SIMPLE_MODEL .. '_'
+  for _, name in ipairs(names) do
+    local skip = false
+    local lname = name:lower()
+    for _, w in ipairs(config.SIMPLE_SKIP) do if lname:find(w, 1, true) then skip = true; break end end
+    if not skip then
+      local pc = readPc(name)
+      local body = type(pc) == 'table' and type(pc.parts) == 'table' and pc.parts[config.SIMPLE_MODEL .. '_model']
+      if type(body) == 'string' and body ~= '' then
+        if body:sub(1, #prefix) == prefix then body = body:sub(#prefix + 1) end
+        cat[body] = cat[body] or {}
+        table.insert(cat[body], name)
+      end
+    end
+  end
+  for _, l in pairs(cat) do table.sort(l) end
+  return cat
+end
+
+local function catalogue()
+  if M.catalogue then return M.catalogue end
+  local dir = '/vehicles/' .. config.SIMPLE_MODEL .. '/'
+  local names = {}
+  for _, f in ipairs(world.findFiles(dir, '*.pc')) do
+    local n = f:match('([^/]+)%.pc$')
+    if n then names[#names + 1] = n end
+  end
+  M.catalogue = M.buildCatalogue(names, function(n) return world.readJson(dir .. n .. '.pc') end)
+  local nb = 0
+  for _ in pairs(M.catalogue) do nb = nb + 1 end
+  diag.log('I', 'fleet', 'simplified traffic models: %d configs found, %d bodies', #names, nb)
+  return M.catalogue
+end
+
+-- The config of the simplified model for the k-th vehicle of a kind: its bodies' configs in turn (k = 1 the first
+-- body's first config, k = 2 the second body's first, ...), so a kind with several vehicles shows several models.
+function M.pickSimple(bodies, k, cat)
+  if not bodies or #bodies == 0 or not config.t.simplePool then return nil end
+  cat = cat or catalogue()
+  local avail = {}
+  for _, b in ipairs(bodies) do if cat[b] and #cat[b] > 0 then avail[#avail + 1] = cat[b] end end
+  if #avail == 0 then return nil end
+  k = math.max(1, k or 1)
+  local list = avail[(k - 1) % #avail + 1]
+  local round = math.floor((k - 1) / #avail)
+  return list[round % #list + 1]
 end
 
 -- How many of each kind for a pool of `total` vehicles (config.v.poolSize): one of each kind first, the rest by the
@@ -64,7 +122,9 @@ function M.plan()
   local out = {}
   local n = M.counts(config.v.poolSize)
   for i, k in ipairs(config.POOL) do
-    for _ = 1, n[i] do out[#out + 1] = { variant = k.variant, models = k.models, trailer = k.trailer } end
+    for j = 1, n[i] do
+      out[#out + 1] = { variant = k.variant, models = k.models, trailer = k.trailer, bodies = k.bodies, k = j }
+    end
   end
   return out
 end
@@ -85,10 +145,12 @@ local function hiddenSpot(i)
   return vec3(p.x - 1500 - (i % 5) * 30, p.y - 1500 - math.floor(i / 5) * 30, p.z + 500)
 end
 
-local function spawn(name, pos)
+local function spawn(name, pos, cfg)
   local c = cv()
   if not c or not c.spawnNewVehicle then return nil, 'core_vehicles.spawnNewVehicle missing' end
-  local ok, veh = pcall(c.spawnNewVehicle, name, { pos = pos, rot = quat(0, 0, 0, 1), autoEnterVehicle = false })
+  local opts = { pos = pos, rot = quat(0, 0, 0, 1), autoEnterVehicle = false }
+  if cfg then opts.config = 'vehicles/' .. name .. '/' .. cfg .. '.pc' end
+  local ok, veh = pcall(c.spawnNewVehicle, name, opts)
   if not ok then return nil, tostring(veh) end
   if not veh then return nil, 'spawn returned nothing' end
   return veh
@@ -97,7 +159,8 @@ end
 local function spawnOne(it)
   local rec = { variant = it.variant }
   M.items[#M.items + 1] = rec
-  rec.model = pickModel(it.models)
+  rec.config = M.pickSimple(it.bodies, it.k)
+  if rec.config then rec.model = config.SIMPLE_MODEL else rec.model = pickModel(it.models) end
   if not rec.model then
     rec.err = 'none of these models is installed: ' .. table.concat(it.models or {}, ', ')
     M.stats.missingModels = M.stats.missingModels + 1
@@ -106,7 +169,7 @@ local function spawnOne(it)
   end
   local player = world.playerVehicle()
   local pos = hiddenSpot(#M.items)
-  local veh, err = spawn(rec.model, pos)
+  local veh, err = spawn(rec.model, pos, rec.config)
   if not veh then
     rec.err = err
     M.stats.failed = M.stats.failed + 1
@@ -128,10 +191,11 @@ local function spawnOne(it)
     pcall(function() be:enterVehicle(0, player) end)
     diag.log('W', 'fleet', 'spawn of %s switched the player car; switched back', rec.model)
   end
-  local e = real.adopt(rec.vid, { variant = it.variant, trailer = trailerVid })
+  local e = real.adopt(rec.vid, { variant = it.variant, trailer = trailerVid, config = rec.config })
   if e then e.planned = it.variant end
   M.stats.spawned = M.stats.spawned + 1
-  diag.event('fleetSpawn', { variant = it.variant, model = rec.model, vid = rec.vid, trailer = rec.trailerModel })
+  diag.event('fleetSpawn', { variant = it.variant, model = rec.model, config = rec.config, vid = rec.vid,
+    trailer = rec.trailerModel })
 end
 
 -- every frame while the mod is on and a corridor is loaded
@@ -170,7 +234,7 @@ function M.resize()
   local added, removed = 0, 0
   for i, k in ipairs(config.POOL) do
     for _ = have[i] + 1, want[i] do
-      M.queue[#M.queue + 1] = { variant = k.variant, models = k.models, trailer = k.trailer }
+      M.queue[#M.queue + 1] = { variant = k.variant, models = k.models, trailer = k.trailer, bodies = k.bodies, k = have[i] + 1 }
       added = added + 1
     end
     local extra = have[i] - want[i]
@@ -191,6 +255,7 @@ end
 -- after real.release deleted our vehicles (mod off, level end): spawn again next time
 function M.reset()
   M.state, M.queue, M.items = 'idle', {}, {}
+  M.catalogue = nil
   M.stats = { spawned = 0, failed = 0, missingModels = 0 }
 end
 

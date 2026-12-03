@@ -2,7 +2,7 @@
 -- change all of them. Values follow the v1 plan (Traffic mod v1: programming plan, 2026-12-01).
 local M = {}
 
-M.VERSION = '0.7.2-test'
+M.VERSION = '0.8.0-test'
 M.seed = nil          -- fixed traffic seed (test harness); nil = from the clock
 M.GIT_SHA = nil       -- set by the test harness (tools/harness) to the installed commit
 
@@ -81,6 +81,15 @@ M.v = {
   swapYawLimit_deg = 25,          -- a just-swapped car slewing this far off the road is put back on its lane
   swapYawRetries = 2,             -- rescues per swap before the car goes back to a puppet
   overlapPad_m = 0.4,             -- ghost-overlap box padding
+
+  -- near tier (0.8, 'LOD 0'): the game's own simplified traffic models (the simple_traffic vehicle's meshes, the
+  -- same look as the soft-body cars) drawn as static meshes on rails, between the soft-body cars and LOD 1. The
+  -- nearest nearCap cars by screen size within nearRange_m (x the puppet weights) get one. Under load the RANGE
+  -- shrinks with config.rangeScale(), never the count (Aidan: shrink range, not near-player counts).
+  nearCap = 20,                   -- set by the preset
+  nearRange_m = 160,              -- in view; scaled by offscreenWeight / opposingWeight like the puppets
+  nearHysteresis = 0.15,          -- a near car keeps its model until 15 % past the range
+  matchNearBonus = 2.0,           -- swap cost bonus for the soft-body car of exactly the near car's model and config
 
   -- puppets (tier 2)
   puppetCap = 150,                -- set by the preset
@@ -169,25 +178,35 @@ M.v = {
 -- own traffic never spawns semis). n per kind at the default poolSize (17 vehicles; at most realSlots drive at once, the rest
 -- stay parked and cost no physics). models: stock vehicles tried in order (the first the game has is used);
 -- trailer: coupled behind a semi. The variant is the intended look; the game's own body style wins when it has one.
+-- 0.8: the soft-body cars are the game's simplified TRAFFIC models (Aidan, 2026-12-02: "soft body" means the traffic
+-- models, not the full-quality player models): each kind spawns a config of SIMPLE_MODEL whose body slot
+-- (simple_traffic_model = 'simple_traffic_' .. one of `bodies`) fits it, the very model LOD 0 draws (nearmodels.lua).
+-- `models` (full vehicles) only when the game has none of the kind's bodies, and for the semi (no simplified semi).
+M.SIMPLE_MODEL = 'simple_traffic'
 M.POOL = {
-  { variant = 'sedan', n = 3, models = { 'bastion', 'midsize', 'pessima', 'legran' } },
-  { variant = 'sedan_full', n = 2, models = { 'fullsize', 'wendover', 'bluebuck' } },
-  { variant = 'sedan_hatch', n = 2, models = { 'covet', 'vivace', 'sunburst' } },
-  { variant = 'sedan_wagon', n = 1, models = { 'etk800', 'legran' } },
-  { variant = 'suv', n = 2, models = { 'roamer' } },
-  { variant = 'suv_cross', n = 2, models = { 'hopper', 'roamer' } },
-  { variant = 'pickup', n = 1, models = { 'pickup' } },
-  { variant = 'pickup_crew', n = 1, models = { 'pickup' } },
-  { variant = 'van', n = 1, models = { 'van' } },
-  { variant = 'van_mini', n = 1, models = { 'lansdale' } },
+  { variant = 'sedan', n = 3, models = { 'bastion', 'midsize', 'pessima', 'legran' },
+    bodies = { 'pessima', 'bastion', 'midsize_body', 'legran_body_sedan', 'etk800_sedan' } },
+  { variant = 'sedan_full', n = 2, models = { 'fullsize', 'wendover', 'bluebuck' }, bodies = { 'fullsize_body', 'wendover' } },
+  { variant = 'sedan_hatch', n = 2, models = { 'covet', 'vivace', 'sunburst' }, bodies = { 'covet_body', 'vivace', 'sunburst2' } },
+  { variant = 'sedan_wagon', n = 1, models = { 'etk800', 'legran' },
+    bodies = { 'etk800_wagon', 'legran_body_wagon', 'sunburst2_wagon' } },
+  { variant = 'suv', n = 2, models = { 'roamer' }, bodies = { 'roamer', 'roamer_ext' } },
+  { variant = 'suv_cross', n = 2, models = { 'hopper', 'roamer' }, bodies = { 'roamer', 'etki_body' } },
+  { variant = 'pickup', n = 1, models = { 'pickup' }, bodies = { 'pickup_single', 'pickup_ext', 'pickup_short' } },
+  { variant = 'pickup_crew', n = 1, models = { 'pickup' }, bodies = { 'pickup_crew' } },
+  { variant = 'van', n = 1, models = { 'van' }, bodies = { 'van' } },
+  { variant = 'van_mini', n = 1, models = { 'lansdale' }, bodies = { 'lansdale' } },
   { variant = 'truck', n = 1, models = { 'us_semi' }, trailer = { 'dryvan' } },
 }
+-- simplified configs never used for highway traffic (emergency and special vehicles), by name
+M.SIMPLE_SKIP = { '_parked', 'police', 'ambulance', 'fire', 'interceptor', 'sheriff', 'patrol', 'boxtruck', 'robotvan',
+  'lightbar', 'tograc' }
 
 -- Presets: the counts that scale per PC.
 M.PRESETS = {
-  Low = { puppetCap = 50, impostorCap = 1000, impostorRangeDay_m = 3000, impostorRangeNight_m = 6000 },
-  Medium = { puppetCap = 100, impostorCap = 2000, impostorRangeDay_m = 6000, impostorRangeNight_m = 10000 },
-  High = { puppetCap = 150, impostorCap = 3000, impostorRangeDay_m = 10000, impostorRangeNight_m = 10000 },
+  Low = { nearCap = 8, puppetCap = 50, impostorCap = 1000, impostorRangeDay_m = 3000, impostorRangeNight_m = 6000 },
+  Medium = { nearCap = 14, puppetCap = 100, impostorCap = 2000, impostorRangeDay_m = 6000, impostorRangeNight_m = 10000 },
+  High = { nearCap = 20, puppetCap = 150, impostorCap = 3000, impostorRangeDay_m = 10000, impostorRangeNight_m = 10000 },
 }
 M.preset = 'High'
 
@@ -209,9 +228,12 @@ M.t = {
   quatOrder = 1,                 -- swap rotation: 1 = inv(cur) * target, 2 = target * inv(cur) (probe P2 decides)
   puppetFlip = false,            -- puppet meshes face the other way (probe P9 / visual check)
   puppetLights = true,
+  simplePool = true,             -- our pool spawns simplified traffic configs (config.POOL[*].bodies); off = full models
+  nearTier = true,               -- LOD 0: the game's simplified traffic models on rails (nearmodels.lua); off = LOD 1 only
+  nearFlip = false,              -- near models face the other way (the game's vehicles face -Y; probe P11 checks)
   freezeMacro = false, freezeMicro = false, freezeTiers = false,
   noPromotions = false, noDemotions = false, freezeRoutes = false, freezeImpostors = false,
-  isolate = 'none',              -- 'none' | 'real' | 'puppets' | 'impostors' | 'macro'
+  isolate = 'none',              -- 'none' | 'real' | 'near' | 'puppets' | 'impostors' | 'macro'
   forceDataTier = 0,             -- 0 = as built, 1..4 = force every link to that fallback tier
   densityCap = false,             -- off (Aidan): queues next to the player keep every car; slow PCs shrink range instead
   swapSpinUp = true, swapBrakeRelease = true, swapGearMatch = true, swapFlipSpin = false,
@@ -229,14 +251,16 @@ M.t = {
 -- What players and the menus call each tier, nearest to farthest (Aidan, 2026-12-01). Internal names (car.tier,
 -- module names, config keys) stay as they are; only what is shown uses these.
 M.LOD = {
-  real = 'LOD Soft Body',       -- the game's own physics car
+  real = 'LOD Soft Body',       -- the game's own physics car (its simplified traffic model)
+  near = 'LOD 0',               -- the same simplified traffic model, no physics, on rails (nearmodels.lua)
   puppet = 'LOD 1',             -- our moving low-poly model (puppets.lua)
   impostor = 'LOD 2',           -- far cars: a box by day, lights at night (impostors.lua)
   micro = 'LOD 3',              -- simulated car by car, not drawn
   macro = 'LOD 4',              -- traffic flow numbers only (macro.lua)
 }
 M.LOD_INFO = {
-  real = 'physics car', puppet = 'moving model', impostor = 'far cars, lights at night', micro = 'simulated, not drawn',
+  real = 'physics car', near = 'traffic model on rails', puppet = 'moving model', impostor = 'far cars, lights at night',
+  micro = 'simulated, not drawn',
   macro = 'traffic flow only',
 }
 function M.lodName(tier) return M.LOD[tier] or tostring(tier) end
@@ -280,6 +304,7 @@ function M.autoUpdate(now, frameMs, dt)
   return a.scale
 end
 
+function M.nearBudget() return M.v.nearCap end   -- never trimmed by auto mode: the range shrinks instead
 function M.puppetBudget() return math.floor(M.v.puppetCap * M.auto.scale + 0.5) end
 function M.impostorBudget() return math.floor(M.v.impostorCap * M.auto.scale + 0.5) end
 -- Range scale for slow frames: the micro window (the full car-following sim) and the impostor drawing range shrink

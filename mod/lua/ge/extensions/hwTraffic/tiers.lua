@@ -382,11 +382,11 @@ function M.updatePuppets(T, ctx)
       if pcw and e.cwId ~= pcw then w = w * v.opposingWeight end
       if d <= v.puppetRange_m * w then
         local score = w * c.len / max(d, 1)
-        if c.tier == 'puppet' then score = score * (1 + v.puppetHysteresis) end
+        if c.tier == 'puppet' or c.tier == 'near' then score = score * (1 + v.puppetHysteresis) end
         n = n + 1
         local sc = scored[n]
         if not sc then sc = {}; scored[n] = sc end
-        sc.c, sc.score, sc.d = c, score, d
+        sc.c, sc.score, sc.d, sc.w = c, score, d, w
       end
     end
   end
@@ -398,6 +398,35 @@ function M.updatePuppets(T, ctx)
   T.puppets, T.nPuppets = set, np
   T.puppetFarthest = 0
   for i = 1, min(K, n) do T.puppetFarthest = max(T.puppetFarthest, scored[i].d) end
+  return set
+end
+
+-- LOD 0 (0.8): of the puppets just chosen, the nearCap with the largest screen size inside nearRange_m (x the same
+-- weights, x rangeScale under load) are drawn with the game's simplified traffic model instead of our lookalike.
+-- A near car keeps its model until nearHysteresis past the range. canDraw(car) says whether a model is ready for the
+-- car (not for a semi: the game has no simplified one). Run right after updatePuppets. Returns the set.
+function M.updateNear(T, canDraw, rangeScale)
+  local v = config.v
+  local set, n = {}, 0
+  T.near, T.nNear, T.nearFarthest = set, 0, 0
+  local cap = config.nearBudget()
+  if cap <= 0 then return set end
+  local range = v.nearRange_m * (rangeScale or config.rangeScale())
+  T.nearRange = range
+  local puppets = T.puppets or {}
+  for _, sc in ipairs(T._scored or {}) do
+    if n >= cap then break end
+    local c = sc.c
+    if puppets[c] then
+      local r = range * (sc.w or 1) * (c.tier == 'near' and (1 + v.nearHysteresis) or 1)
+      if sc.d <= r and (not canDraw or canDraw(c)) then
+        set[c] = true
+        n = n + 1
+        T.nearFarthest = max(T.nearFarthest, sc.d)
+      end
+    end
+  end
+  T.nNear = n
   return set
 end
 

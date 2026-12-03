@@ -1,0 +1,346 @@
+-- 0.8 LOD 0: the cars between the soft-body cars and LOD 1 are drawn with the game's simplified traffic models
+-- (Aidan, 2026-12-02: "use the 3d models from the cars in the pool, but only the models, these are still on rails and
+-- will eventually be swapped with soft body if the player closes in"; "soft body" = the traffic models).
+local S = {}
+
+-- ------------------------------------------------------------------ a tiny Collada file like the game's
+local function geom(id)
+  return string.format('<geometry id="%s-mesh" name="%s"><mesh><source id="%s-pos">'
+    .. '<float_array id="%s-arr" count="9">0 0 0 1 0 0 0 1 0</float_array></source>\n'
+    .. '<vertices id="%s-v"><input semantic="POSITION" source="#%s-pos"/></vertices>'
+    .. '<triangles material="paint" count="1"><input semantic="VERTEX" source="#%s-v" offset="0"/><p>0 1 2</p></triangles>'
+    .. '</mesh></geometry>', id, id, id, id, id, id, id)
+end
+local function node(name, transform)
+  return string.format('<node id="%s" name="%s" type="NODE">%s<instance_geometry url="#%s-mesh" name="%s"><bind_material><technique_common>'
+    .. '<instance_material symbol="paint" target="#traffic_paint-material"/></technique_common></bind_material></instance_geometry></node>',
+    name, name, transform or '<matrix sid="transform">1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1</matrix>', name, name)
+end
+local CM = '<matrix sid="transform">0.01 0 0 0 0 0.01 0 0 0 0 0.01 0 0 0 0 1</matrix>'
+local function dae(nodes)
+  local g, n = {}, {}
+  for _, x in ipairs(nodes) do g[#g + 1] = geom(x[1]); n[#n + 1] = node(x[1], x[2]) end
+  return table.concat({
+    '<?xml version="1.0" encoding="utf-8"?><COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">',
+    '<asset><unit name="meter" meter="1"/><up_axis>Z_UP</up_axis></asset>',
+    '<library_effects><effect id="traffic_paint-effect"><profile_COMMON/></effect></library_effects>',
+    '<library_materials><material id="traffic_paint-material" name="traffic_paint">'
+      .. '<instance_effect url="#traffic_paint-effect"/></material></library_materials>',
+    '<library_geometries>', table.concat(g, '\n'), '</library_geometries>',
+    '<library_visual_scenes><visual_scene id="Scene" name="Scene">', table.concat(n, '\n'), '</visual_scene></library_visual_scenes>',
+    '<scene><instance_visual_scene url="#Scene"/></scene></COLLADA>' }, '\n')
+end
+-- every body file holds all optional parts side by side, as the game's do
+local function bodyDae(b)
+  local p = 'traffic_' .. b .. '_'
+  return dae({ { p .. 'body' }, { p .. 'bumper_F' }, { p .. 'bumper_F_alt' }, { p .. 'glass' }, { p .. 'glass_dmg' },
+    { p .. 'tires_01a', CM }, { p .. 'wheels_01a' }, { p .. 'wheels_02a' }, { p .. 'hubcaps_01a' } })
+end
+
+-- a config's vehicle data, shaped like core_vehicle_manager's vdata (flexbodies, props, nodes)
+local function vdataOf(b)
+  local p = 'traffic_' .. b .. '_'
+  local nodes, fl, props = {}, {}, {}
+  local corners = { { 'FL', 0.8, -1.4 }, { 'FR', -0.8, -1.4 }, { 'RL', 0.8, 1.4 }, { 'RR', -0.8, 1.4 } }
+  for i, c in ipairs(corners) do
+    nodes[i - 1] = { name = 'hub_' .. c[1], pos = { x = c[2], y = c[3], z = 0.3 } }
+    fl[#fl + 1] = { mesh = p .. 'tires_01a', pos = { x = c[2], y = c[3], z = 0.3 }, rot = { x = 0, y = 0, z = c[2] < 0 and 180 or 0 },
+      scale = { x = 1, y = 1, z = 1 } }
+    props[#props + 1] = { mesh = p .. 'wheels_01a', idRef = i - 1 }
+    props[#props + 1] = { mesh = 'traffic_common_disc', idRef = i - 1 }
+  end
+  fl[#fl + 1] = { mesh = p .. 'body' }
+  fl[#fl + 1] = { mesh = p .. 'bumper_F' }
+  fl[#fl + 1] = { mesh = p .. 'glass' }
+  fl[#fl + 1] = { mesh = p .. 'glass_dmg' }
+  props[#props + 1] = { mesh = p .. 'headlight_glow', idRef = 0 }
+  return { flexbodies = fl, props = props, nodes = nodes }
+end
+
+-- ------------------------------------------------------------------ pure parts
+function S.flex_matrix_euler_and_scale()
+  local d = require('hwTraffic/daetrim')
+  local m = d.flexMatrix({ x = 1, y = 2, z = 3 }, { x = 0, y = 0, z = 180 }, { x = 1, y = 1, z = 1 })
+  local x, y, z = d.apply(m, 1, 0, 0)
+  T.near(x, 0, 1e-9, 'x'); T.near(y, 2, 1e-9, 'y'); T.near(z, 3, 1e-9, 'z: rot z 180 turns +X to -X, then moved')
+  m = d.flexMatrix(nil, { x = 90 }, { x = 2, y = 2, z = 2 })
+  local _, _, z2 = d.apply(m, 0, 1, 0)
+  T.near(z2, 2, 1e-9, 'rot x 90 turns +Y up, scaled 2')
+end
+
+function S.trim_keeps_only_the_configs_parts_and_composes_transforms()
+  local d = require('hwTraffic/daetrim')
+  local ix = d.index(bodyDae('pessima'))
+  T.ok(ix.nodes.traffic_pessima_bumper_F_alt, 'the file holds the alternative bumper')
+  local tireM = d.flexMatrix({ x = 0.8, y = -1.4, z = 0.3 }, nil, nil)
+  local text, st = d.build({ { ix = ix, mesh = 'traffic_pessima_body' }, { ix = ix, mesh = 'traffic_pessima_tires_01a', matrix = tireM },
+    { ix = ix, mesh = 'traffic_pessima_nothing' } })
+  T.eq(st.meshes, 2, 'two meshes placed')
+  T.eq(#st.missing, 1, 'the unknown mesh reported')
+  T.ok(not text:find('bumper_F_alt', 1, true), 'other variants left out')
+  T.ok(not text:find('glass_dmg', 1, true), 'damage meshes left out')
+  T.ok(text:find('name="traffic_paint"', 1, true), 'material name kept for the game to map')
+  -- the tire node is in centimetres (0.01) and goes to the front-left corner
+  local re = d.index(text)
+  local tn
+  for _, name in ipairs(re.nodeList) do if name:find('tires_01a', 1, true) then tn = re.nodes[name] end end
+  T.ok(tn, 'tire node in the output')
+  local x, y, z = d.apply(tn.m, 100, 0, 0)
+  T.near(x, 1.8, 1e-6, 'cm scale then moved: x'); T.near(y, -1.4, 1e-6, 'y'); T.near(z, 0.3, 1e-6, 'z')
+  -- the copied geometry has prefixed ids, so two files never clash, and its references follow
+  T.ok(text:find('id="f1_traffic_pessima_body-mesh"', 1, true) and text:find('url="#f1_traffic_pessima_body-mesh"', 1, true),
+    'ids prefixed with references')
+  T.ok(text:find('source="#f1_traffic_pessima_body-pos"', 1, true), 'inner references prefixed too')
+end
+
+function S.parts_of_a_driving_config_include_wheel_props_on_their_tire()
+  local nb = require('hwTraffic/nearbuild')
+  local d = require('hwTraffic/daetrim')
+  local parts = nb.partsOf(vdataOf('pessima'))
+  local by = {}
+  for _, p in ipairs(parts) do by[p.mesh] = (by[p.mesh] or 0) + 1 end
+  T.eq(by.traffic_pessima_tires_01a, 4, 'four tires')
+  T.eq(by.traffic_pessima_wheels_01a, 4, 'four wheels from the props')
+  T.eq(by.traffic_common_disc, 4, 'four discs')
+  T.eq(by.traffic_pessima_glass_dmg, nil, 'damaged glass left out')
+  T.eq(by.traffic_pessima_headlight_glow, nil, 'lamp props left out')
+  for _, p in ipairs(parts) do
+    if p.mesh == 'traffic_pessima_wheels_01a' then
+      local x = d.apply(p.matrix, 0, 0, 0)
+      T.ok(math.abs(math.abs(x) - 0.8) < 1e-9, 'a wheel sits on a hub: ' .. x)
+    end
+  end
+  T.eq(nb.guessFile('traffic_pessima_body', { '/v/traffic_common.dae', '/v/traffic_pessima.dae', '/v/traffic_pickup.dae' }),
+    '/v/traffic_pessima.dae', 'the body file by name')
+  T.eq(nb.guessFile('traffic_tograc_body', { '/v/traffic_pessima.dae' }), nil, 'no guess: searched')
+  T.eq(nb.key('a', parts), nb.key('a', nb.partsOf(vdataOf('pessima'))), 'the cache name is stable')
+  T.ok(nb.key('a', parts) ~= nb.key('a', nb.partsOf(vdataOf('roamer'))), 'and follows the parts')
+end
+
+function S.catalogue_groups_configs_by_body_and_skips_special_ones()
+  local fleet = require('hwTraffic/fleet')
+  local pcs = {
+    pessima_a = 'simple_traffic_pessima', pessima_b = 'simple_traffic_pessima', pessima_a_parked = 'simple_traffic_pessima',
+    bastion_police = 'simple_traffic_bastion', bastion_a = 'simple_traffic_bastion', roamer_a = 'simple_traffic_roamer',
+    odd = nil,
+  }
+  local names = {}
+  for k in pairs(pcs) do names[#names + 1] = k end
+  names[#names + 1] = 'odd'
+  table.sort(names)
+  local cat = fleet.buildCatalogue(names, function(n) return pcs[n] and { parts = { simple_traffic_model = pcs[n] } } or {} end)
+  T.eq(#cat.pessima, 2, 'parked twin skipped')
+  T.eq(#cat.bastion, 1, 'police skipped')
+  T.eq(cat.roamer[1], 'roamer_a', 'roamer')
+  -- the k-th vehicle of a kind takes the bodies in turn, then the next config of each
+  local bodies = { 'pessima', 'bastion', 'midsize_body' }
+  T.eq(fleet.pickSimple(bodies, 1, cat), 'pessima_a', '1st: first body')
+  T.eq(fleet.pickSimple(bodies, 2, cat), 'bastion_a', '2nd: second body (midsize missing)')
+  T.eq(fleet.pickSimple(bodies, 3, cat), 'pessima_b', '3rd: first body, next config')
+  T.eq(fleet.pickSimple({ 'nothing' }, 1, cat), nil, 'none: full model fallback')
+end
+
+-- LOD 0 is a subset of the LOD 1 choice: the largest on screen inside the range, at most nearCap; under load the
+-- range shrinks, never the count (Aidan: shrink range / draw distance, not near-player counts)
+function S.near_set_cap_range_hysteresis()
+  local tiers = require('hwTraffic/tiers')
+  local config = require('hwTraffic/config')
+  local T0 = tiers.new()
+  local all = {}
+  for i = 1, 40 do
+    local c = { id = i, tier = 'micro', len = 4.6 }
+    all[#all + 1] = { car = c, cwId = 'A', x = 0, y = i * 5, z = 0 }   -- 5 m apart ahead of the camera
+  end
+  local cam = { x = 0, y = 0, z = 1.2, fx = 0, fy = 1, fz = 0, cosHalfFov = 0.5 }
+  tiers.updatePuppets(T0, { all = all, cam = cam, player = { cw = 'A' } })
+  local near = tiers.updateNear(T0, nil, 1.0)
+  T.eq(T0.nNear, config.v.nearCap, 'capped at nearCap')
+  for c in pairs(near) do T.ok(c.id <= config.v.nearCap, 'nearest first: ' .. c.id) end
+  -- a short range takes fewer, nearest first
+  local near2 = tiers.updateNear(T0, nil, 0.3)                        -- 160 x 0.3 = 48 m
+  T.eq(T0.nNear, 9, 'range scale shrinks the range: cars at 5..45 m')
+  for c in pairs(near2) do T.ok(c.id <= 9, 'within 48 m') end
+  -- hysteresis: a near car at 50 m keeps LOD 0 (48 m x 1.15 = 55.2 m), a new one at 55 m does not get it
+  for _, e in ipairs(all) do e.car.tier = near2[e.car] and 'near' or 'puppet' end
+  all[10].car.tier = 'near'
+  tiers.updatePuppets(T0, { all = all, cam = cam, player = { cw = 'A' } })
+  local near3 = tiers.updateNear(T0, nil, 0.3)
+  T.ok(near3[all[10].car], 'the car at 50 m keeps its model inside the hysteresis')
+  T.ok(not near3[all[11].car], 'the one at 55 m does not get one')
+  -- a car the model cannot draw (the semi) stays LOD 1 and leaves the slot to the next
+  local near4 = tiers.updateNear(T0, function(c) return c.id ~= 1 end, 1.0)
+  T.ok(not near4[all[1].car] and T0.nNear == config.v.nearCap, 'semi skipped, cap still filled')
+  -- the presets set the count, auto mode never trims it
+  config.applyPreset('Low')
+  T.eq(config.nearBudget(), 8, 'Low preset')
+  config.auto.scale = 0.2
+  T.eq(config.nearBudget(), 8, 'auto mode does not trim LOD 0')
+  config.auto.scale = 1
+  config.applyPreset('High')
+end
+
+-- the swap prefers the soft body of exactly the model and config the car is drawn with
+function S.match_prefers_the_same_simplified_config()
+  local match = require('hwTraffic/match')
+  local shapes = require('hwTraffic/shapes')
+  local vr
+  for _, x in ipairs(shapes.VARIANTS) do if x.name == 'sedan' then vr = x end end
+  local car = { id = 1, variant = vr, len = vr.len, body = 1, color = { 0.5, 0.1, 0.1 },
+    near = { config = 'pessima_b', model = 'simple_traffic' } }
+  local a = { variant = vr, len = vr.len, height = vr.height, state = 'standby', model = 'simple_traffic', config = 'pessima_a',
+    color = { 0.5, 0.1, 0.1 } }
+  local b = { variant = vr, len = vr.len, height = vr.height, state = 'parked', model = 'simple_traffic', config = 'pessima_b',
+    color = { 0.9, 0.9, 0.9 } }
+  T.eq(match.best(car, { a, b }), b, 'same config wins over paint and standby')
+  car.near = nil
+  T.eq(match.best(car, { a, b }), a, 'without LOD 0 the old rules hold')
+end
+
+function S.place_puts_the_box_centre_on_the_car()
+  local nm = require('hwTraffic/nearmodels')
+  local sh = { cx = 0.1, cy = 0.2, minZ = -0.05 }
+  for _, h in ipairs({ { 0, 1 }, { 1, 0 }, { 0.6, -0.8 } }) do
+    local dx, dy = h[1], h[2]
+    local ox, oy, oz, fx, fy = nm.place(sh, 100, 50, 10, dx, dy, 1, false)
+    T.near(fx, -dx, 1e-9, 'the model faces -Y: its +Y points back'); T.near(fy, -dy, 1e-9, 'fy')
+    -- the model point (cx, cy) through quatFromDir(f): +X -> (fy, -fx), +Y -> f
+    local wx = ox + sh.cx * fy + sh.cy * fx
+    local wy = oy + sh.cx * -fx + sh.cy * fy
+    T.near(wx, 100, 1e-9, 'centre x'); T.near(wy, 50, 1e-9, 'centre y')
+    T.near(oz, 10.05, 1e-9, 'bottom on the ground')
+  end
+end
+
+-- ------------------------------------------------------------------ the whole thing on the fake engine
+function S.z_lod0_runs_on_fake_engine()
+  local E = require('engine_stub')
+  local config = require('hwTraffic/config')
+  local diag = require('hwTraffic/diag')
+  config.t.autoLoad = false
+  -- the game's simplified traffic vehicle: configs per body, a body .dae each (all variants inside), traffic_common
+  local dir = '/vehicles/simple_traffic/'
+  local bodies = { pessima = 'Sedan', bastion = 'Sedan', fullsize_body = 'Sedan', covet_body = 'Hatchback', roamer = 'SUV',
+    pickup_single = 'Pickup', pickup_crew = 'Pickup', van = 'Van', lansdale = 'Minivan', etk800_wagon = 'Wagon' }
+  local half = { Sedan = { 0.92, 2.35, 0.72 }, Hatchback = { 0.84, 2.0, 0.73 }, SUV = { 0.95, 2.4, 0.92 },
+    Pickup = { 1.0, 2.8, 0.94 }, Van = { 1.0, 2.68, 1.04 }, Minivan = { 0.96, 2.52, 0.87 }, Wagon = { 0.91, 2.42, 0.73 } }
+  local configs = {}
+  local cfgBody = {}
+  for b, style in pairs(bodies) do
+    for _, sfx in ipairs({ '_a', '_b', '_a_parked' }) do
+      local name = b .. sfx
+      E.files[dir .. name .. '.pc'] = { parts = { simple_traffic_model = 'simple_traffic_' .. b } }
+      configs[name] = { style = style, half = half[style] }
+      cfgBody[name] = b
+    end
+    E.files[dir .. 'traffic_' .. b .. '.dae'] = bodyDae(b)
+  end
+  E.files[dir .. 'traffic_common.dae'] = dae({ { 'traffic_common_disc' }, { 'traffic_common_caliper' } })
+  E.models.simple_traffic = { style = 'Sedan', half = { 0.92, 2.35, 0.72 }, configs = configs }
+  E.vdataFor = function(v)
+    local cfg = v.partConfig and v.partConfig:match('([^/]+)%.pc$')
+    return cfg and vdataOf(cfgBody[cfg]) or nil
+  end
+  local main = require('hwTraffic/main')
+  local real = require('hwTraffic/real')
+  local fleet = require('hwTraffic/fleet')
+  local nearmodels = require('hwTraffic/nearmodels')
+  local nearbuild = require('hwTraffic/nearbuild')
+  local puppets = require('hwTraffic/puppets')
+  for _, m in ipairs({ 'overlays', 'debugui', 'probes', 'scenarios', 'recorder', 'impostors', 'corridorLoad' }) do require('hwTraffic/' .. m) end
+  local allowedNil = { beamngEarth_api = true, hwTraffic_main = true, hwTrafficVE = true }
+  setmetatable(_G, {
+    __newindex = function(t, k, v) error('global write: ' .. tostring(k), 2) end,
+    __index = function(t, k) if allowedNil[k] then return nil end; error('undefined global read: ' .. tostring(k), 2) end,
+  })
+  main.onExtensionLoaded()
+  E.player = E.newVehicle(vec3(1.8, 0, 0.5), vec3(0, 1, 0), 27)
+  E.spawnTraffic(12)
+  local maxNear, sawNear, sawBoth = 0, 0, false
+  local function step(f)
+    E.frame = f
+    local dt = E.dt
+    for _, v in pairs(E.vehicles) do
+      if v.active then
+        if v ~= E.player and v.ai == 'path' and v.aiSpeed then
+          local sp = v.vel:length()
+          local ns = sp + math.max(-4 * dt, math.min(2 * dt, math.min(v.aiSpeed, 40) - sp))
+          v.vel = v.dir * ns
+        end
+        v.pos = v.pos + v.vel * dt
+      end
+      if v.resetAt and f >= v.resetAt then v.resetAt = nil; main.onVehicleResetted(v.id) end
+    end
+    if f == 30 then T.ok(main.buildHere(8000, 3000), 'corridor built') end
+    main.onUpdate(dt, dt, dt)
+    local S2 = main.S
+    local n = 0
+    for _ in pairs(S2.nearSet or {}) do n = n + 1 end
+    maxNear = math.max(maxNear, n)
+    if n > 0 then sawNear = sawNear + 1 end
+    -- a car is drawn by exactly one of LOD 0 / LOD 1
+    for c in pairs(S2.nearSet or {}) do
+      if puppets.byCar[c] then sawBoth = true end
+    end
+  end
+  for f = 1, 60 * 150 do step(f) end
+  for name, t in pairs(diag.timers) do
+    if (t.errors or 0) > 0 then
+      local lines = {}
+      for _, l in ipairs(diag.recentLog(200)) do if l and l.lvl == 'E' then lines[#lines + 1] = l.mod .. ': ' .. l.msg end end
+      error(string.format('module %s had %d errors; last: %s', name, t.errors, lines[#lines] or '?'))
+    end
+  end
+  -- the soft-body pool is the simplified traffic models (the semi stays a full model)
+  T.eq(fleet.state, 'ready', 'pool spawned')
+  local nSimple = 0
+  for _, e in ipairs(real.pool) do
+    if e.own and e.model == 'simple_traffic' then nSimple = nSimple + 1 end
+    if e.own then T.ok(not (e.config and e.config:find('parked')), 'never a parked twin') end
+  end
+  T.eq(nSimple, 16, 'every pool car but the semi is a simplified traffic model: ' .. nSimple)
+  -- one trimmed model file per config, in the user folder, without the other variants
+  T.ok(nearbuild.stats.built >= 8, 'LOD 0 models built: ' .. nearbuild.stats.built)
+  T.eq(nearbuild.stats.failed, 0, 'none failed: ' .. tostring(next(nearbuild.why)))
+  local nFiles = 0
+  for path, data in pairs(E.files) do
+    if path:find('^/settings/hwTraffic/near/') then
+      nFiles = nFiles + 1
+      T.ok(not data:find('bumper_F_alt', 1, true) and not data:find('wheels_02a', 1, true) and not data:find('_dmg', 1, true),
+        'only the config\'s own parts: ' .. path)
+      T.ok(data:find('wheels_01a', 1, true) and data:find('traffic_common_disc', 1, true), 'wheels and discs placed: ' .. path)
+    end
+    T.ok(not path:find('^/vehicles/') or type(data) ~= 'string' or not data:find('hwTraffic', 1, true), 'game files untouched')
+  end
+  T.eq(nFiles, nearbuild.stats.built, 'one file per config')
+  -- LOD 0 drawn, within its cap, never together with LOD 1 for the same car
+  T.ok(sawNear > 100, 'LOD 0 cars on screen in ' .. sawNear .. ' frames')
+  T.ok(maxNear <= config.v.nearCap, 'at most nearCap: ' .. maxNear)
+  T.ok(not sawBoth, 'a car is never LOD 0 and LOD 1 at once')
+  T.ok(nearmodels.stats.objects > 0, 'LOD 0 objects: ' .. nearmodels.stats.objects)
+  for shape, p in pairs(nearmodels.pool) do T.ok(#p <= config.v.nearCap + 2, 'objects per model file stay bounded: ' .. shape .. ' ' .. #p) end
+  for _, it in ipairs(nearmodels.pool[next(nearmodels.pool)]) do
+    local o = scenetree.findObjectById(it.id)
+    T.ok(o.fields.shapeName:find('^/settings/hwTraffic/near/'), 'objects use the built files, never the game\'s own path')
+  end
+  -- swaps out of LOD 0 take the soft body of the same config
+  local same, fromNear = 0, 0
+  for _, r in ipairs(real.swaps) do
+    if r.dir == 'in' and r.tier == 'near' then
+      fromNear = fromNear + 1
+      if r.nearCfg == r.cfg then same = same + 1 end
+    end
+  end
+  T.ok(fromNear > 0, 'swaps from LOD 0 to the soft body happen: ' .. fromNear)
+  T.ok(same >= fromNear * 0.6, string.format('most take the same config: %d of %d', same, fromNear))
+  print(string.format('      LOD 0: %d built, max %d on screen, %d objects, swaps from LOD 0 %d (same config %d)',
+    nearbuild.stats.built, maxNear, nearmodels.stats.objects, fromNear, same))
+  -- switch off: no LOD 0 cars after the next selection
+  config.t.nearTier = false
+  for f = 1, 30 do step(60 * 150 + f) end
+  local n = 0
+  for _ in pairs(main.S.nearSet) do n = n + 1 end
+  T.eq(n, 0, 'switch off: LOD 1 only')
+  T.eq(nearmodels.stats.shown, 0, 'nothing drawn by LOD 0')
+end
+
+return S

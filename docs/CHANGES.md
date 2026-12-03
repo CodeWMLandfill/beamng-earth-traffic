@@ -1,5 +1,29 @@
 # Changes
 
+## 0.8.0-test (LOD 0: the game's simplified traffic models on rails, 2026-12-02)
+
+- **New LOD 0 between the soft-body cars and LOD 1.** The nearest cars (by screen size, at most `nearCap`: 8 / 14 / 20
+  for Low / Medium / High, within `nearRange_m` 160 m in view, scaled by the LOD 1 weights) are drawn with the game's
+  own simplified traffic model of the same config their soft body would be, still on rails (no physics). Under load
+  the range shrinks with `config.rangeScale()`, never the count. Debug window: Overview LOD table, isolate `near`,
+  overlay colour cyan; ESC menu settings `nearTier`, `nearCap`, `nearRange_m`.
+- **The soft-body pool is the simplified traffic models.** "Soft body" means the game's traffic models (Aidan,
+  2026-12-02), so `fleet.lua` spawns `simple_traffic` configs: each kind (`config.POOL[*].bodies`) takes configs whose
+  `simple_traffic_model` slot is one of its bodies, read from the .pc files at runtime (parked twins and emergency
+  vehicles skipped, `config.SIMPLE_SKIP`). Full models only as a fallback and for the semi (the game has no simplified
+  semi; it stays LOD 1 until the soft body).
+- **How the model is made.** The game's traffic_<body>.dae files hold every optional part side by side, so a static
+  mesh of one would draw them all. `nearbuild.lua` reads the pool car's vehicle data (flexbodies, and the wheels /
+  hubcaps / discs that driving configs carry as props, placed like the tire of their corner), and `daetrim.lua` writes
+  one trimmed .dae per config to `settings/hwTraffic/near/` in the player's user folder (built once, reused while the
+  config's parts stay the same). Nothing of the game's ships with the mod.
+- **Seamless swaps both ways.** A swap prefers the pool car of exactly the config LOD 0 shows (`matchNearBonus`); a
+  demoted soft body becomes LOD 0 in the same frame. Paint is the car's own colour on LOD 0 (`instanceColor`),
+  matching the paint thread's plan to recolour the soft body to the LOD colour at bind.
+- Unverified in game: a built .dae loads as a TSStatic with the vehicle's materials; `getObjBox`; vehicles face -Y
+  (`nearFlip`); `instanceColor` drives the `traffic_paint` palette; `core_vehicle_manager.getVehicleData`,
+  `readFile` / `writeFile` on `/settings/...`; spawning with `config = 'vehicles/simple_traffic/<cfg>.pc'`.
+
 ## Unreleased (PR 12: test harness, 2026-12-02)
 
 - **The mod's logs were never written in the game.** `log.jsonl` and `events.jsonl` were opened by their real path

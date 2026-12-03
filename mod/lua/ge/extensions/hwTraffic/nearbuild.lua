@@ -1,0 +1,242 @@
+-- hwTraffic nearbuild: makes the LOD 0 model file for each simplified traffic config our pool spawned (0.8).
+-- For a pool vehicle (simple_traffic + config) it reads the game's own vehicle data (core_vehicle_manager), lists
+-- the meshes that config really shows (flexbodies, and the wheels / hubcaps / discs that driving configs carry as
+-- props on the axle, placed like the tire of the same corner), finds them in the game's traffic_<body>.dae files and
+-- writes one trimmed .dae per config into the player's user folder (daetrim.lua):
+--   /settings/hwTraffic/near/<config>_<hash>.dae    hash = the part list, so a game update that changes a config
+--                                                   builds a new file; an unchanged one is reused on every start
+-- Work runs as a coroutine, one file read per frame, so the pool's spawn hitches are not made longer. A config that
+-- cannot be built stays LOD 1 (logged). Engine calls (UNVERIFIED in game, probe P11, all pcall'd):
+--   core_vehicle_manager.getVehicleData(vid).vdata (flexbodies, props, nodes)   readFile(path)   writeFile(path, s)
+--   FS:fileExists(path)   FS:findFiles(dir, '*.dae', 0, false, false)   FS:directoryCreate(dir, true)
+local config = require('hwTraffic/config')
+local diag = require('hwTraffic/diag')
+local daetrim = require('hwTraffic/daetrim')
+
+local M = {}
+
+M.DIR = '/settings/hwTraffic/near/'
+M.done = {}          -- config -> shape path, or false (failed)
+M.why = {}           -- config -> reason it failed
+M.stats = { built = 0, cached = 0, failed = 0, ms = 0, files = 0 }
+local job            -- the running coroutine { co, config }
+local indexCache = {} -- dae path -> daetrim index (kept for the session: the body files are shared by configs)
+
+local function isTire(mesh) return mesh:find('tire', 1, true) ~= nil end
+local WHEEL_PROP = { 'wheel', 'hubcap', 'disc', 'caliper', 'rim' }
+local function isWheelProp(mesh)
+  for _, w in ipairs(WHEEL_PROP) do if mesh:find(w, 1, true) then return true end end
+  return false
+end
+
+-- node position by cid or name
+local function nodePos(nodes, ref)
+  if ref == nil or not nodes then return nil end
+  local n = nodes[ref] or (type(ref) == 'string' and nil)
+  if not n and type(ref) == 'string' then
+    for _, x in pairs(nodes) do if type(x) == 'table' and x.name == ref then n = x; break end end
+  end
+  if type(n) ~= 'table' then return nil end
+  local p = n.pos or n
+  local x, y, z = daetrim.xyz(p, nil)
+  if not x then return nil end
+  return x, y, z
+end
+
+-- The parts of a configuration from its vehicle data: array of { mesh, matrix }. Pure. Skips damaged-state meshes
+-- (_dmg: shown only when broken) and props other than the wheel set (lamp glows, interior).
+function M.partsOf(vdata)
+  local parts, tires = {}, {}
+  local seen = {}
+  for _, f in pairs(vdata.flexbodies or {}) do
+    local mesh = type(f) == 'table' and f.mesh
+    if type(mesh) == 'string' and mesh ~= '' and not mesh:find('_dmg', 1, true) then
+      local m = daetrim.flexMatrix(f.pos, f.rot, f.scale)
+      local key = mesh .. table.concat(m, ',')
+      if not seen[key] then
+        seen[key] = true
+        parts[#parts + 1] = { mesh = mesh, matrix = m }
+        if isTire(mesh) then
+          local x, y, z = daetrim.xyz(f.pos, 0)
+          tires[#tires + 1] = { x = x, y = y, z = z, matrix = m }
+        end
+      end
+    end
+  end
+  -- wheel-set props sit on the axle like the tire of their corner: the tire whose position is nearest the prop's
+  -- reference node takes it
+  for _, p in pairs(vdata.props or {}) do
+    local mesh = type(p) == 'table' and p.mesh
+    if type(mesh) == 'string' and mesh ~= '' and not mesh:find('_dmg', 1, true) and isWheelProp(mesh) and #tires > 0 then
+      local x, y = nodePos(vdata.nodes, p.idRef)
+      local best, bd = nil, math.huge
+      if x then
+        for _, t in ipairs(tires) do
+          local d = (t.x - x) ^ 2 + (t.y - y) ^ 2
+          if d < bd then best, bd = t, d end
+        end
+      end
+      if best and bd < 1.0 then
+        local key = mesh .. table.concat(best.matrix, ',')
+        if not seen[key] then seen[key] = true; parts[#parts + 1] = { mesh = mesh, matrix = best.matrix, prop = true } end
+      end
+    end
+  end
+  return parts
+end
+
+-- cache name: the config plus a hash of the parts (names and placements to the mm)
+function M.key(cfg, parts)
+  local t = {}
+  for i, p in ipairs(parts) do
+    local m = {}
+    for j = 1, 16 do m[j] = string.format('%.3f', p.matrix[j]) end
+    t[i] = p.mesh .. ':' .. table.concat(m, ',')
+  end
+  table.sort(t)
+  return (tostring(cfg):gsub('[^%w_%-]', '_')) .. '_' .. daetrim.hash(table.concat(t, ';'))
+end
+
+-- Which body file holds a mesh: the traffic_<body>.dae whose name is the longest prefix of the mesh name, else
+-- traffic_common.dae, else nil (then every file is searched).
+function M.guessFile(mesh, files)
+  local best, bl = nil, 0
+  for _, f in ipairs(files) do
+    local base = f:match('([^/]+)%.dae$')
+    if base and mesh:sub(1, #base) == base and #base > bl then best, bl = f, #base end
+  end
+  return best
+end
+
+-- ------------------------------------------------------------------ engine side
+local function vehicleData(vid)
+  local vm = rawget(_G, 'core_vehicle_manager')
+  if not vm or not vm.getVehicleData then return nil, 'core_vehicle_manager.getVehicleData missing' end
+  local ok, d = pcall(vm.getVehicleData, vid)
+  if not ok then return nil, tostring(d) end
+  d = d and (d.vdata or d)
+  if type(d) ~= 'table' or not d.flexbodies then return nil, 'no vehicle data (yet)' end
+  return d
+end
+
+local function exists(path)
+  local ok, r = pcall(function() return FS:fileExists(path) end)
+  return ok and r
+end
+
+local function readIndex(path)
+  if indexCache[path] ~= nil then return indexCache[path] end
+  local rf = rawget(_G, 'readFile')
+  local ok, text = pcall(rf, path)
+  local ix = false
+  if ok and type(text) == 'string' and #text > 0 then
+    local ok2, r = pcall(daetrim.index, text)
+    if ok2 then ix = r end
+  end
+  indexCache[path] = ix
+  M.stats.files = M.stats.files + 1
+  return ix
+end
+
+local function fail(cfg, why)
+  M.done[cfg], M.why[cfg] = false, why
+  M.stats.failed = M.stats.failed + 1
+  diag.log('W', 'near', 'no LOD 0 model for %s: %s (those cars stay %s)', tostring(cfg), why, config.LOD.puppet)
+end
+
+local function buildJob(cfg, vid)
+  local t0 = hptimer and hptimer()
+  local vdata, err = vehicleData(vid)
+  if not vdata then
+    -- the vehicle may still be loading: try again in a moment, three times
+    for _ = 1, 3 do
+      local w0 = os.clock()
+      while os.clock() - w0 < 0.5 do coroutine.yield() end
+      vdata, err = vehicleData(vid)
+      if vdata then break end
+    end
+    if not vdata then return fail(cfg, err) end
+  end
+  local parts = M.partsOf(vdata)
+  if #parts == 0 then return fail(cfg, 'the vehicle data lists no meshes') end
+  local name = M.key(cfg, parts)
+  local path = M.DIR .. name .. '.dae'
+  if exists(path) then
+    M.done[cfg] = path
+    M.stats.cached = M.stats.cached + 1
+    diag.log('I', 'near', 'LOD 0 model for %s: %s (built earlier)', cfg, path)
+    return
+  end
+  local dir = '/vehicles/' .. config.SIMPLE_MODEL .. '/'
+  local files = {}
+  pcall(function() files = FS:findFiles(dir, '*.dae', 0, false, false) or {} end)
+  if #files == 0 then return fail(cfg, 'no .dae files in ' .. dir) end
+  -- each part's file: the guess first; the rest searched file by file (one read per frame)
+  local need = {}
+  for _, p in ipairs(parts) do
+    local f = M.guessFile(p.mesh, files)
+    if f then
+      local ix = readIndex(f)
+      coroutine.yield()
+      if ix and ix.nodes[p.mesh] then p.ix = ix end
+    end
+    if not p.ix then need[#need + 1] = p end
+  end
+  if #need > 0 then
+    for _, f in ipairs(files) do
+      local ix = readIndex(f)
+      coroutine.yield()
+      if ix then
+        for _, p in ipairs(need) do if not p.ix and ix.nodes[p.mesh] then p.ix = ix end end
+      end
+    end
+  end
+  local found = {}
+  local lost = {}
+  for _, p in ipairs(parts) do
+    if p.ix then found[#found + 1] = p else lost[#lost + 1] = p.mesh end
+  end
+  if #found == 0 then return fail(cfg, 'none of its meshes is in ' .. dir) end
+  local text, st = daetrim.build(found)
+  pcall(function() FS:directoryCreate(M.DIR, true) end)
+  local wf = rawget(_G, 'writeFile')
+  local ok, werr = pcall(wf, path, text)
+  if not ok or werr == false then return fail(cfg, 'cannot write ' .. path .. ': ' .. tostring(werr)) end
+  M.done[cfg] = path
+  M.stats.built = M.stats.built + 1
+  if t0 then M.stats.ms = M.stats.ms + t0:stop() end
+  diag.log('I', 'near', 'LOD 0 model for %s: %d meshes -> %s (%d KB)%s', cfg, st.meshes, path, math.floor(#text / 1024),
+    #lost > 0 and (', not found: ' .. table.concat(lost, ', ')) or '')
+end
+
+-- Every frame: start a build for the first pool config of the simplified model that has none yet, and step the
+-- running one. Sets e.nearShape on the pool entries whose config is done.
+function M.update(pool)
+  if job then
+    local ok, err = coroutine.resume(job.co)
+    if not ok then fail(job.cfg, 'error: ' .. tostring(err)); job = nil
+    elseif coroutine.status(job.co) == 'dead' then
+      if M.done[job.cfg] == nil then M.done[job.cfg] = false end
+      job = nil
+    end
+  end
+  for _, e in ipairs(pool or {}) do
+    if e.model == config.SIMPLE_MODEL and e.config and e.vid then
+      local d = M.done[e.config]
+      if d then e.nearShape = d
+      elseif d == nil and not job then
+        job = { cfg = e.config, co = coroutine.create(function() buildJob(e.config, e.vid) end) }
+      end
+    end
+  end
+end
+
+function M.busy() return job ~= nil end
+
+-- a new level: the files stay (cache), the session state goes
+function M.reset()
+  job = nil
+  M.done, M.why, indexCache = {}, {}, {}
+end
+
+return M

@@ -92,7 +92,7 @@ local GREEN, RED, YELLOW, GREY = { 0.3, 1, 0.4 }, { 1, 0.35, 0.3 }, { 1, 0.9, 0.
 
 -- ------------------------------------------------------------------ tabs
 local function tierCounts(S)
-  local n = { real = 0, puppet = 0, micro = 0 }
+  local n = { real = 0, near = 0, puppet = 0, micro = 0 }
   if S.W then
     for _, id in ipairs(S.W.cor.order) do
       for _, c in ipairs(S.W.mic[id].cars) do if n[c.tier] then n[c.tier] = n[c.tier] + 1 end end
@@ -116,8 +116,10 @@ local function overview(S, main)
         or 'OFF the corridor',
       real.taken and ('pool ' .. #real.pool) or 'traffic not taken over'))
     local L = config.LOD
-    txt(string.format('Cars: %s %d   %s %d (budget %d, farthest %.0f m)   %s drawn %d%s   %s (not drawn) %d',
-      L.real, n.real, L.puppet, n.puppet, config.puppetBudget(), S.T.puppetFarthest or 0, L.impostor, impostors.stats.drawn,
+    txt(string.format('Cars: %s %d   %s %d (cap %d)   %s %d (budget %d, farthest %.0f m)   %s drawn %d%s   '
+      .. '%s (not drawn) %d',
+      L.real, n.real, L.near, n.near, config.nearBudget(), L.puppet, n.puppet, config.puppetBudget(),
+      S.T.puppetFarthest or 0, L.impostor, impostors.stats.drawn,
       impostors.stats.capped and ' (capped)' or '', L.micro, n.micro))
     -- each LOD: cap, live range (the count fills nearest first, so the range shrinks in heavy traffic), max range
     local st = main.uiState()
@@ -457,9 +459,10 @@ local function microTab(S)
   end
 end
 
-local ISOLATE_LABEL = { none = 'none', real = 'LOD Soft Body', puppets = 'LOD 1', impostors = 'LOD 2', macro = 'LOD 4' }
-local OVERLAY_LABEL = { tiers = 'LOD colours (green Soft Body, blue LOD 1, grey LOD 3)' }
-local CHOICES = { isolate = { 'none', 'real', 'puppets', 'impostors', 'macro' }, takeoverMode = { 'remove', 'protect' },
+local ISOLATE_LABEL = { none = 'none', real = 'LOD Soft Body', near = 'LOD 0', puppets = 'LOD 1', impostors = 'LOD 2',
+  macro = 'LOD 4' }
+local OVERLAY_LABEL = { tiers = 'LOD colours (green Soft Body, cyan LOD 0, blue LOD 1, grey LOD 3)' }
+local CHOICES = { isolate = { 'none', 'real', 'near', 'puppets', 'impostors', 'macro' }, takeoverMode = { 'remove', 'protect' },
   realDrive = { 'path', 'pathNoAvoid', 'traffic' } }
 
 local function configTab(main)

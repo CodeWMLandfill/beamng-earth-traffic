@@ -65,6 +65,7 @@ function M.readInfo(veh)
     info.style, info.type = str(m['Body Style']), str(m.Type)
     local pc = veh.partConfig
     local cfg = type(pc) == 'string' and pc:match('([^/]+)%.pc$')
+    info.config = cfg
     local c = cfg and md.configs and md.configs[cfg]
     if c then info.style, info.type = str(c['Body Style']) or info.style, str(c.Type) or info.type end
   end)
@@ -87,6 +88,7 @@ local function classify(e, veh, hint)
   e.height, e.width = k.height, k.width
   e.len = e.len or k.len
   e.color, e.style = info.color, info.style
+  e.config = info.config or (hint and hint.config) or e.config
 end
 
 local function take(id)
@@ -168,7 +170,7 @@ function M.adopt(id, opts)
   else
     e.len = world.vehLength(veh)
   end
-  classify(e, veh, { variant = opts.variant, semi = opts.trailer ~= nil })
+  classify(e, veh, { variant = opts.variant, semi = opts.trailer ~= nil, config = opts.config })
   M.pool[#M.pool + 1] = e
   M.byVid[id] = e
   ensureVE(veh)
@@ -365,6 +367,7 @@ end
 -- car.promoteForced (set by tiers): the player is about to touch it, so any free stand-in will do.
 function M.bind(car, cw, poseOf)
   local pick, cost
+  if car.tier ~= 'real' then car.tierBefore = car.tier end     -- for the swap record: LOD 0 or LOD 1 before
   if config.t.matchCars then
     local why
     pick, cost, why = match.best(car, M.pool, car.promoteForced)
@@ -499,7 +502,8 @@ function M.finishBind(e)
   M.route(e, cw, true)
   recordSwap({ dir = 'in', vid = e.vid, car = car.id, v = speed, s = car.s, lane = car.lane, ms = e.bindMs, x = x, y = y, z = g,
     wait = now() - (e.t0 or now()), slow = e.t0 and now() - e.t0 > 0.02 or false,
-    from = before and before.name, to = e.variant and e.variant.name, cost = e.matchCost, forced = car.promoteForced })
+    from = before and before.name, to = e.variant and e.variant.name, cost = e.matchCost, forced = car.promoteForced,
+    tier = car.tierBefore, nearCfg = car.near and car.near.config, cfg = e.config })
   if M.onBound then M.onBound(car, e) end
   return true
 end

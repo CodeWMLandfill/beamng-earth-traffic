@@ -120,6 +120,11 @@ function M.cost(c, e)
   end
   k = k + v.matchColourWeight * colourDist(c.color, e.color)
   if e.lastCar == c.id then k = k - v.matchRepeatBonus end    -- the same stand-in as last time
+  -- LOD 0 (0.8): the soft body of exactly the simplified model and config the car is drawn with
+  local near = c.near
+  if near and near.config and e.config == near.config and (not near.model or e.model == near.model) then
+    k = k - (v.matchNearBonus or 0)
+  end
   return k
 end
 

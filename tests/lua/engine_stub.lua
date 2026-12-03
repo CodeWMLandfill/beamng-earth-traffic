@@ -52,10 +52,28 @@ RESET_PHYSICS = 1
 
 log = function(lvl, tag, msg) if lvl == 'E' then print('LOG E', tag, msg) end end
 jsonWriteFile = function(path, t) E.calls.jsonWrite = (E.calls.jsonWrite or 0) + 1; return true end
-jsonReadFile = function(path) return nil end
+-- a virtual file system for the game's files the mod reads (E.files: path -> string, or table for json / .pc) and
+-- what it writes (writeFile)
+E.files = {}
+jsonReadFile = function(path) local f = E.files[path]; return type(f) == 'table' and f or nil end
+readFile = function(path) local f = E.files[path]; return type(f) == 'string' and f or nil end
+writeFile = function(path, data) E.files[path] = data; E.calls.writeFile = (E.calls.writeFile or 0) + 1; return true end
 FS = {
-  fileExists = function(_, p) for _, x in ipairs(E.shots or {}) do if x == p then return true end end return false end,
-  findFiles = function() return {} end, directoryCreate = function() end,
+  fileExists = function(_, p)
+    if E.files[p] ~= nil then return true end
+    for _, x in ipairs(E.shots or {}) do if x == p then return true end end
+    return false
+  end,
+  findFiles = function(_, dir, pattern)
+    local ext = pattern:match('%*(%..+)$') or ''
+    local out = {}
+    for path in pairs(E.files) do
+      if path:sub(1, #dir) == dir and not path:sub(#dir + 1):find('/') and path:sub(-#ext) == ext then out[#out + 1] = path end
+    end
+    table.sort(out)
+    return out
+  end,
+  directoryCreate = function() end,
   getUserPath = function() return '/tmp/hwtraffic_test_user/' end,
 }
 loadJsonMaterialsFile = function() end
@@ -138,6 +156,12 @@ function Obj:getID() return self.id end
 function Obj:getPosition() return self.pos and vec3(self.pos) or vec3(0, 0, 0) end
 function Obj:getCount() local n = 0; for _ in pairs(E.objects) do n = n + 1 end; return n end
 function Obj:getWorldBox() return { getExtents = function() return vec3(4, 2, 1.5) end } end
+-- a LOD 0 model built by nearbuild: a 4.6 x 1.9 x 1.4 m car facing -Y, its box centre 0.1 m behind the origin
+function Obj:getObjBox()
+  local sh = self.fields.shapeName or ''
+  if E.badShapes and E.badShapes[sh] then return { minExtents = vec3(0, 0, 0), maxExtents = vec3(0, 0, 0) } end
+  return { minExtents = vec3(-0.95, -2.2, 0), maxExtents = vec3(0.95, 2.4, 1.4) }
+end
 function Obj:setScale(s) self.scale = s end
 scenetree = {
   findObject = function(name) return E.named and E.named[name] end,
@@ -235,18 +259,34 @@ core_vehicles = {
   getModel = function(name)
     local m = E.models[name]
     if not m then return {} end
-    return { model = { ['Body Style'] = m.style, Type = m.type or 'Car' }, configs = {} }
+    local configs = {}
+    for k, c in pairs(m.configs or {}) do configs[k] = { ['Body Style'] = c.style } end
+    return { model = { ['Body Style'] = m.style, Type = m.type or 'Car' }, configs = configs }
   end,
   spawnNewVehicle = function(name, opt)
     local m = E.models[name]
     if not m then return nil end
     local v = E.newVehicle(opt.pos or vec3(0, 0, 0), vec3(0, 1, 0), 0)
     v.model, v.half = name, m.half
+    if opt.config then
+      v.partConfig = opt.config
+      local cfg = opt.config:match('([^/]+)%.pc$')
+      local c = m.configs and m.configs[cfg]
+      if c and c.half then v.half = c.half end
+    end
     E.calls.spawn = (E.calls.spawn or 0) + 1
     return v
   end,
 }
 be.enterVehicle = function(_, _, veh) E.player = veh end
+-- the game's vehicle data per spawned vehicle (flexbodies, props, nodes): E.vdataFor(veh) builds it (tests)
+core_vehicle_manager = {
+  getVehicleData = function(vid)
+    local v = E.vehicles[vid]
+    if not v or not E.vdataFor then return nil end
+    return { vdata = E.vdataFor(v) }
+  end,
+}
 
 -- the game's pause menu registry (lua/ge/extensions/ui/pause/actions.lua in 0.40.6), shapes as there
 E.pauseTabs, E.pauseButtons = {}, {}

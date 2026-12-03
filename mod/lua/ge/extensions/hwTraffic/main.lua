@@ -12,6 +12,8 @@ local cars = require('hwTraffic/cars')
 local tiers = require('hwTraffic/tiers')
 local real = require('hwTraffic/real')
 local puppets = require('hwTraffic/puppets')
+local nearmodels = require('hwTraffic/nearmodels')
+local nearbuild = require('hwTraffic/nearbuild')
 local impostors = require('hwTraffic/impostors')
 local recorder = require('hwTraffic/recorder')
 local scenarios = require('hwTraffic/scenarios')
@@ -30,7 +32,7 @@ M.dependencies = { 'ui_imgui' }
 local S = {
   cor = nil, W = nil, T = tiers.new(), player = nil, playerCw = nil, playerLat = 0, onCorridor = false,
   status = 'no corridor loaded', frame = 0, lastFrameT = nil, frameMs = 0, alive = true,
-  puppetSet = {}, puppetT = 0, steerAcc = 0, night = false, autoTried = 0, calibT = 0, msgs = {},
+  puppetSet = {}, nearSet = {}, lod1Set = {}, puppetT = 0, steerAcc = 0, night = false, autoTried = 0, calibT = 0, msgs = {},
   motion = motion.new(), playerMotion = { lat = 0, vs = 0, vl = 0, omega = 0, omegaT = 0, headSign = 1 },
 }
 M.S = S
@@ -47,6 +49,8 @@ local function onRemove(car, why)
   car.removed = true
   if car.vid then real.unbind(car) end
   puppets.release(car)
+  nearmodels.release(car)
+  S.nearSet[car] = nil
   if S.T.real[car] then tiers.onDemoted(S.T, car, world.now()) end
 end
 
@@ -192,7 +196,8 @@ function M.unloadCorridor()
     end
   end
   puppets.clear()
-  S.cor, S.W, S.T, S.player, S.puppetSet = nil, nil, tiers.new(), nil, {}
+  nearmodels.clear()
+  S.cor, S.W, S.T, S.player, S.puppetSet, S.nearSet, S.lod1Set = nil, nil, tiers.new(), nil, {}, {}, {}
   msg('corridor unloaded')
 end
 
@@ -384,8 +389,15 @@ local function stepTiers(cam, now)
   for _, c in ipairs(T.demote) do
     if c.vid then real.unbind(c) end
     tiers.onDemoted(T, c, now)
-    c.tier = 'puppet'               -- shown as a puppet in this same frame (no gap)
+    -- shown in this same frame (no gap): as LOD 0, the same simplified model as the soft body, when one is ready
     S.puppetSet[c] = true
+    if nearmodels.canDraw(c) then
+      c.tier = 'near'
+      S.nearSet[c] = true
+    else
+      c.tier = 'puppet'
+      S.lod1Set[c] = true
+    end
   end
   for _, c in ipairs(T.promote) do
     local ms = msOf(c)
@@ -397,7 +409,8 @@ end
 real.onBound = function(car)
   tiers.onPromoted(S.T, car, world.now())
   puppets.release(car)
-  S.puppetSet[car] = nil
+  nearmodels.release(car)
+  S.puppetSet[car], S.nearSet[car], S.lod1Set[car] = nil, nil, nil
   diag.event('tier', { car = car.id, to = 'real', reach = car.reachT, s = car.s })
 end
 -- a swapped-in car that kept slewing off the road (real.lua swap yaw guard): back to a puppet in its lane
@@ -405,7 +418,7 @@ real.onSwapFailed = function(car)
   real.unbind(car)
   tiers.onDemoted(S.T, car, world.now())
   car.tier = 'puppet'
-  S.puppetSet[car] = true
+  S.puppetSet[car], S.lod1Set[car] = true, true
   diag.event('tier', { car = car.id, to = 'puppet', why = 'swap yaw', s = car.s })
 end
 real.onBindFailed = function(car, err)
@@ -428,23 +441,29 @@ local function stepPuppets(cam, dt)
       end
     end
     local set = tiers.updatePuppets(S.T, { all = list, cam = cam, player = { cw = S.playerCw } })
-    -- recently demoted cars stay puppets for at least 2 s (no blink at the swap)
+    -- LOD 0: the nearest of them get the game's simplified traffic model (the soft body's own look)
+    -- (not during a top-down capture: every car is LOD 1 there)
+    local near = tiers.updateNear(S.T, function(c) return not capture.running() and nearmodels.canDraw(c) end)
+    -- recently demoted cars stay drawn for at least 2 s, in the LOD they had (no blink at the swap)
     local now = world.now()
     for c in pairs(S.puppetSet) do
-      if c.demotedAt and now - c.demotedAt < 2 and not c.removed and c.tier ~= 'real' then set[c] = true end
-    end
-    for _, id in ipairs(S.cor.order) do
-      for _, c in ipairs(S.W.mic[id].cars) do
-        if c.tier ~= 'real' and c.tier ~= 'player' then c.tier = set[c] and 'puppet' or 'micro' end
+      if c.demotedAt and now - c.demotedAt < 2 and not c.removed and c.tier ~= 'real' then
+        set[c] = true
+        if S.nearSet[c] and nearmodels.canDraw(c) then near[c] = true end
       end
     end
-    S.puppetSet = set
+    local lod1 = {}
+    for c in pairs(set) do if not near[c] then lod1[c] = true end end
+    for _, id in ipairs(S.cor.order) do
+      for _, c in ipairs(S.W.mic[id].cars) do
+        if c.tier ~= 'real' and c.tier ~= 'player' then c.tier = near[c] and 'near' or set[c] and 'puppet' or 'micro' end
+      end
+    end
+    S.puppetSet, S.nearSet, S.lod1Set = set, near, lod1
   end
-  if config.t.isolate == 'none' or config.t.isolate == 'puppets' then
-    puppets.update(S.puppetSet, poseOf, cam, S.night, S.frame, cwOf)
-  else
-    puppets.update({}, poseOf, cam, S.night, S.frame, cwOf)
-  end
+  local iso = config.t.isolate
+  puppets.update((iso == 'none' or iso == 'puppets') and S.lod1Set or {}, poseOf, cam, S.night, S.frame, cwOf)
+  nearmodels.update((iso == 'none' or iso == 'near') and S.nearSet or {}, poseOf, cam, S.night, S.frame, cwOf)
 end
 
 local overlays, debugui, probes
@@ -486,6 +505,8 @@ local function update(dtReal, dtSim)
       end
     end
     real.update((S.onCorridor and real.taken) and config.v.standby or 0, S.T.candidates)
+    if config.t.nearTier then nearbuild.update(real.pool) end
+    nearmodels.checkMaterials(real.pool)
   end)
   if not tg.freezeTiers then diag.run('tiers', stepTiers, cam, now) end
   diag.run('puppets', stepPuppets, cam, dtReal)
@@ -571,6 +592,8 @@ local function teardown()
   pcall(M.releaseTraffic)
   pcall(fleet.reset)
   pcall(puppets.clear)
+  pcall(nearmodels.reset)
+  pcall(nearbuild.reset)
   pcall(function() require('hwTraffic/lineup').clear() end)
   world.flush()
 end
@@ -592,6 +615,7 @@ function M.setEnabled(on)
   if not on then
     teardown()
     S.cor, S.W, S.T, S.player, S.puppetSet, S.playerCw, S.onCorridor = nil, nil, tiers.new(), nil, {}, nil, false
+    S.nearSet, S.lod1Set = {}, {}
   end
   config.modEnabled = on
   S.autoTried, S.usFollowT, S.usOffT = 0, nil, nil
@@ -646,6 +670,9 @@ local UI_SETTINGS = {
   showUI = { 't', 'showUI', 'bool' },
   showOverlays = { 't', 'showOverlays', 'bool' },
   matchCars = { 't', 'matchCars', 'bool' },
+  nearTier = { 't', 'nearTier', 'bool' },
+  nearCap = { 'v', 'nearCap', 'int', 0, 40, preset = true },
+  nearRange_m = { 'v', 'nearRange_m', 'num', 60, 300 },
   ownPool = { 't', 'ownPool', 'bool' },
   autoTakeover = { 't', 'autoTakeover', 'bool' },
 }
@@ -653,7 +680,7 @@ function M.uiState()
   local kinds = {}
   for name, r in pairs(fleet.summary()) do kinds[#kinds + 1] = { name = name, total = r.total, free = r.free } end
   table.sort(kinds, function(a, b) return a.name < b.name end)
-  local n = { real = 0, puppet = 0, micro = 0 }
+  local n = { real = 0, near = 0, puppet = 0, micro = 0 }
   if S.W then
     for _, id in ipairs(S.W.cor.order) do
       for _, c in ipairs(S.W.mic[id].cars) do if n[c.tier] then n[c.tier] = n[c.tier] + 1 end end
@@ -668,6 +695,8 @@ function M.uiState()
   local v = config.v
   local lods = {
     { name = config.LOD.real, cap = v.realSlots, now = n.real, range = v.candidateRange_m, maxRange = v.candidateRange_m },
+    { name = config.LOD.near, cap = config.nearBudget(), now = n.near, range = S.T.nearFarthest or 0,
+      maxRange = v.nearRange_m },
     { name = config.LOD.puppet, cap = config.puppetBudget(), now = n.puppet, range = S.T.puppetFarthest or 0,
       maxRange = v.puppetRange_m },
     { name = config.LOD.impostor, cap = config.impostorBudget(), now = imp.drawn or 0, range = imp.range or 0,
@@ -679,7 +708,10 @@ function M.uiState()
     lods = lods,
     version = config.VERSION, enabled = config.modEnabled and true or false, status = S.status,
     onCorridor = S.onCorridor and true or false, corridor = S.cor and S.cor.name or nil,
-    cars = { real = n.real, puppets = n.puppet },
+    cars = { real = n.real, near = n.near, puppets = n.puppet },
+    near = { on = config.t.nearTier and true or false, built = nearbuild.stats.built + nearbuild.stats.cached,
+      failed = nearbuild.stats.failed, objects = nearmodels.stats.objects, bad = nearmodels.stats.bad,
+      ready = nearmodels.materialsOk },
     pool = { state = fleet.state, total = #real.pool, kinds = kinds, spawned = fleet.stats.spawned,
       failed = fleet.stats.failed, missing = missing },
     preset = config.preset, presets = { 'Low', 'Medium', 'High' }, values = vals,

@@ -10,7 +10,7 @@ read_globals = {
   -- used by the dev test harness (mod_dev/, tools/harness)
   'extensions', 'shutdown', 'TorqueScriptLua',
   -- used by the feedback button (hwTraffic/feedback.lua)
-  'core_levels', 'getMissionFilename', 'readFile', 'openWebBrowser', 'beamng_version', 'beamng_versionb',
+  'core_levels', 'getMissionFilename', 'readFile', 'writeFile', 'core_vehicle_manager', 'openWebBrowser', 'beamng_version', 'beamng_versionb',
   -- vehicle Lua
   'obj', 'v', 'wheels', 'electrics', 'input', 'controller', 'powertrain', 'ai', 'physicsFPS', 'FILTER_DIRECT',
 }
@@ -18,4 +18,5 @@ globals = { 'os' }
 files['tests/lua'] = { globals = { 'T', 'HW_ROOT', 'vec3', 'quat', 'quatFromDir', 'float3', 'ColorF', 'ColorI', 'String',
   'Point2F', 'hptimer', 'log', 'jsonWriteFile', 'jsonReadFile', 'FS', 'loadJsonMaterialsFile', 'getObjectByID',
   'getPlayerVehicle', 'be', 'createObject', 'scenetree', 'debugDrawer', 'core_camera', 'core_environment', 'map',
-  'gameplay_traffic', 'ui_imgui', 'RESET_PHYSICS', '__E', 'core_vehicles', 'ui_pause_actions', 'commands', 'createScreenshot' } }
+  'gameplay_traffic', 'ui_imgui', 'RESET_PHYSICS', '__E', 'core_vehicles', 'ui_pause_actions', 'commands', 'createScreenshot',
+  'readFile', 'writeFile', 'core_vehicle_manager' } }
