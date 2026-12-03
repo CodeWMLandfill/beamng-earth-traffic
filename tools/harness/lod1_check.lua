@@ -9,7 +9,8 @@
 --     in the edge collapse and fits the rest; run 20261203 had up to -23 cm) and origin
 --     within 5 cm (dCx, dCy, dMinZ: an offset frame is exactly what pops at the swap, since LOD 1 is placed with
 --     LOD 0's box). Rows with measured = false (no object made yet) are "not measured", not failures.
---   3 tiers: the suite samples this check several times; max farShown > 0 over the samples, no module errors
+--   3 tiers: the suite samples this check several times; max farShown > 0 over the samples, no module errors;
+--     farClose == 0 (0.9.2: no LOD 1 made from LOD 0 within lod1MinDist_m x 0.85 = 34 m of the camera)
 --   4 standIns empty (no grey stand-in .json the game wrote next to our files: the LOD 1 files use the game's own
 --     materials by name, like LOD 0)
 --   5 placement: each shown LOD 1 object's world box centre within 0.5 m of its car, bottom within +-0.3 m of the road
@@ -77,7 +78,13 @@ try('tiers', function()
     for _, c in ipairs(S.W.mic[id].cars) do if n[c.tier] then n[c.tier] = n[c.tier] + 1 end end
   end
   local far, lookalike = 0, 0
-  for _ in pairs(S.farSet or {}) do far = far + 1 end
+  local farClose, nearestFar = 0, nil
+  for c in pairs(S.farSet or {}) do
+    far = far + 1
+    if c.camD and c.camD < 34 then farClose = farClose + 1 end
+    if c.camD and (not nearestFar or c.camD < nearestFar) then nearestFar = c.camD end
+  end
+  n.farClose, n.nearestFar = farClose, nearestFar
   for _ in pairs(S.lod1Set or {}) do lookalike = lookalike + 1 end
   n.lod1FromNear, n.lod1Lookalike = far, lookalike
   n.farShown, n.nearShown = nm.stats.farShown, nm.stats.shown

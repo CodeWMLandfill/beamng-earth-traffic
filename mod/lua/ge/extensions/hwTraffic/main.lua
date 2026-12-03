@@ -25,6 +25,7 @@ local motion = require('hwTraffic/motion')
 local fleet = require('hwTraffic/fleet')
 local pausetab = require('hwTraffic/pausetab')
 local stream = require('hwTraffic/stream')
+local navgap = require('hwTraffic/navgap')
 
 local M = {}
 M.dependencies = { 'ui_imgui' }
@@ -55,13 +56,19 @@ local function onRemove(car, why)
   if S.T.real[car] then tiers.onDemoted(S.T, car, world.now()) end
 end
 
-local function startModel(cor)
+local function newModel(cor)
+  return model.new(cor, { hour = world.todHour(), dayType = world.dayType(), seed = config.seed or (os.time() % 100000) })
+end
+
+-- W, wm: a model already built and warmed (the soft load below)
+local function startModel(cor, W, wm)
   S.cor = cor
   ground.reset()
+  navgap.reset()
   S.groundSeed = {}
   local hour = world.todHour()
-  S.W = model.new(cor, { hour = hour, dayType = world.dayType(), seed = config.seed or (os.time() % 100000) })
-  local wm = model.warmStart(S.W)
+  S.W = W or newModel(cor)
+  wm = wm or model.warmStart(S.W)
   S.T = tiers.new()
   S.player = cars.newPinned('player', 4.6)
   S.streamJob = nil
@@ -98,6 +105,60 @@ function M.loadUS(quiet)
   if S.W then M.unloadCorridor() end
   startModel(cor)
   return true
+end
+
+-- Soft load (owner 2026-12-03: "I went up an on ramp and it slowed the game way down for a few seconds while it
+-- loaded in the traffic data"). The automatic loads (first load, another motorway, a long jump) read the data files
+-- one a frame and warm the new model in slices of usLoadBudget_ms a frame, in a coroutine; the old road keeps
+-- running until the new one is ready, then they swap in one frame. M.loadUS stays the at-once load (menus, tests).
+local function sameStretch(a, b)
+  return a and b and a.chain == b.chain and math.abs(a.s1 - b.s1) < 1000 and math.abs(a.s0 - b.s0) < 1000
+end
+
+function M.loadUSSoft()
+  if S.usJob then return true end
+  local job = { t0 = world.now(), ms = 0, frames = 0 }
+  job.co = coroutine.create(function()
+    local cor, err = corridorLoad.loadUS()
+    if not cor then job.err = err; return end
+    if sameStretch(S.cor and S.cor.us, cor.us) then return end
+    coroutine.yield()
+    local W = newModel(cor)
+    coroutine.yield()
+    W.warmYield = job.yieldIfLate
+    local wm = model.warmStart(W)
+    W.warmYield = nil
+    job.cor, job.W, job.wm = cor, W, wm
+  end)
+  S.usJob = job
+  return true
+end
+
+local function stepUSSoft()
+  local job = S.usJob
+  if not job then return end
+  local t0 = os.clock()
+  job.deadline = t0 + config.v.usLoadBudget_ms / 1000
+  job.yieldIfLate = job.yieldIfLate or function() if os.clock() > job.deadline then coroutine.yield() end end
+  corridorLoad.readYield = coroutine.yield
+  local ok, err = coroutine.resume(job.co)
+  corridorLoad.readYield = nil
+  job.ms, job.frames = job.ms + (os.clock() - t0) * 1000, job.frames + 1
+  if ok and coroutine.status(job.co) ~= 'dead' then
+    if world.now() - job.t0 < 60 then return end
+    err = 'took over 60 s'
+  end
+  S.usJob = nil
+  if not ok or err then
+    S.usWhy = tostring(err)
+    diag.log('W', 'corridor', 'soft load failed: %s', tostring(err))
+    return
+  end
+  S.usWhy = job.err
+  if not job.cor then return end
+  if S.W then M.unloadCorridor() end
+  startModel(job.cor, job.W, job.wm)
+  diag.log('I', 'corridor', 'soft load: %.0f ms over %d frames (%.1f s)', job.ms, job.frames, world.now() - job.t0)
 end
 
 -- Moves the corridor on by one chunk (stream.lua) with everything on it carried over. The outside fix-ups for each
@@ -137,6 +198,8 @@ end
 -- A jump further than usStreamMax_m, or a move that fails, reloads the whole corridor as before. Off the corridor
 -- for 8 s (another motorway): loads the road the player is on.
 local function followUS(now)
+  stepUSSoft()
+  if S.usJob then return end
   if not (config.t.usFollow and S.cor and S.cor.us and S.W) then return end
   local v = config.v
   if S.onCorridor and S.playerCw then
@@ -150,14 +213,14 @@ local function followUS(now)
     local s0, s1 = stream.target(S.cor.us, cP, dir)
     if s0 then
       S.streamJob = nil
-      if math.abs(s0 - S.cor.us.s0) > v.usStreamMax_m then stream.stats.reloads = stream.stats.reloads + 1; M.loadUS(true); return end
+      if math.abs(s0 - S.cor.us.s0) > v.usStreamMax_m then stream.stats.reloads = stream.stats.reloads + 1; M.loadUSSoft(); return end
       if not (job and job.s0 == s0 and job.s1 == s1) then job = stream.prepare(S.cor, S.W, s0, s1) end
       local ok, why = false, 'no plan'
       if job then ok, why = moveCorridor(job) end
       if not ok then
         diag.log('W', 'corridor', 'could not move the corridor on (%s): reloading it', tostring(why))
         stream.stats.reloads = stream.stats.reloads + 1
-        M.loadUS(true)
+        M.loadUSSoft()
       end
       return
     end
@@ -172,14 +235,14 @@ local function followUS(now)
     local cw = S.cor.cways[S.playerCw]
     local spec = cw.spec and cw.spec.chain
     if cw.line.length - S.player.s < v.usFollowMargin_m and spec and spec.s1 < spec.length - 200 and spec.id == S.cor.us.chain then
-      M.loadUS(true)
+      M.loadUSSoft()
     end
   else
     S.streamJob = nil
     if now - (S.usFollowT or 0) < 2 then return end
     S.usFollowT = now
     S.usOffT = S.usOffT or now
-    if now - S.usOffT > 8 then S.usOffT = now; M.loadUS(true) end
+    if now - S.usOffT > 8 then S.usOffT = now; M.loadUSSoft() end
   end
 end
 
@@ -338,7 +401,9 @@ local function windowCentres(cam)
       env.centre[id], env.playerS[id] = S.player.s, S.player.s
     else
       local s, lat = geo.project(cw.line, px, py)
-      if s and math.abs(lat) < 400 then env.centre[id] = s end
+      -- up to the farthest pairing usdata makes (OPP_M, 600 m): beyond 400 m the other carriageway had no model
+      -- cars at all, only LOD 2 from the macro model
+      if s and math.abs(lat) < 650 then env.centre[id] = s end
     end
   end
   -- spawning: never pop a ramp car into view within 150 m of the camera
@@ -378,6 +443,24 @@ local function stepGround(now)
       if budget <= 0 then break end
     end
   end
+  -- gaps in the game's road graph along each carriageway (navgap.lua): a few checks a frame round the player
+  for _, id in ipairs(S.cor.order) do
+    local s = env.centre[id]
+    if s then navgap.update(S.cor.cways[id], s, 3) end
+  end
+  -- far heights for LOD 2 (ground.updateFar): a few rays a frame out to the LOD 2 range
+  if now - (S.farT or -1) < 0.1 then return end
+  S.farT = now
+  local farBudget = 6
+  local cam = world.camera()
+  for _, id in ipairs(S.cor.order) do
+    local cw = S.cor.cways[id]
+    local sc = geo.project(cw.line, cam.x, cam.y)
+    if sc and farBudget > 0 then
+      farBudget = farBudget - ground.updateFar(cw, sc, math.max(config.v.impostorRangeDay_m, config.v.impostorRangeNight_m),
+        now, farBudget)
+    end
+  end
 end
 
 -- ------------------------------------------------------------------ the frame
@@ -385,6 +468,7 @@ local function stepTiers(cam, now)
   local T = S.T
   local standby, parked = real.free()
   local ctx = { now = now, cam = cam, lists = S.W.mic, posOf = function(c) return poseOf(c) end,
+    gapNear = function(c, ahead) local ms = msOf(c); return ms and navgap.first(ms.cw, c.s - 30, c.s + ahead) end,
     freeSlots = standby + parked,
     player = S.onCorridor and { car = S.player, cw = S.playerCw, x = S.playerX, y = S.playerY, dx = S.playerDx,
       dy = S.playerDy, onCorridor = true, lat = S.playerMotion.lat, vs = S.playerMotion.vs, vl = S.playerMotion.vl,
@@ -394,6 +478,8 @@ local function stepTiers(cam, now)
   for _, c in ipairs(T.demote) do
     if c.vid then fade.vehicleDone(c.vid); real.unbind(c) end
     tiers.onDemoted(T, c, now)
+    diag.event('tier', { car = c.id, to = 'model', why = c.demWhy, reach = c.reachT, s = c.s })
+    c.demWhy = nil
     -- shown in this same frame (no gap): as LOD 0, the same simplified model as the soft body, when one is ready.
     -- At full strength at once (fadeSkip): the soft body is gone this frame (demotions wait for a hidden moment).
     S.puppetSet[c] = true
@@ -405,7 +491,8 @@ local function stepTiers(cam, now)
       S.nearSet[c] = true
     else
       c.tier = 'puppet'
-      if nearmodels.canDrawFar(c) then S.farSet[c] = true else S.lod1Set[c] = true end
+      -- a soft body is near the player: the lookalike, not the LOD 1 made from LOD 0 (lod1MinDist_m)
+      S.lod1Set[c] = true
     end
   end
   for _, c in ipairs(T.promote) do
@@ -434,7 +521,7 @@ real.onSwapFailed = function(car)
   car.tier = 'puppet'
   car.fadeSkip = true
   S.puppetSet[car] = true
-  if nearmodels.canDrawFar(car) then S.farSet[car] = true else S.lod1Set[car] = true end
+  S.lod1Set[car] = true           -- near the player: the lookalike (lod1MinDist_m)
   diag.event('tier', { car = car.id, to = 'puppet', why = 'swap yaw', s = car.s })
 end
 -- a car blocked by a real one fails its bind every frame until the way clears (Aidan's log, 2026-12-02: 30 lines a
@@ -484,7 +571,10 @@ local function stepPuppets(cam, dt)
     local capturing = capture.running()
     for c in pairs(set) do
       if not near[c] then
-        if not capturing and nearmodels.canDrawFar(c) then far[c] = true else lod1[c] = true end
+        -- not near the camera (a jam with every LOD 0 slot taken): the lookalike there (config.v.lod1MinDist_m)
+        local minD = (config.v.lod1MinDist_m or 40) * (S.farSet[c] and 0.85 or 1)
+        if not capturing and (c.camD or 1e9) >= minD and nearmodels.canDrawFar(c) then far[c] = true
+        else lod1[c] = true end
       end
     end
     -- LOD 2 (impostors) fades in for cars leaving LOD 1 and out for cars arriving, over the same time (fade.lua)
@@ -519,6 +609,7 @@ local function update(dtReal, dtSim)
   if world.rebasing() then return cam end
   local tg = config.t
   S.night = world.isNight(model.hour(S.W))
+  real.setNight(S.night)
   diag.run('player', locatePlayer)
   windowCentres(cam)
   diag.run('ground', stepGround, now)
@@ -546,19 +637,37 @@ local function update(dtReal, dtSim)
     if config.t.nearTier then nearbuild.update(real.pool) end
     nearmodels.checkMaterials(real.pool)
   end)
-  if not tg.freezeTiers then diag.run('tiers', stepTiers, cam, now) end
-  diag.run('puppets', stepPuppets, cam, dtReal)
-  if tg.isolate == 'none' or tg.isolate == 'impostors' then
-    diag.run('impostors', impostors.update, S.W, cam, S.playerCw, S.night, S.puppetSet, S.W.t)
-  end
-  recorder.update(S.W, S.T, dtSim, { frameMs = S.frameMs, ours = diag.frame.ours })
-  -- elevation calibration for packs (every 10 s near the player)
-  if S.cor.source == 'pack' and S.playerVeh and now - S.calibT > 10 then
+  -- elevation calibration for packs (US data too): the line heights are moved onto the ground under the player.
+  -- 0.8.2 (owner: "floating cars in the sky"; harness audit 2026-12-03: after a teleport Earth holds the player in
+  -- the air while the ground loads, and every model car was drawn at the uncalibrated line height, metres to km off).
+  -- Until the first calibration lands (ground under the player's wheels) no model car is drawn and none goes soft
+  -- body; it is tried every second until then, and the first one takes the whole offset (later ones half).
+  local cal = S.cor.source ~= 'pack' or S.cor.zCal
+  if S.cor.source == 'pack' and S.playerVeh and now - S.calibT > (cal and 10 or 1) then
     S.calibT = now
     local p = S.playerVeh:getPosition()
     local off = corridorLoad.calibrateZ(S.cor, p.x, p.y, p.z)
-    if off and math.abs(off) > 0.05 then diag.log('I', 'corridor', 'elevation offset %.2f m', off) end
+    if off then
+      if not S.cor.zCal then diag.log('I', 'corridor', 'heights calibrated on the ground (%.1f m)', S.cor.zOffset or 0) end
+      S.cor.zCal = true
+      if math.abs(off) > 0.05 and cal then diag.log('I', 'corridor', 'elevation offset %.2f m', off) end
+    end
+    cal = S.cor.zCal
   end
+  S.waitGround = not cal or nil
+  if cal then
+    if not tg.freezeTiers then diag.run('tiers', stepTiers, cam, now) end
+    diag.run('puppets', stepPuppets, cam, dtReal)
+    if tg.isolate == 'none' or tg.isolate == 'impostors' then
+      diag.run('impostors', impostors.update, S.W, cam, S.playerCw, S.night, S.puppetSet, S.W.t)
+    end
+  else
+    -- nothing drawn while the heights are unknown (the model runs on)
+    S.puppetSet, S.nearSet, S.lod1Set = {}, {}, {}
+    puppets.update({}, poseOf, cam, S.night, S.frame, cwOf)
+    nearmodels.update({}, poseOf, cam, S.night, S.frame, cwOf)
+  end
+  recorder.update(S.W, S.T, dtSim, { frameMs = S.frameMs, ours = diag.frame.ours })
   return cam
 end
 
@@ -569,7 +678,7 @@ local function tryAutoLoad()
   S.autoTried = now
   if not world.earthReady() then return end
   if config.t.autoLoadUS and corridorLoad.usAvailable() then
-    M.loadUS(true)   -- US data installed: only the road under the player (not on a motorway yet: try again in 3 s)
+    M.loadUSSoft()   -- US data installed: only the road under the player (not on a motorway yet: try again in 3 s)
     return
   end
   local packs = corridorLoad.listPacks()
@@ -598,8 +707,10 @@ function M.onUpdate(dtReal, dtSim, dtRaw)
   end
   local cam = update(dtReal or 0, dtSim or 0)
   diag.run('probes', probes.update, dtSim or 0, S)
-  if config.t.showOverlays then diag.run('debug', overlays.draw, S, cam) end
-  if config.t.showUI then diag.run('debug', debugui.draw, S, M) end
+  if config.t.debugMode then
+    if config.t.showOverlays then diag.run('debug', overlays.draw, S, cam) end
+    if config.t.showUI then diag.run('debug', debugui.draw, S, M) end
+  end
   diag.endFrame(S.frameMs, dtReal or 0)
   config.autoUpdate(t, S.frameMs, dtReal or 0)
   if S.frame % 60 == 0 then world.flush() end
@@ -609,8 +720,10 @@ end
 function M.onVehicleResetted(vid) real.onVehicleResetted(vid); if probes then probes.onReset(vid) end end
 function M.onVehicleDestroyed(vid) real.vehicleDestroyed(vid) end
 function M.onBeamNGEarthRebased(info)
-  if S.cor then corridorLoad.replace(S.cor) end
+  S.usJob = nil   -- a soft load in progress has the old game coordinates: start again
+  if S.cor then corridorLoad.replace(S.cor); S.cor.zCal = nil end
   ground.reset()
+  navgap.reset()
   S.groundSeed = {}
   S.calibT = 0
   diag.event('rebase', { lat = info and info.lat, lon = info and info.lon, purpose = info and info.purpose })
@@ -622,6 +735,10 @@ function M.onPlayerSteer(vid, val) S.steerIn = { vid = vid, val = tonumber(val) 
 function M.onCouple(vid, text)
   real.stats.couple = text
   diag.event('couple', { vid = vid, did = text })
+end
+function M.onCouplerInfo(vid, along, up, kind, tag)
+  real.onCouplerInfo(vid, along, up, kind, tag)
+  diag.event('coupler', { vid = vid, along = along, up = up, kind = kind, tag = tag })
 end
 function M.onAiReport(vid, tag, mode) if probes then probes.onAiReport(vid, tag, mode) end end
 
@@ -711,6 +828,7 @@ local UI_SETTINGS = {
   autoEnabled = { 'v', 'autoEnabled', 'bool' },
   autoTargetFrame_ms = { 'v', 'autoTargetFrame_ms', 'num', 6.9, 33.4 },
   matchMaxCost = { 'v', 'matchMaxCost', 'num', 1, 8 },
+  debugMode = { 't', 'debugMode', 'bool' },
   showUI = { 't', 'showUI', 'bool' },
   showOverlays = { 't', 'showOverlays', 'bool' },
   matchCars = { 't', 'matchCars', 'bool' },
@@ -798,7 +916,10 @@ function M.respawnPool()
 end
 
 -- console helpers
-function M.toggleUI() config.t.showUI = not config.t.showUI end
+function M.toggleUI()
+  local on = not (config.t.debugMode and config.t.showUI)
+  config.t.debugMode, config.t.showUI = on or config.t.debugMode, on
+end
 function M.status() return S.status end
 local function setTimeOfDay(h)
   pcall(function()

@@ -15,6 +15,7 @@ local geo = require('hwTraffic/geo')
 local ground = require('hwTraffic/ground')
 local match = require('hwTraffic/match')
 local paints = require('hwTraffic/paints')
+local navgap = require('hwTraffic/navgap')
 
 local M = {}
 
@@ -168,6 +169,9 @@ function M.adopt(id, opts)
     require('hwTraffic/cars').truckLen = e.len      -- new model semis are as long as the real one
     M.byTrailer[opts.trailer] = e
     pcall(function() tr:queueLuaCommand('extensions.load("hwTrafficVE")') end)
+    -- where the fifth wheel and the trailer's kingpin are (hwTrafficVE.couplerInfo -> M.onCouplerInfo); asked again
+    -- at each bind until both are known
+    M.askCouplers(e, veh, tr)
   else
     e.len = world.vehLength(veh)
   end
@@ -242,6 +246,8 @@ end
 -- (measured once per vehicle) plus SWAP_GAP, so the tyres land just on the road. 0.7.0-test: own-pool cars used a
 -- fixed 0.5 m and taken-over cars a ground ray measured while they drove, so cars dropped in from above the road.
 M.SWAP_GAP = 0.05
+M.HITCH_LIFT_M = 0.06
+M.RESCUE_SEEN_M = 400
 function M.clearOf(r, veh)
   if r.refClear == nil then r.refClear = world.vehRefClear(veh) or false end
   if r.refClear then return r.refClear + M.SWAP_GAP end
@@ -277,6 +283,45 @@ local function trailerDo(e, what)
     end
   end)
 end
+-- Headlights (0.8.2, owner: "soft-bodied cars need working headlights"): the AI on a path never switches them on.
+-- Low beams at night on every bound car (and its trailer), off by day; set at each bind and when night changes.
+M.night = false
+function M.applyLights(e, veh, force)
+  local want = M.night and 1 or 0
+  if not force and e.lightsState == want then return end
+  e.lightsState = want
+  local cmd = string.format('pcall(function() electrics.setLightsState(%d) end)', want)
+  pcall(function() veh:queueLuaCommand(cmd) end)
+  local tr = e.trailer and world.getObj(e.trailer.vid)
+  if tr then pcall(function() tr:queueLuaCommand(cmd) end) end
+end
+function M.setNight(night)
+  night = night and true or false
+  if night == M.night then return end
+  M.night = night
+  for _, e in ipairs(M.pool) do
+    if e.state == 'bound' then local veh = world.getObj(e.vid); if veh then M.applyLights(e, veh) end end
+  end
+end
+
+-- the hitch offsets (along the heading, from the vehicle position) of a semi's tractor and trailer
+function M.askCouplers(e, veh, tr)
+  if e.hitchAsked and now() - e.hitchAsked < 5 then return end
+  e.hitchAsked = now()
+  pcall(function()
+    local cmd = 'extensions.load("hwTrafficVE"); if hwTrafficVE and hwTrafficVE.couplerInfo then hwTrafficVE.couplerInfo() end'
+    if veh and not e.fifth then veh:queueLuaCommand(cmd) end
+    if tr and not e.trailer.kingpin then tr:queueLuaCommand(cmd) end
+  end)
+end
+function M.onCouplerInfo(vid, along, up, kind, tag)
+  if not along then return end
+  local e = M.byVid[vid]
+  if e and e.trailer then e.fifth = { along = along, up = up, tag = tag }; return end
+  local t = M.byTrailer[vid]
+  if t and t.trailer then t.trailer.kingpin = { along = along, up = up, tag = tag } end
+end
+
 local function couple(e, on)
   local veh = world.getObj(e.vid)
   if veh and e.trailer then
@@ -478,10 +523,21 @@ function M.finishBind(e)
     local tr = world.getObj(e.trailer.vid)
     if tr then
       local sR = car.s - e.len + e.trailer.len / 2
+      -- known hitch: the trailer's kingpin right on the tractor's fifth wheel (the tractor's position is at sT)
+      local fw, kp = e.fifth, e.trailer.kingpin
+      if fw and kp then sR = car.s - e.tractorLen / 2 + fw.along - kp.along
+      else M.askCouplers(e, veh, tr) end
       local rx, ry, rz, rdx, rdy = geo.sample(cw.line, sR, lat0)
       local zrp = ground.at(cw, sR)
       local zr = zrp and (ground.probe(rx, ry, zrp, 1.5, 1.5) or zrp) or world.groundZ(rx, ry, rz + 2) or rz
-      ok, err = pcall(M.teleVel, tr, vec3(rx, ry, zr), vec3(rdx, rdy, 0):normalized(), speed, M.clearOf(e.trailer, tr))
+      local clr = M.clearOf(e.trailer, tr)
+      if fw and kp and fw.up and kp.up then
+        -- the kingpin HITCH_LIFT_M over the fifth wheel (both measured from each vehicle's position), unless that
+        -- puts the trailer far from its own resting height (a bad measurement)
+        local zk = g + M.clearOf(e, veh) + fw.up - kp.up + M.HITCH_LIFT_M
+        if math.abs(zk - (zr + clr)) < 1.0 then zr, clr = zk, 0 end
+      end
+      ok, err = pcall(M.teleVel, tr, vec3(rx, ry, zr), vec3(rdx, rdy, 0):normalized(), speed, clr)
       couple(e, true)
     end
   end
@@ -494,6 +550,7 @@ function M.finishBind(e)
   end
   -- prime in the same frame: parking brake off, gear, wheels spun up to rolling speed (hwTrafficVE)
   M.prime(veh, speed)
+  M.applyLights(e, veh, true)
   e.state, e.car, e.since, e.routeT, e.lastSpeed = 'bound', car, now(), -1e9, nil
   e.w, e.trafficOn, e.routeKey = nil, nil, nil
   e.bindMs = t and t:stop() or nil
@@ -611,8 +668,13 @@ function M.route(e, cw, force)
   -- the road width of the line, near the sampled distance): v1 sometimes picked a ramp or the other carriageway,
   -- and the AI then crossed lanes to reach it (seen as weaving).
   local halfW = (micro.lanesSmooth(cw, car.s) * config.v.laneWidth_m) / 2 + 2.5
+  -- no waypoint at or past a gap in the game's road graph (navgap.lua): the AI would be sent round by another road.
+  -- tiers.lua hands a car to the model before it reaches one.
+  local gapS = navgap.first(cw, car.s, car.s + 760)
+  e.gapAhead = gapS
   for _, d in ipairs({ 150, 300, 450, 600, 750 }) do
     local s = math.min(cw.line.length - 5, car.s + d)
+    if gapS and s > gapS - 20 then break end
     local x, y, z = geo.sample(cw.line, s, 0)
     local zRoad = ground.at(cw, s) or z
     local ok, n1, n2 = pcall(map.findClosestRoad, vec3(x, y, zRoad + 1))
@@ -756,7 +818,25 @@ function M.updateBound(e, ms, by, steerNow)
     -- video: cars swung round 90 degrees right after the swap) is put back on its lane centre, heading along the
     -- road at the model speed, and primed again. At most swapYawRetries times; then it goes back to a puppet.
     local roadErr = math.deg(math.acos(math.max(-1, math.min(1, (hdx * dx + hdy * dy) / math.max(1e-6, math.sqrt(hdx * hdx + hdy * hdy))))))
+    -- 0.8.2 (owner: cars "randomly teleport back to their path, very jarring"): the rescue teleport is done only
+    -- where the player cannot see it. In view (within RESCUE_SEEN_M and inside the camera's field of view) the car
+    -- keeps driving and its route is planned again (the AI steers back); one that stays off the road is handed back
+    -- to the model by the usual demotion once it is out of view.
+    local seen = false
     if roadErr > config.v.swapYawLimit_deg and ck.frames > 1 then
+      local cam = world.camera()
+      local ex, ey, ez = c.x - cam.x, c.y - cam.y, c.z - cam.z
+      local d = math.sqrt(ex * ex + ey * ey + ez * ez)
+      seen = d < M.RESCUE_SEEN_M and (cam.fx == nil or d < 8 or
+        (ex * cam.fx + ey * cam.fy + ez * (cam.fz or 0)) / d > (cam.cosHalfFov or 0.5) - 0.15)
+      if seen and (not ck.seenT or now() - ck.seenT > 1) then
+        ck.seenT = now()
+        M.stats.rescueSkipped = (M.stats.rescueSkipped or 0) + 1
+        e.routeKey = nil
+        M.route(e, cw, true)
+      end
+    end
+    if roadErr > config.v.swapYawLimit_deg and ck.frames > 1 and not seen then
       ck.rescues = (ck.rescues or 0) + 1
       M.stats.swapYaw = (M.stats.swapYaw or 0) + 1
       diag.log('W', 'real', 'car %d slewed %.0f deg off the road %.2f s after the swap (rescue %d)', e.vid, roadErr,

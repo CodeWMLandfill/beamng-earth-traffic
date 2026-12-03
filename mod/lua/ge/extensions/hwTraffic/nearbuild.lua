@@ -57,6 +57,18 @@ end
 
 -- The parts of a configuration from its vehicle data: array of { mesh, matrix }. Pure. Skips damaged-state meshes
 -- (_dmg: shown only when broken) and props other than the wheel set (lamp glows, interior).
+-- The game loads one mesh once: each further use of it gets a copy named with a 'D' added (traffic_covet_tires_01a,
+-- ..._01aD, ..._01aDD, ..._01aDDD for the four corners, probe 2026-12-03). The body files hold only the first name,
+-- so the copies were "not found" and LOD 0 cars had one tire and one wheel (owner: "few or no wheels"). A flexbody
+-- names its source in originalMesh; a prop does not, so its trailing D's are dropped (the raw name is tried too).
+local function sourceMesh(t)
+  if type(t.originalMesh) == 'string' and t.originalMesh ~= '' then return t.originalMesh, t.mesh end
+  local base = t.mesh:gsub('D+$', '')
+  if base ~= t.mesh and base ~= '' then return base, t.mesh end
+  return t.mesh, nil
+end
+M.sourceMesh = sourceMesh
+
 function M.partsOf(vdata)
   local parts, tires = {}, {}
   local seen = {}
@@ -64,10 +76,12 @@ function M.partsOf(vdata)
     local mesh = type(f) == 'table' and f.mesh
     if type(mesh) == 'string' and mesh ~= '' and not mesh:find('_dmg', 1, true) then
       local m = daetrim.flexMatrix(f.pos, f.rot, f.scale)
+      local alt
+      mesh, alt = sourceMesh(f)
       local key = mesh .. table.concat(m, ',')
       if not seen[key] then
         seen[key] = true
-        parts[#parts + 1] = { mesh = mesh, matrix = m }
+        parts[#parts + 1] = { mesh = mesh, alt = alt, matrix = m }
         if isTire(mesh) then
           local x, y, z = daetrim.xyz(f.pos, 0)
           tires[#tires + 1] = { x = x, y = y, z = z, matrix = m }
@@ -89,8 +103,10 @@ function M.partsOf(vdata)
         end
       end
       if best and bd < 1.0 then
+        local alt
+        mesh, alt = sourceMesh(p)
         local key = mesh .. table.concat(best.matrix, ',')
-        if not seen[key] then seen[key] = true; parts[#parts + 1] = { mesh = mesh, matrix = best.matrix, prop = true } end
+        if not seen[key] then seen[key] = true; parts[#parts + 1] = { mesh = mesh, alt = alt, matrix = best.matrix, prop = true } end
       end
     end
   end
@@ -190,7 +206,8 @@ local function buildJob(cfg, vid)
     if f then
       local ix = readIndex(f)
       coroutine.yield()
-      if ix and ix.nodes[p.mesh] then p.ix = ix end
+      if ix and ix.nodes[p.mesh] then p.ix = ix
+      elseif ix and p.alt and ix.nodes[p.alt] then p.ix, p.mesh = ix, p.alt end
     end
     if not p.ix then need[#need + 1] = p end
   end
@@ -199,7 +216,10 @@ local function buildJob(cfg, vid)
       local ix = readIndex(f)
       coroutine.yield()
       if ix then
-        for _, p in ipairs(need) do if not p.ix and ix.nodes[p.mesh] then p.ix = ix end end
+        for _, p in ipairs(need) do
+          if not p.ix and ix.nodes[p.mesh] then p.ix = ix
+          elseif not p.ix and p.alt and ix.nodes[p.alt] then p.ix, p.mesh = ix, p.alt end
+        end
       end
     end
   end

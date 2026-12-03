@@ -78,7 +78,14 @@ def stock_start(level=LEVEL_WCUSA):
     ]
 
 
-def earth_start(lat=47.6075, lon=-122.1880, s='here', cw=None, hour=None):
+# all-US data runs (us=True): the corridor the game had loaded before the teleport (the start spot's road) must not
+# count as the corridor here (audit-i90 2026-12-03 audited Kirkland): it is unloaded after the teleport, and the mod's
+# own autoLoad then tries the road under the player every 3 s until Earth has loaded the ground and finds it
+US_LOAD = [{'do': 'lua', 'code': "if hwTraffic_main then hwTraffic_main.unloadCorridor() end return true", 'timeout': 10},
+           {'sleep': 5}]
+
+
+def earth_start(lat=47.6075, lon=-122.1880, s='here', cw=None, hour=None, us=False):
     """BeamNG.Earth: go to lat, lon, let the mod load the corridor, park the player on its shoulder at s.
 
     hour: the game clock is set before the corridor loads, because the traffic model takes its clock (and the
@@ -97,7 +104,7 @@ def earth_start(lat=47.6075, lon=-122.1880, s='here', cw=None, hour=None):
         # the all-US data if installed, else the mod loads the I-405 pack by itself (autoLoad). The Bellevue
         # point is beside the freeway, not on it (probe 2026-12-02: corridor loaded, onCorridor false), so
         # snap onto the corridor's shoulder before waiting for ready
-        {'do': 'loadUS', 'may_fail': True},
+    ] + (US_LOAD if us else [{'do': 'loadUS', 'may_fail': True}]) + [
         {'wait': 'corridor', 'timeout': 300},
     ] + clock + [
         park,
@@ -271,13 +278,13 @@ SUITES = {
 # (his config.json). Each phase gets PERF_SETTLE_S before its mark so the switch's own hitch is not counted.
 PERF_PHASE_S = 90
 PERF_SETTLE_S = 8
-_AIDAN = {'preset': 'Medium', 't': {'showUI': True, 'showOverlays': True, 'nearTier': True}}
+_AIDAN = {'preset': 'Medium', 't': {'debugMode': True, 'showUI': True, 'showOverlays': True, 'nearTier': True}}
 PERF_PHASES = [
     ('aidan', _AIDAN),
     ('no_ui', {'t': {'showUI': False, 'showOverlays': False}}),
     ('no_ui_no_lod0', {'t': {'nearTier': False}}),
     ('no_ui_b', {'t': {'nearTier': True}}),
-    ('aidan_b', {'t': {'showUI': True, 'showOverlays': True}}),
+    ('aidan_b', {'t': {'debugMode': True, 'showUI': True, 'showOverlays': True}}),
 ]
 
 
@@ -403,7 +410,7 @@ SUITES['perf-drive'] = {
 }
 # with the all-US data (Aidan's WA pack) the corridor is built from the road under the player and has its own
 # carriageway ids and s (not the I-405 pack's 'SB' / 21800): park at the player's own spot
-I405_BUSY_US = {'lat': 47.6499, 'lon': -122.1872, 's': 'here', 'cw': None, 'hour': 17.0}
+I405_BUSY_US = {'lat': 47.6499, 'lon': -122.1872, 's': 'here', 'cw': None, 'hour': 17.0, 'us': True}
 
 SUITES['perf-i405'] = {
     'earth': True,
@@ -482,4 +489,119 @@ PROBE_PHASES = [
 ]
 SUITES['perf-probe'] = {
     'steps': stock_start() + [{'do': 'config', **_AIDAN}] + _WARM + perf_phases(PROBE_PHASES, phase_s=90),
+}
+
+
+# Road audit (Aidan's overnight list, 2026-12-03): floating cars, cars off their lanes / off the road on I-90 by the
+# Columbia, no traffic on the other carriageway. At each spot: audit_check.lua (our lines against the game's road
+# graph, our road heights and drawn car heights against the surface, cars per carriageway) and a screenshot; then the
+# player is moved 1.5 km on along the corridor (a chunk move, new Earth tiles) and the next spot is audited.
+_AUDIT = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'audit_check.lua'), encoding='utf-8').read()
+_PLAYER = {'preset': 'Medium', 't': {'debugMode': False, 'nearTier': True}}   # debug off, as a player has it
+# where Aidan drove I-90 (his teleport 46.94, -120.08; the eastbound carriageway in the WA data is 80 m from it)
+I90_VANTAGE = {'lat': 46.940717, 'lon': -120.079877, 's': 'here', 'cw': None, 'hour': 13.0, 'us': True}
+
+
+def audit_spots(n=6, step_m=1500, tag='a'):
+    steps = []
+    for k in range(n):
+        steps += [{'sleep': 45}, {'do': 'lua', 'code': _AUDIT, 'timeout': 30, 'save': f'audit_{tag}{k}'},
+                  {'do': 'screenshot', 'name': f'audit_{tag}{k}'},
+                  {'do': 'teleport', 's': 'here', 'ahead': step_m, 'shoulder': True}]
+    return steps
+
+
+SUITES['audit-i90'] = {
+    'earth': True,
+    'steps': earth_start(**I90_VANTAGE) + [{'do': 'config', **_PLAYER}] + _WARM + audit_spots(8),
+}
+SUITES['audit-i405'] = {
+    'earth': True,
+    'steps': earth_start(**I405_BUSY_US) + [{'do': 'config', **_PLAYER}] + _WARM + audit_spots(5),
+}
+
+
+# Driving (Aidan, 2026-12-03: "find bugs while the player is moving"): the player drives itself along the corridor at
+# 105 km/h (mod_dev autopilot.lua: ai.driveUsingPath on game-road nodes on our carriageway, drive.jsonl every second:
+# corridor, lane, speed, cars per carriageway, drawn counts, moves / reloads, soft-body damage), frame times all the
+# way (perf.jsonl), a road audit every 2 minutes, and the LOD 0 wheels / semi hitch probe once before setting off.
+_MACRO = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'macro_probe.lua'), encoding='utf-8').read()
+_WHEELS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'wheel_probe.lua'), encoding='utf-8').read()
+
+
+def drive_steps(minutes=8, audit_every_s=120, speed_kmh=105):
+    # Owner, watching drive 4 (2026-12-03): the parked test car held traffic up before it drove, then met little of
+    # it, and pulled out into a car. So the traffic is loaded afresh right before (no queue left behind the car), and
+    # the car starts in a lane at the drive speed, in the biggest gap of the flow (autopilot launch).
+    steps = [{'do': 'lua', 'code': _WHEELS, 'timeout': 30, 'save': 'wheels'}] + US_LOAD + [
+             {'wait': 'corridor', 'timeout': 120}, {'sleep': 3},
+             {'do': 'freeze', 'on': False},
+             {'do': 'perf', 'on': True}, {'mark': 'drive'},
+             {'do': 'autopilot', 'on': True, 'speed_kmh': speed_kmh, 'launch': True}]
+    for k in range(max(1, int(minutes * 60 // audit_every_s))):
+        steps += [{'sleep': audit_every_s}, {'do': 'lua', 'code': _AUDIT, 'timeout': 30, 'save': f'audit_d{k}'},
+                  {'do': 'lua', 'code': _MACRO, 'timeout': 30, 'save': f'macro_d{k}'},
+                  {'do': 'screenshot', 'name': f'drive_{k}'}]
+    return steps + [{'do': 'autopilot', 'on': False}, {'mark': 'end'}, {'do': 'perf', 'on': False}]
+
+
+SUITES['drive-i90'] = {
+    'earth': True,
+    'steps': earth_start(**I90_VANTAGE) + [{'do': 'config', **_PLAYER}] + _WARM + drive_steps(),
+}
+SUITES['drive-i405'] = {
+    'earth': True,
+    'steps': earth_start(**I405_BUSY_US) + [{'do': 'config', **_PLAYER}] + _WARM + drive_steps(),
+}
+
+_GAPS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gap_probe.lua'), encoding='utf-8').read()
+# road-graph gaps and far heights round the I-90 start (drive-i90 2026-12-03 findings)
+SUITES['gap-i90'] = {
+    'earth': True,
+    'steps': earth_start(**I90_VANTAGE) + [{'do': 'config', **_PLAYER}] + _WARM + [
+        {'do': 'lua', 'code': _GAPS, 'timeout': 60, 'save': 'gaps'},
+        {'do': 'screenshot', 'name': 'gaps'}],
+}
+# the same busy I-405 stretch at night: lights on soft bodies, LOD 0 beams, LOD 2 lights, crashes in dense traffic
+SUITES['drive-i405-night'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=21.5)) + [{'do': 'config', **_PLAYER}] + _WARM + drive_steps(minutes=6),
+}
+
+
+# Owner 2026-12-03: "I went up an on ramp and it slowed the game way down for a few seconds while it loaded in the
+# traffic data". Frame times while the road is loaded afresh with the data files not cached (as on a new motorway),
+# twice, then the I-405 drive with the swap watch.
+_RELOAD_COLD = ("local cl = package.loaded['hwTraffic/corridorLoad']; if cl then cl.usReload() end "
+                "if hwTraffic_main then hwTraffic_main.unloadCorridor() end return true")
+
+
+def load_steps():
+    steps = [{'do': 'freeze', 'on': False}, {'do': 'perf', 'on': True}, {'mark': 'idle'}, {'sleep': 15}]
+    for k in (1, 2):
+        steps += [{'mark': f'reload{k}'}, {'do': 'lua', 'code': _RELOAD_COLD, 'timeout': 10}, {'sleep': 2},
+                  {'wait': 'corridor', 'timeout': 120}, {'sleep': 15}]
+    return steps + [{'mark': 'loaded'}, {'sleep': 5}, {'do': 'perf', 'on': False}]
+
+
+SUITES['load-i405'] = {
+    'earth': True,
+    'steps': earth_start(**I405_BUSY_US) + [{'do': 'config', **_PLAYER}] + _WARM + load_steps() + drive_steps(minutes=6),
+}
+
+# Owner 2026-12-03: "do driving tests of a variety of different traffic situations". With the existing drive-i405
+# (17:00 jam), drive-i405-night and drive-i90 (rural, 13:00): midday free flow, the empty early morning, and I-5
+# through downtown Seattle at the morning peak (lane drops, left exits, ramps every few hundred metres).
+I5_DOWNTOWN_US = {'lat': 47.620563, 'lon': -122.328659, 's': 'here', 'cw': None, 'hour': 8.0, 'us': True}
+SUITES['drive-i405-noon'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=12.5)) + [{'do': 'config', **_PLAYER}] + _WARM + drive_steps(minutes=6),
+}
+SUITES['drive-i405-early'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=4.5)) + [{'do': 'config', **_PLAYER}] + _WARM + drive_steps(minutes=5),
+}
+SUITES['drive-i5-am'] = {
+    'earth': True,
+    'steps': earth_start(**I5_DOWNTOWN_US) + [{'do': 'config', **_PLAYER}] + _WARM + drive_steps(minutes=6),
 }

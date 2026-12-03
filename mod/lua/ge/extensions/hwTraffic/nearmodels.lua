@@ -164,6 +164,77 @@ local function group()
   return g
 end
 
+
+-- ------------------------------------------------------------------ headlight beams at night (0.8.2)
+-- Owner: "near car models need working headlights". The LOD 0 mesh is a TSStatic: its lamp glass does not light up
+-- and it casts no light. At night the BEAMS nearest LOD 0 cars within BEAM_RANGE_M get one pooled SpotLight each,
+-- at the front, pointing along the road a little down, no shadows (cheap in the deferred renderer). The lamp glow
+-- spheres (puppets.drawLights) stay. UNVERIFIED engine calls (SpotLight fields), all pcall'd: a failure turns
+-- beams off for the session.
+M.BEAMS, M.BEAM_RANGE_M = 6, 150
+local beams, beamsBroken = {}, false
+local function beamObj(i)
+  local b = beams[i]
+  if b then return scenetree.findObjectById(b) end
+  if beamsBroken then return nil end
+  local ok, o = pcall(function()
+    local l = createObject('SpotLight')
+    l:setField('range', 0, '45')
+    l:setField('innerAngle', 0, '30')
+    l:setField('outerAngle', 0, '60')
+    l:setField('brightness', 0, '1.4')
+    l:setField('color', 0, '1 0.95 0.85 1')
+    l:setField('castShadows', 0, 'false')
+    l.canSave = false
+    l:registerObject('')
+    group():addObject(l)
+    return l
+  end)
+  if not ok or not o then beamsBroken = true; M.stats.beamErr = tostring(o); return nil end
+  beams[i] = o:getID()
+  return o
+end
+local function beamOff(i)
+  local o = beams[i] and scenetree.findObjectById(beams[i])
+  if o then pcall(function() o:setField('isEnabled', 0, 'false') end) end
+end
+local cand = {}
+function M.updateBeams(cam, night, poseOf)
+  local n = 0
+  if night and cam and not beamsBroken then
+    for car, it in pairs(M.byCar) do
+      if it.x then
+        local d = math.sqrt((it.x - cam.x) ^ 2 + (it.y - cam.y) ^ 2)
+        if d < M.BEAM_RANGE_M then n = n + 1; cand[n] = car; car.beamD = d end
+      end
+    end
+    for i = n + 1, #cand do cand[i] = nil end
+    table.sort(cand, function(a, b) return a.beamD < b.beamD end)
+  end
+  local used = math.min(n, M.BEAMS)
+  for i = 1, used do
+    local car = cand[i]
+    local it = M.byCar[car]
+    local o = beamObj(i)
+    if o and it then
+      local half = (car.len or 4.5) / 2
+      local px, py, pz = it.x + it.dx * (half + 0.1), it.y + it.dy * (half + 0.1), it.z + 0.75
+      pcall(function()
+        local dir = vec3(it.dx, it.dy, -0.08):normalized()
+        local q = quatFromDir(dir, vec3(0, 0, 1))
+        o:setPosRot(px, py, pz, q.x, q.y, q.z, q.w)
+        o:setField('isEnabled', 0, 'true')
+      end)
+    end
+  end
+  for i = used + 1, #beams do beamOff(i) end
+  M.stats.beams = used
+end
+local function clearBeams()
+  for _, id in ipairs(beams) do local o = scenetree.findObjectById(id); if o then pcall(function() o:delete() end) end end
+  beams = {}
+end
+
 -- Called every frame by main: LOD 0 starts once one of our soft-body cars is a simple_traffic vehicle (its model's
 -- materials are then loaded by the game itself).
 function M.checkMaterials(pool)
@@ -424,6 +495,7 @@ M.far = M.levels[2]
 
 function M.update(set, poseOf, cam, night, frameT, cwOf)
   M.stats.shown = updateLevel(M.levels[1], set, poseOf, cam, night, frameT, cwOf)
+  if config.t.puppetLights then M.updateBeams(cam, night, poseOf) end
 end
 
 -- LOD 1 cars that have a model made from their LOD 0 model
@@ -444,6 +516,7 @@ function M.clear()
     L.ghosts = {}
   end
   M.stats.objects = 0
+  clearBeams()
   local g = scenetree.findObject(M.GROUP)
   if g then g:delete() end
 end

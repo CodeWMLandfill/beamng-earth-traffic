@@ -231,8 +231,14 @@ function M.update(T, ctx)
   table.sort(cands, function(a, b) return key(a) < key(b) end)
   local want = {}
   local nWant = 0
+  -- a gap in the game's road graph just ahead (navgap.lua): the game AI cannot drive there, the model can
+  local gapNear = ctx.gapNear or function() return nil end
+  local blocked = {}
   for _, c in ipairs(cands) do
-    if (c.bubble or key(c) < T.horizon) and nWant < v.realSlots then nWant = nWant + 1; want[c] = nWant end
+    if gapNear(c, v.gapAhead_m) then blocked[c] = true end
+  end
+  for _, c in ipairs(cands) do
+    if (c.bubble or key(c) < T.horizon) and nWant < v.realSlots and not blocked[c] then nWant = nWant + 1; want[c] = nWant end
   end
   -- 2) demotions: real cars no longer wanted (min residency, out of the bubble, and at a hidden moment unless far
   -- in reach time), or cars that left the carriageway
@@ -245,14 +251,18 @@ function M.update(T, ctx)
       local gone = not own or c.cwId ~= p.cw or c.removed
       if gone then
         T.demote[#T.demote + 1] = c
-        st.demGone = (st.demGone or 0) + 1
+        st.demGone = (st.demGone or 0) + 1; c.demWhy = 'gone'
+      elseif gapNear(c, v.gapDemote_m) then
+        -- seen or not: its route ends before the gap, and the LOD 0 model it becomes looks the same
+        T.demote[#T.demote + 1] = c
+        st.demGap = (st.demGap or 0) + 1; c.demWhy = 'road graph gap'
       elseif resident and not want[c] and not c.bubble and (c.reachT or huge) * (c.pref or 1) > v.demoteAt_s then
         local hidden = true
         if ctx.cam and ctx.posOf then
           local x, y, z = ctx.posOf(c, p.cw)
           if x then local inView, d = view(ctx.cam, x, y, z + 0.8); hidden = (not inView) or d > v.hiddenDist_m end
         end
-        if hidden then T.demote[#T.demote + 1] = c; st.demFar = (st.demFar or 0) + 1 end
+        if hidden then T.demote[#T.demote + 1] = c; st.demFar = (st.demFar or 0) + 1; c.demWhy = 'far' end
       end
     end
   end
@@ -274,12 +284,12 @@ function M.update(T, ctx)
     end
   end
   for _, c in ipairs(cands) do
-    local must = c.bubble or overlapForced[c]
+    local must = (c.bubble or overlapForced[c]) and not blocked[c]
     local wanted = want[c] or must
     if wanted and c.tier ~= 'real' and not c.promoting then
       -- a bind that failed because its spot was taken waits a moment before the next try (and takes no slot from
       -- another real car meanwhile): 0.8.1-test tried again every frame
-      local cooling = c.retryAt and now < c.retryAt
+      local cooling = c.retryAt and now < c.retryAt and not overlapForced[c]
       local x, y, z = 0, 0, 0
       if ctx.posOf then x, y, z = ctx.posOf(c, p.cw) end
       local inView, dist = true, 0
@@ -293,7 +303,14 @@ function M.update(T, ctx)
         -- wait); any other car only that of an unwanted incumbent, or one whose reach is clearly larger.
         local worst, wk = nil, -huge
         for r in pairs(T.real) do
-          if not demoting[r] and not r.bubble then
+          -- 2026-12-03 drives (I-5 and I-405 jams): with more bubble cars than slots, bubble cars displaced soft bodies
+          -- that had just arrived, which came straight back a second later: a soft body teleported in and out next
+          -- to the player every second, into a stopped queue (21 crashes in one I-5 run). A soft body under
+          -- bubbleKeep_s old is not displaced by a bubble car (unless that one is about to touch the player)
+          -- (only in slow traffic: at speed, a wrong-way player above all, the cars ahead must come first)
+          local young = now - (r.realSince or -huge) < v.bubbleKeep_s and not overlapForced[c]
+            and pm and abs(pm.vs or 0) < v.bubbleKeepBelow_ms
+          if not demoting[r] and not r.bubble and not (must and young) then
             local k
             if must then k = key(r) + (want[r] and 0 or 100)
             elseif now - (r.realSince or now) >= v.minResidency_s then
@@ -305,6 +322,8 @@ function M.update(T, ctx)
         if worst and wk > -huge then
           T.demote[#T.demote + 1] = worst
           demoting[worst] = true
+          worst.demWhy = 'displaced by ' .. tostring(c.id) .. (must and ' (bubble)' or '')
+          worst.retryAt = now + v.displacedCool_s        -- and it does not come straight back
           st.demDisplaced = (st.demDisplaced or 0) + 1
         end
       end
@@ -395,6 +414,7 @@ function M.updatePuppets(T, ctx)
         if not sc then sc = {}; scored[n] = sc end
         sc.c, sc.score, sc.d, sc.w = c, score, d, w
       end
+      c.camD = d
     end
   end
   for i = n + 1, #scored do scored[i] = nil end
@@ -413,6 +433,10 @@ end
 -- A near car keeps its model until nearHysteresis past the range. canDraw(car) says whether a model is ready for the
 -- car (not for a semi: the game has no simplified one). keep = cars that must stay LOD 0 (just demoted from soft
 -- body): they go first and count against the cap. Run right after updatePuppets. Returns the set.
+-- 0.9.2 (run 20261203_054930_loadi405, a jam): the slots go NEAREST FIRST, by camera distance (a near car's distance
+-- counts nearHysteresis less, so two cars at about the same distance do not trade the model every frame). By screen
+-- size alone, a car right beside the player, partly off screen (offscreenWeight), lost its slot to cars farther ahead
+-- and was drawn as LOD 1 five metres away.
 function M.updateNear(T, canDraw, rangeScale, keep)
   local v = config.v
   local set, n = {}, 0
@@ -425,16 +449,30 @@ function M.updateNear(T, canDraw, rangeScale, keep)
   for _, c in ipairs(keep or {}) do
     if n < cap and not set[c] and (not canDraw or canDraw(c)) then set[c] = true; n = n + 1 end
   end
+  local cand = T._nearCand or {}
+  T._nearCand = cand
+  local m = 0
   for _, sc in ipairs(T._scored or {}) do
-    if n >= cap then break end
     local c = sc.c
-    if puppets[c] then
-      local r = range * (sc.w or 1) * (c.tier == 'near' and (1 + v.nearHysteresis) or 1)
-      if not set[c] and sc.d <= r and (not canDraw or canDraw(c)) then
-        set[c] = true
-        n = n + 1
-        T.nearFarthest = max(T.nearFarthest, sc.d)
+    if puppets[c] and not set[c] then
+      local hy = c.tier == 'near' and (1 + v.nearHysteresis) or 1
+      if sc.d <= range * (sc.w or 1) * hy or sc.d <= range * 0.5 then
+        m = m + 1
+        local e = cand[m]
+        if not e then e = {}; cand[m] = e end
+        e.c, e.d, e.k = c, sc.d, sc.d / hy
       end
+    end
+  end
+  for i = m + 1, #cand do cand[i] = nil end
+  table.sort(cand, function(a, b) return a.k < b.k end)
+  for i = 1, m do
+    if n >= cap then break end
+    local e = cand[i]
+    if not canDraw or canDraw(e.c) then
+      set[e.c] = true
+      n = n + 1
+      T.nearFarthest = max(T.nearFarthest, e.d)
     end
   end
   T.nNear = n

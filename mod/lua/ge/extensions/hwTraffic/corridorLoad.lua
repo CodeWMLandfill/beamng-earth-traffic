@@ -37,9 +37,14 @@ end
 
 -- ------------------------------------------------------------------ all-US highway data (usdata.lua)
 local usInit = false
+M.readYield = nil   -- set by main.lua's soft load while its coroutine runs
 local function us()
   if not usInit then
-    usdata.init(function(path) local t = world.readJson(path); return t end)
+    usdata.init(function(path)
+      local t = world.readJson(path)
+      if M.readYield then M.readYield() end   -- a soft load (main.lua) gives the frame back after each file
+      return t
+    end)
     usInit = true
   end
   return usdata
@@ -62,6 +67,7 @@ function M.loadUS()
   local pack, err = u.buildPack(p.lat, p.lon, (not p.camera) and p.heading or nil,
     { ahead = config.v.usAhead_m, behind = config.v.usBehind_m, h = p.alt and (p.alt - 1) or 0, grid = config.v.cell_m })
   if not pack then return nil, err end
+  if M.readYield then M.readYield() end   -- soft load: building the pack and placing it in separate frames
   local cor, e2 = corridor.fromPack(pack, function(lat, lon, h) return world.toGame(lat, lon, h) end)
   if not cor then return nil, e2 end
   cor.path, cor.pack, cor.us, cor.zOffset = string.format('US data %s %s', pack.us.state or '?', pack.us.chain or '?'),
@@ -124,7 +130,8 @@ function M.calibrateZ(cor, x, y, z)
   end
   if not best or bestLat > 25 then return nil end
   local _, _, zl = geo.sample(best[1], best[2], 0)
-  local off = (g - zl) * 0.5                       -- half the error per call (every 10 s): no jumps
+  -- half the error per call (every 10 s): no jumps; the first call (nothing drawn yet) takes all of it
+  local off = (g - zl) * (cor.zCal and 0.5 or 1)
   if math.abs(off) > 0.1 then
     for _, id in ipairs(cor.order) do
       local l = cor.cways[id].line

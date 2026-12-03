@@ -210,21 +210,26 @@ link('xo1', 'xo2', false); link('xo2', 'xo3', false)
 local mapData = { nodes = nodes }
 map = {
   getMap = function() return mapData end,
+  -- the nearest road segment (as the game's: the two nodes of the nearest edge and the distance to it)
   findClosestRoad = function(p)
-    local best, bd
-    for name, n in pairs(nodes) do
-      local d = (n.pos.x - p.x) ^ 2 + (n.pos.y - p.y) ^ 2
-      if not bd or d < bd then best, bd = name, d end
-    end
-    local other
-    for nb in pairs(nodes[best].links) do
-      if not other then other = nb else
-        local d1 = (nodes[nb].pos.x - p.x) ^ 2 + (nodes[nb].pos.y - p.y) ^ 2
-        local d0 = (nodes[other].pos.x - p.x) ^ 2 + (nodes[other].pos.y - p.y) ^ 2
-        if d1 < d0 then other = nb end
+    local bestA, bestB, bd
+    for na, a in pairs(nodes) do
+      for nb in pairs(a.links) do
+        local b = nodes[nb].pos
+        -- in 3D like the game's: an overpass crossing right above the road is not the nearest road (in plan view the
+        -- two tie, and pairs() order picked either: test_route_impostors failed half the time)
+        local ex, ey, ez = b.x - a.pos.x, b.y - a.pos.y, (b.z or 0) - (a.pos.z or 0)
+        local l2 = ex * ex + ey * ey + ez * ez
+        local pz, az = p.z or 0, a.pos.z or 0
+        local u = l2 > 0 and math.max(0, math.min(1, ((p.x - a.pos.x) * ex + (p.y - a.pos.y) * ey + (pz - az) * ez) / l2)) or 0
+        local d = (a.pos.x + u * ex - p.x) ^ 2 + (a.pos.y + u * ey - p.y) ^ 2 + (az + u * ez - pz) ^ 2
+        if not bd or d < bd then
+          bd = d
+          if u < 0.5 then bestA, bestB = na, nb else bestA, bestB = nb, na end
+        end
       end
     end
-    return best, other, math.sqrt(bd)
+    return bestA, bestB, math.sqrt(bd)
   end,
 }
 

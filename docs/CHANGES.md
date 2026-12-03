@@ -1,5 +1,17 @@
 # Changes
 
+## 0.9.2-test (PR 19 merged with the overnight branch, PR 20; close cars in a jam, 2026-12-03)
+
+- **Merged with the overnight bug pass (`fix/overnight-bugs`).** Conflicts in config, impostors (the LOD 2 boxes keep
+  the overnight haze and view-scale and take the fade alpha and the LOD 1 profile), main and nearmodels (headlight
+  beams run after LOD 0).
+- **LOD 0 slots go to the nearest cars.** In the I-405 17:00 jam (run 20261203_054930_loadi405) the car right beside
+  the player was drawn with the LOD 1 mesh made from LOD 0 about 5 m away: the slots went by screen size, and a car
+  partly off screen beside you scored low against cars ahead. Now nearest first (a near car's distance counts
+  `nearHysteresis` less).
+- **LOD 1 made from LOD 0 only from 40 m out** (`lod1MinDist_m`, 15 % hysteresis). Nearer, a car without a LOD 0 slot
+  is the hand-built lookalike; soft bodies demoted or failing a swap go to the lookalike too.
+
 ## 0.9.1-test (fixes from the first in-game `lod1` run, 20261203_042623_lod1, 2026-12-03)
 
 - **LOD 1 keeps LOD 0's size.** Every LOD 1 came out smaller than its LOD 0 (11 of 20 past the bar; worst bastion

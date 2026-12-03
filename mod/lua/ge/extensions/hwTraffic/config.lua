@@ -2,7 +2,7 @@
 -- change all of them. Values follow the v1 plan (Traffic mod v1: programming plan, 2026-12-01).
 local M = {}
 
-M.VERSION = '0.9.1-test'
+M.VERSION = '0.9.2-test'
 M.seed = nil          -- fixed traffic seed (test harness); nil = from the clock
 M.GIT_SHA = nil       -- set by the test harness (tools/harness) to the installed commit
 
@@ -16,8 +16,11 @@ M.modEnabled = true
 M.v = {
   -- real cars (tier 1)
   realSlots = 10,
-  promoteHorizonFree_s = 7.0,     -- promote this early while slots are free (v1: 5)
-  promoteHorizonBusy_s = 4.0,     -- ... and this early when more than busyCount cars are close (v1: 3)
+  -- 0.8.2 (owner: "be more picky about what cars are loaded near the player"): LOD 0 is the soft body's own
+  -- look now, so a car goes soft body later (7 -> 4.5 s, busy 4 -> 3 s) and back sooner (9 -> 6 s): fewer
+  -- soft bodies running physics at once (~0.2 ms each), the pool stays 24 for the variety
+  promoteHorizonFree_s = 4.5,     -- promote this early while slots are free (v1: 5, 0.8.1: 7)
+  promoteHorizonBusy_s = 3.0,     -- ... and this early when more than busyCount cars are close (v1: 3, 0.8.1: 4)
   busyCount = 7,
   forceAt_s = 2.0,                -- swap anyway (even in view) at this reach time (v1: 1)
   -- safety bubble round the player: a model car in the player's lane or the next one, closer than
@@ -28,15 +31,21 @@ M.v = {
   realSideGap_m = 0.6,            -- ... and this much beside it
   hiddenDist_m = 30,              -- a swap farther than this counts as hidden
   incumbentBonus_s = 0.3,
+  bubbleKeep_s = 3.0,             -- a soft body this new is not displaced by a bubble car (tiers.lua: in jams they
+  bubbleKeepBelow_ms = 8,         -- (bubbleKeep_s only while the player is slower than this: queues)
+  displacedCool_s = 2.0,          -- churned every second); a displaced one waits this long before it may come back
   minResidency_s = 0.5,
-  demoteAt_s = 9.0,               -- a real car may be demoted once its reach time passes this (v1: 6)
+  demoteAt_s = 6.0,               -- a real car may be demoted once its reach time passes this (v1: 6, 0.8.1: 9)
+  gapAhead_m = 300,               -- no promotion of a car this close before a gap in the game's road graph (navgap)
+  gapDemote_m = 120,              -- a real car this close before one goes back to the model, seen or not
   behindWeight = 0.5,             -- reach-time weight for cars behind (plan: x2 on reach time)
   vMargin_ms = 4.0,
   contactGap_m = 12.0,
   laneChange_s = 3.0,
   candidateRange_m = 600,
   maxPromotionsPerFrame = 1,
-  standby = 2,                    -- real vehicles kept active + reset out of sight, ready for an instant swap
+  standby = 2,                    -- real vehicles kept active + reset out of sight, ready for an instant swap (1 tried in
+                                  -- 0.8.2: the exact LOD 0 model fell from 92 % to 61 % of swaps, kept 2)
   -- which real vehicle stands in for which model car (match.lua, 0.6). Cost = body (0 same variant, 1 same type,
   -- 3 near, 4-8 other types, never for a semi and anything else) + size + paint; above matchMaxCost the swap waits
   matchMaxCost = 4.0,
@@ -95,6 +104,8 @@ M.v = {
   -- LOD 1 from LOD 0 (0.9): each LOD 0 model simplified on the player's PC (meshlod.lua) to this many triangles,
   -- this many ms of each frame while it works (once per config: the files are kept)
   lod1Tris = 2500,
+  lod1MinDist_m = 40,             -- LOD 1 made from LOD 0 only this far from the camera or more; nearer (a LOD 0 slot
+                                  -- missing in a jam) the hand-built lookalike holds up better (run 20261203_054930)
   lod1BuildMs = 3,
   -- fades (0.9): every LOD change cross-fades over this time (fade.lua); 0 = instant
   fade_s = 0.5,
@@ -171,9 +182,13 @@ M.v = {
   usFollowMargin_m = 3000,        -- reload the corridor when the player is this close to its end (only if a move failed)
   usChunk_m = 1000,               -- the corridor moves on in chunks this long (stream.lua): one added ahead, one dropped
   usStreamMax_m = 4000,           -- a jump further than this (a teleport) reloads the corridor instead
-  usPrewarmLead_m = 400,          -- start warming the next chunk this far before the move ...
+  usPrewarmLead_m = 900,          -- start warming the next chunk this far before the move ... (0.8.1: 400; at
+                                  -- 105 km/h the warm-up was not done in time and finished in one 100 ms frame)
   usPrewarmPad_m = 2000,          -- ... together with this much known road next to it (its inflow / queue spill-back)
   usPrewarmBudget_ms = 1.0,       -- ... at most this much time per frame
+  usLoadBudget_ms = 3.0,          -- a new road (on-ramp onto another motorway, first load): read and warmed over frames,
+                                  -- at most this much a frame (owner 2026-12-03: the game stalled for seconds going up
+                                  -- an on-ramp while the traffic data loaded); the old road runs on meanwhile
   timeScale = 1.0,                -- model time per game time (debug)
 
   -- budgets (ms per frame of our GE Lua)
@@ -221,10 +236,15 @@ M.preset = 'High'
 -- Debug toggles: freeze, isolate, force.
 M.t = {
   enabled = true,
-  showUI = true,                 -- the debug window (console: hwTraffic_main.toggleUI())
+  -- Debug mode (0.8.2): the master switch for the debug window and the world overlays. Off by default: together they
+  -- cost 0.3-0.9 ms a frame and ~1 MB/s of Lua garbage. A config.json saved before 0.8.2 has no debugMode, so a
+  -- player who had the window on gets it off once; ESC > Traffic > Debug turns it back on.
+  debugMode = false,
+  showUI = true,                 -- the debug window, when debugMode is on (console: hwTraffic_main.toggleUI())
   autoLoad = true,               -- load the first corridor pack when BeamNG.Earth is ready
   autoTakeover = true,           -- take over the game's traffic cars once the player is on the corridor
   adaptiveRange = true,          -- LOD 2 range shrinks while its count cap is full (nearest first), up to the max
+  viewCull = true,               -- LOD 2 cars off screen (beyond 400 m) are not drawn: more range for the same time
   ownPool = true,                -- spawn our own pool (fleet.lua) when the mod turns on; off = only the game's traffic
   recolourSoftBody = true,       -- the stand-in soft body takes the puppet's paint at the swap (real.repaint)
   matchCars = true,              -- pick the stand-in by look (match.lua); off = the first free vehicle (0.5 behaviour)
@@ -251,7 +271,7 @@ M.t = {
   densityCap = false,             -- off (Aidan): queues next to the player keep every car; slow PCs shrink range instead
   swapSpinUp = true, swapBrakeRelease = true, swapGearMatch = true, swapFlipSpin = false,
   stepOnce = false,
-  showOverlays = true,
+  showOverlays = true,           -- the world overlays, when debugMode is on
   -- car looks (tools/make_meshes.py lookalike meshes, debug window > Models)
   puppetLodShapes = false,       -- puppets use <name>_lod.dae (near + far detail level) instead of <name>.dae
   impostorShapes = true,         -- day impostors in their car's paint and size, with a cabin when near

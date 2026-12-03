@@ -231,4 +231,73 @@ function S.other_carriageway_on_a_viaduct_is_seeded_at_its_own_height()
   if not savedVec then vec3 = nil end
 end
 
+-- 0.8.2 (owner on Earth: "floating cars in the sky"): the road drops 5 % to a 400 m bridge the ground mesh does not
+-- have (rays hit the river 40 m down), then runs on flat. The profile used to go on down at 5 % across the bridge
+-- and stay there: the far side 20 m under the road, everything after it a guess. It must land on the road again.
+function S.profile_lands_on_the_road_after_a_gap()
+  local saved = rawget(_G, 'be')
+  local savedVec = rawget(_G, 'vec3')
+  local function road(y)
+    if y < 500 then return 50 - 0.05 * math.max(0, y - 300) end   -- 50 m, then down 5 % from y 300
+    return 40                                                     -- the bridge (y 500..900) and on, flat
+  end
+  be = { getSurfaceHeightBelow = function(_, p)
+    local h = (p.y > 500 and p.y < 900) and 0 or road(p.y)          -- no deck: the river at 0
+    return h <= p.z and h or -1e10
+  end }
+  if not savedVec then vec3 = function(x, y, z) return { x = x, y = y, z = z } end end
+  local pts = {}
+  for y = 0, 2000, 50 do pts[#pts + 1] = { 0, y, 0 } end
+  local cw = { id = 'EB', line = geo.polyline(pts) }
+  ground.reset()
+  local i0 = ground.seed(cw, 100, road(100), 0)
+  for _ = 1, 30 do ground.update(cw, i0, 1800, 0, 0, 60) end
+  local worst, at = 0, 0
+  for s = 950, 1800, 10 do
+    local e = math.abs(ground.at(cw, s) - road(s))
+    if e > worst then worst, at = e, s end
+  end
+  T.ok(worst < 0.5, string.format('road after the bridge: worst %.2f m at s %d', worst, at))
+  local mid = ground.at(cw, 700)
+  T.ok(math.abs(mid - 40) < 6, string.format('over the bridge the guess stays near the deck: %.1f m (deck 40)', mid))
+  be = saved
+  if not savedVec then vec3 = nil end
+end
+
+-- 0.8.2: the US data lines are flat (no heights). Past the profile, LOD 2 cars stand on the far profile (one ray
+-- every 200 m from high above), not on the flat line: a road falling 250 m to a river 3 km away.
+function S.far_cars_follow_the_terrain_not_the_flat_line()
+  local saved = rawget(_G, 'be')
+  local savedVec = rawget(_G, 'vec3')
+  local function road(y) return 300 - 0.05 * math.max(0, y - 1000) end
+  be = { getSurfaceHeightBelow = function(_, p) local h = road(p.y); return h <= p.z and h or -1e10 end }
+  if not savedVec then vec3 = function(x, y, z) return { x = x, y = y, z = z } end end
+  local pts = {}
+  for y = 0, 8000, 100 do pts[#pts + 1] = { 0, y, 299 } end   -- flat at the player's height
+  local cw = { id = 'EB', line = geo.polyline(pts) }
+  ground.reset()
+  for _ = 1, 40 do ground.updateFar(cw, 500, 6000, 0, 10) end
+  local worst = 0
+  for s = 1000, 6000, 50 do worst = math.max(worst, math.abs(ground.zAt(cw, s, 299) - road(s))) end
+  T.ok(worst < 0.5, string.format('far heights on the road: worst %.2f m (the flat line is up to 300 m off)', worst))
+  -- BeamNG.Earth: past some 600 m from the player every ray hits a placeholder at 0 (I-90 probe 2026-12-03)
+  be = { getSurfaceHeightBelow = function(_, p) local h = math.abs(p.y - 1500) < 600 and road(p.y) or 0; return h <= p.z and h or -1e10 end }
+  pts = {}
+  for y = 0, 8000, 100 do pts[#pts + 1] = { 0, y, road(1500) - 1 } end   -- flat at this player's height
+  cw = { id = 'EB', line = geo.polyline(pts) }
+  ground.reset()
+  for _ = 1, 40 do ground.updateFar(cw, 1500, 6000, 0, 10) end
+  T.eq(ground.farAt(cw, 3000), nil, 'the placeholder is no far height')
+  local zg = ground.zAt(cw, 3000, road(1500) - 1)
+  T.ok(math.abs(zg - road(3000)) < 0.25 * math.abs(road(1500) - road(3000)),
+    string.format('past the ground the road goes on at its grade: %.0f (road %.0f)', zg, road(3000)))
+  -- the player drives on: what was measured stays when the ground behind is unloaded
+  local zKept = ground.farAt(cw, 1500)
+  be = { getSurfaceHeightBelow = function(_, p) return 0 <= p.z and 0 or -1e10 end }
+  for _ = 1, 40 do ground.updateFar(cw, 4000, 6000, 100, 10) end
+  T.ok(zKept and ground.farAt(cw, 1500) == zKept, 'a measured far height is kept')
+  be = saved
+  if not savedVec then vec3 = nil end
+end
+
 return S

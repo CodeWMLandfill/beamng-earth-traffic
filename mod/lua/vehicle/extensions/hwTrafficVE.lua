@@ -96,11 +96,13 @@ function M.gearFor(speed)
 end
 
 function M.gearIndexFor(speed, nGears)
+  speed = tonumber(speed) or 0   -- 2026-12-03 drives: logged "bad argument #2 to 'max' (number expected, got nil)"
   local g = math.ceil(nGears * math.max(0, speed) / 30)
   return math.max(1, math.min(nGears, g))
 end
 
 function M.prime(speed, gear, flip, spin, brake)
+  speed = tonumber(speed) or 0
   primeLog = {}
   local function try(name, fn)
     local ok, res = pcall(fn)
@@ -170,6 +172,42 @@ function M.couple(on)
   local msg = #did > 0 and table.concat(did, ', ') or 'no coupling function'
   obj:queueGameEngineLua(string.format('if hwTraffic_main and hwTraffic_main.onCouple then hwTraffic_main.onCouple(%d, %q) end',
     obj:getId(), msg))
+end
+
+-- couplerInfo(): where this vehicle's hitch is, for a semi's trailer to be put exactly on the tractor's fifth wheel
+-- (0.8.2, owner: "semi trucks not latched to trailer": the trailer was placed by a fixed overlap guess, often too far
+-- for the auto coupling to catch). A tractor reports its coupler node (couplerTag, a fifth wheel first), a trailer
+-- the node that couples to it (tag). Along / up offsets from the vehicle's position, in its own heading.
+function M.couplerInfo()
+  local best, bestKind, score = nil, nil, -1
+  local nodes = v and v.data and v.data.nodes
+  if type(nodes) == 'table' then
+    for _, n in pairs(nodes) do
+      if type(n) == 'table' and n.cid then
+        local tag, ctag = n.tag, n.couplerTag
+        local kind, sc = nil, -1
+        if type(ctag) == 'string' then kind, sc = 'coupler', ctag:lower():find('fifth') and 3 or 1
+        elseif type(tag) == 'string' then kind, sc = 'hitch', tag:lower():find('fifth') and 2 or 0 end
+        if kind and sc > score then best, bestKind, score = n.cid, kind, sc end
+      end
+    end
+  end
+  local along, up, tagName = nil, nil, nil
+  if best then
+    local ok = pcall(function()
+      local p = obj:getNodePosition(best)
+      local d, u = obj:getDirectionVector(), obj:getDirectionVectorUp()
+      along = p.x * d.x + p.y * d.y + p.z * d.z
+      up = p.x * u.x + p.y * u.y + p.z * u.z
+    end)
+    if not ok then along = nil end
+    local n = nodes[best] or {}
+    tagName = n.couplerTag or n.tag
+  end
+  obj:queueGameEngineLua(string.format(
+    'if hwTraffic_main and hwTraffic_main.onCouplerInfo then hwTraffic_main.onCouplerInfo(%d, %s, %s, %q, %q) end',
+    obj:getId(), along and string.format('%.3f', along) or 'nil', up and string.format('%.3f', up) or 'nil',
+    tostring(bestKind), tostring(tagName)))
 end
 
 -- probe P5 / P6: the AI's state for the debug window

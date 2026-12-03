@@ -19,6 +19,7 @@ M.BEAT_S = 1.0
 
 local tele = require('hwTrafficDev/tele')
 local perf = require('hwTrafficDev/perf')
+local autopilot = require('hwTrafficDev/autopilot')
 
 local st = {
   root = nil,        -- real path of the user folder, with a trailing slash
@@ -377,6 +378,13 @@ function C.perf(a)
   return perf.start(M.path('runs/' .. (st.key or 'nokey') .. '/perf.jsonl'), openAny)
 end
 
+-- The player drives itself along the corridor (autopilot.lua): { on = true, speed_kmh = 105 } / { on = false }
+function C.autopilot(a)
+  if a.on == false then return autopilot.stop() end
+  mkdirs('runs/' .. (st.key or 'nokey'))
+  return autopilot.start(M.path('runs/' .. (st.key or 'nokey') .. '/drive.jsonl'), openAny, a.speed_kmh, a.launch)
+end
+
 function C.screenshot(a)
   local capture = loaded('capture') or require('hwTraffic/capture')
   local name = (a.name or ('shot_' .. os.time())):gsub('[^%w_%-]', '_')
@@ -412,7 +420,7 @@ function M.checkKey()
   local k = readAll(M.path('key.txt'))
   k = k and k:match('^%s*([%w_%-]+)%s*$') or nil
   if k ~= st.key then
-    if st.key then tele.stop(); perf.stop() end
+    if st.key then tele.stop(); perf.stop(); autopilot.stop() end
     st.key, st.nextSeq = k, 1
     if k then mkdirs('runs/' .. k); M.applySha() end
   end
@@ -466,6 +474,7 @@ function M.onUpdate(dtReal, dtSim)
   if st.pollT >= M.POLL_S then st.pollT = 0; M.poll() end
   if tele.on then tele.update(dtReal, mainS()) end
   if perf.on then perf.update(dtReal, mainS()) end
+  if autopilot.on then pcall(autopilot.update, dtReal) end
   st.beatT = st.beatT + dtReal
   if st.beatT >= M.BEAT_S then
     st.beatT = 0
@@ -487,7 +496,7 @@ function M.onExtensionLoaded()
   M.checkKey()
 end
 
-function M.onExtensionUnloaded() tele.stop(); perf.stop() end
+function M.onExtensionUnloaded() tele.stop(); perf.stop(); autopilot.stop() end
 
 -- hwTraffic_main's rebase hook does not reach us; BeamNG.Earth calls every extension's hook
 function M.onBeamNGEarthRebased(info) tele.mark('rebase', { lat = info and info.lat, lon = info and info.lon }) end
