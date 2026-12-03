@@ -397,3 +397,31 @@ PROBE_PHASES = [
 SUITES['perf-probe'] = {
     'steps': stock_start() + [{'do': 'config', **_AIDAN}] + _WARM + perf_phases(PROBE_PHASES, phase_s=90),
 }
+
+
+# Road audit (Aidan's overnight list, 2026-12-03): floating cars, cars off their lanes / off the road on I-90 by the
+# Columbia, no traffic on the other carriageway. At each spot: audit_check.lua (our lines against the game's road
+# graph, our road heights and drawn car heights against the surface, cars per carriageway) and a screenshot; then the
+# player is moved 1.5 km on along the corridor (a chunk move, new Earth tiles) and the next spot is audited.
+_AUDIT = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'audit_check.lua'), encoding='utf-8').read()
+_PLAYER = {'preset': 'Medium', 't': {'debugMode': False, 'nearTier': True}}   # debug off, as a player has it
+I90_VANTAGE = {'lat': 46.94, 'lon': -120.08, 's': 'here', 'cw': None, 'hour': 13.0}   # where Aidan drove I-90
+
+
+def audit_spots(n=6, step_m=1500, tag='a'):
+    steps = []
+    for k in range(n):
+        steps += [{'sleep': 45}, {'do': 'lua', 'code': _AUDIT, 'timeout': 30, 'save': f'audit_{tag}{k}'},
+                  {'do': 'screenshot', 'name': f'audit_{tag}{k}'},
+                  {'do': 'teleport', 's': 'here', 'ahead': step_m, 'shoulder': True}]
+    return steps
+
+
+SUITES['audit-i90'] = {
+    'earth': True,
+    'steps': earth_start(**I90_VANTAGE) + [{'do': 'config', **_PLAYER}] + _WARM + audit_spots(8),
+}
+SUITES['audit-i405'] = {
+    'earth': True,
+    'steps': earth_start(**I405_BUSY_US) + [{'do': 'config', **_PLAYER}] + _WARM + audit_spots(5),
+}
