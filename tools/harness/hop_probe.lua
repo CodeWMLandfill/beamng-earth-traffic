@@ -37,8 +37,10 @@ out.near1500, out.stale, out.total = n15, stale, total
 out.lod2, out.lod2Max = imp and imp.stats.drawn, imp and imp.stats.maxD and math.floor(imp.stats.maxD)
 out.lod1 = pup and pup.stats.shown
 out.lod0 = near and near.stats.shown
-local soft = 0
-for _, e in ipairs(real and real.pool or {}) do if e.state == 'bound' then soft = soft + 1 end end
-out.soft = soft
+local soft, semis = 0, 0
+for _, e in ipairs(real and real.pool or {}) do
+  if e.state == 'bound' then soft = soft + 1; if e.trailer then semis = semis + 1 end end
+end
+out.soft, out.semis, out.couple = soft, semis, real and real.stats.couple
 out.coupled, out.decoupled, out.wrecks = real and real.stats.coupled, real and real.stats.decoupled, real and real.stats.wrecks
 return out

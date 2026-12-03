@@ -584,14 +584,14 @@ _MACRO = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'macro_pr
 _WHEELS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'wheel_probe.lua'), encoding='utf-8').read()
 
 
-def drive_steps(minutes=8, audit_every_s=120, speed_kmh=105, shoulder=None):
+def drive_steps(minutes=8, audit_every_s=120, speed_kmh=105, shoulder=None, after_load=()):
     if QUICK:
         minutes, audit_every_s = min(minutes, 3), 60
     # Owner, watching drive 4 (2026-12-03): the parked test car held traffic up before it drove, then met little of
     # it, and pulled out into a car. So the traffic is loaded afresh right before (no queue left behind the car), and
     # the car starts in a lane at the drive speed, in the biggest gap of the flow (autopilot launch).
     steps = [{'do': 'lua', 'code': _WHEELS, 'timeout': 30, 'save': 'wheels'}] + US_LOAD + [
-             {'wait': 'corridor', 'timeout': 120}, {'sleep': 3},
+             {'wait': 'corridor', 'timeout': 120}, {'sleep': 3}] + list(after_load) + [
              {'do': 'freeze', 'on': False},
              {'do': 'perf', 'on': True}, {'mark': 'drive'},
              {'do': 'autopilot', 'on': True, 'speed_kmh': speed_kmh, 'launch': not shoulder, 'shoulder': shoulder}]
@@ -712,14 +712,17 @@ def earth_go_corridor(lat, lon, hour=None):
         {'wait': 'ready', 'timeout': 180}]
 
 
+# the US data sets each carriageway's truck share (usdata, micro ms.truckShare): config truckShare is only the fallback
+_SEMI_SHARE = ("local S = hwTraffic_main and hwTraffic_main.S; local n = 0; if S and S.W then "
+               "for _, id in ipairs(S.W.cor.order) do S.W.mic[id].truckShare = 0.5; n = n + 1 end end; return n")
 # G2: semis. Half the trucks semis (truckShare 0.5), midday I-405 drive: every semi bind against the game's own
 # coupler hook (events 'coupled' / 'decoupled', main.onCouplerAttached).
 SUITES['semi-hitch'] = {
     'earth': True,
-    'steps': earth_start(**dict(I405_BUSY_US, hour=12.5)) + [{'do': 'config', **_PLAYER},
-                                                             {'do': 'config', 'v': {'truckShare': 0.5}}]
-    + _WARM + drive_steps(minutes=4) + [{'do': 'lua', 'code': _HOP, 'timeout': 30, 'save': 'semis'},
-                                        {'do': 'config', 'v': {'truckShare': 0.08}}],
+    'steps': earth_start(**dict(I405_BUSY_US, hour=12.5)) + [{'do': 'config', **_PLAYER}]
+    + _WARM + [{'do': 'lua', 'code': _HOP, 'timeout': 30, 'save': 'semis_before'}]
+    + drive_steps(minutes=4, after_load=[{'do': 'lua', 'code': _SEMI_SHARE, 'timeout': 10, 'save': 'semi_share'}])
+    + [{'do': 'lua', 'code': _HOP, 'timeout': 30, 'save': 'semis'}],
 }
 # G3: swaps on a grade. I-40 eastbound down Nine Mile Hill (about 5 %), west of Albuquerque, 13:00. Also the owner's
 # "wrong lanes, I-40 west of Albuquerque" on the screenshots.
@@ -749,8 +752,9 @@ SUITES['crash-hold'] = {
     'earth': True,
     'steps': earth_start(**dict(I405_BUSY_US, hour=12.5)) + [{'do': 'config', **_PLAYER}] + _WARM
     + drive_steps(minutes=1)[:-3] + [
+        {'do': 'autopilot', 'on': False}, {'do': 'freeze', 'on': True}, {'sleep': 2},
         {'do': 'lua', 'code': "CRASH_MODE = 'kick'\n" + _CRASH, 'timeout': 30, 'save': 'crash_kick'},
-        {'sleep': 1}, {'do': 'autopilot', 'on': False}, {'do': 'freeze', 'on': True}]
+        {'sleep': 0.5}, {'do': 'lua', 'code': "CRASH_MODE = 'look'\n" + _CRASH, 'timeout': 30, 'save': 'crash_look_0s5'}]
     + [s for k in range(10) for s in ({'sleep': 5}, {'do': 'lua', 'code': "CRASH_MODE = 'look'\n" + _CRASH,
                                                      'timeout': 30, 'save': f'crash_look{k:02d}'})]
     + [{'do': 'teleport', 's': 'here', 'ahead': 600, 'shoulder': True}]

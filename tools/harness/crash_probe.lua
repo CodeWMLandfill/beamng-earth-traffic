@@ -29,14 +29,19 @@ if mode == 'kick' then
   -- one velocity kick on the whole vehicle (its reference node's cluster); UNVERIFIED call, 'look' reads the speed
   local ok, err = pcall(function() v:queueLuaCommand(string.format(
     'obj:applyClusterVelocityScaleAdd(v.data.refNodes[0].ref, 1, %f, %f, 0)', dir.x * 25, dir.y * 25)) end)
-  rawset(_G, '__hwtCrash', { vid = best.vid, t = world.now(), d0 = bd })
-  return { kicked = ok, err = err and tostring(err), vid = best.vid, dist = bd }
+  local vel = v:getVelocity()
+  rawset(_G, '__hwtCrash', { vid = best.vid, car = best.car, t = world.now(), d0 = bd })
+  return { queued = ok, err = err and tostring(err), vid = best.vid, dist = bd,
+    speed0 = math.sqrt(vel.x ^ 2 + vel.y ^ 2) }
 end
 local c = rawget(_G, '__hwtCrash')
 if not c then return { err = 'nothing kicked' } end
 local e = real.byVid[c.vid]
 local v = world.getObj(c.vid)
-local out = { vid = c.vid, since = world.now() - c.t, state = e and e.state, bound = e and e.state == 'bound' }
+-- the pool re-binds vehicles to other model cars: only the same model car counts as held
+local same = e and e.car == c.car
+local out = { vid = c.vid, since = world.now() - c.t, state = e and e.state, same = same,
+  bound = same and e.state == 'bound' or false }
 out.wrecked = e and e.car and e.car.wrecked ~= nil
 local o = rawget(_G, 'map') and map.objects and map.objects[c.vid]
 out.damage = o and o.damage
@@ -45,6 +50,8 @@ if v then
   out.dist = math.sqrt((p.x - pp.x) ^ 2 + (p.y - pp.y) ^ 2)
   local vel = v:getVelocity()
   out.speed = math.sqrt(vel.x ^ 2 + vel.y ^ 2)
+  local d = v:getDirectionVector()
+  out.lateral = math.abs(vel.x * d.y - vel.y * d.x)       -- the kick worked if this is over ~10 m/s just after
 end
 out.carV = e and e.car and e.car.v
 return out
