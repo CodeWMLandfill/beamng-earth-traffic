@@ -112,7 +112,14 @@ local function launch(veh, S1, v)
   local best
   for lane = math.min(1, nl - 1), 0, -1 do
     local ss = {}
-    for _, c in ipairs(cars) do if c.lane == lane and math.abs(c.s - S1.player.s) < 600 then ss[#ss + 1] = c.s end end
+    for _, c in ipairs(cars) do
+      if c.lane == lane and math.abs(c.s - S1.player.s) < 600 then
+        ss[#ss + 1] = c.s
+        -- a soft body's body can be metres from its model place: keep 25 m clear of it (load-i405 2026-12-03: the
+        -- test car was set down onto one and stuck on its bonnet for the whole drive)
+        if c.vid then ss[#ss + 1], ss[#ss + 2] = c.s - 25, c.s + 25 end
+      end
+    end
     ss[#ss + 1], ss[#ss + 2] = S1.player.s - 600, S1.player.s + 600
     table.sort(ss)
     for i = 1, #ss - 1 do
