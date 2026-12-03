@@ -499,6 +499,7 @@ local function update(dtReal, dtSim)
   if world.rebasing() then return cam end
   local tg = config.t
   S.night = world.isNight(model.hour(S.W))
+  real.setNight(S.night)
   diag.run('player', locatePlayer)
   windowCentres(cam)
   diag.run('ground', stepGround, now)
@@ -604,6 +605,10 @@ function M.onPlayerSteer(vid, val) S.steerIn = { vid = vid, val = tonumber(val) 
 function M.onCouple(vid, text)
   real.stats.couple = text
   diag.event('couple', { vid = vid, did = text })
+end
+function M.onCouplerInfo(vid, along, up, kind, tag)
+  real.onCouplerInfo(vid, along, up, kind, tag)
+  diag.event('coupler', { vid = vid, along = along, up = up, kind = kind, tag = tag })
 end
 function M.onAiReport(vid, tag, mode) if probes then probes.onAiReport(vid, tag, mode) end end
 

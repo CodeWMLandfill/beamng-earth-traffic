@@ -102,4 +102,5 @@ for _, id in ipairs(S.cor.order) do
 end
 out.ground = ground.stats
 out.stream = P('stream') and P('stream').stats
-return out
+out.hasMap = hasMap and true or false
+return require('hwTraffic/diag').json(out)

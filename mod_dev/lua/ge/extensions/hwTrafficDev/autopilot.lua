@@ -1,0 +1,124 @@
+-- hwTrafficDev/autopilot: the player car drives itself along the loaded corridor at highway speed, for bug hunting
+-- while moving (Aidan, 2026-12-03: "find bugs while the player is moving, a very different gameplay state").
+-- The game's traffic AI ('traffic' mode) left the freeway at the first exit on Earth, so the player gets what our
+-- real cars get: ai.driveUsingPath on game road-graph nodes that lie on our carriageway, 150..1500 m ahead, planned
+-- again when 600 m are left. A plain lane keeper on our own line, not a driving model.
+-- Each second one line goes to runs/<run>/drive.jsonl: where the player is on the corridor, speed, cars near the
+-- player on each carriageway, drawn counts, corridor moves / reloads, so pops, empty roads and reloads show up.
+local M = {}
+M.on, M.file, M.speed = false, nil, 29
+local acc, planT, wpEnd, lastKey = 0, -1e9, nil, nil
+local P = function(n) return package.loaded['hwTraffic/' .. n] end
+
+local function S() local m = rawget(_G, 'hwTraffic_main'); return m and m.S end
+
+local function plan(veh, S1, force)
+  local geo, ground, config = P('geo'), P('ground'), P('config')
+  if not (S1 and S1.onCorridor and S1.playerCw and S1.player) then return 'off corridor' end
+  local cw = S1.cor.cways[S1.playerCw]
+  local s0 = S1.player.s
+  if not force and wpEnd and s0 < wpEnd - 600 then return nil end
+  local ok, m = pcall(map.getMap)
+  if not ok or not m or not m.nodes then return 'no road graph' end
+  local wps, seen = {}, {}
+  local halfW = 2 * config.v.laneWidth_m + 3
+  local lastS
+  for d = 150, 1500, 150 do
+    local s = math.min(cw.line.length - 5, s0 + d)
+    local x, y, z = geo.sample(cw.line, s, 0)
+    local zr = ground.at(cw, s) or z
+    local ok2, n1, n2 = pcall(map.findClosestRoad, vec3(x, y, zr + 1))
+    if ok2 and n1 and n2 then
+      local best, bs
+      for _, n in ipairs({ n1, n2 }) do
+        local node = m.nodes[n]
+        if node and node.pos and math.abs(node.pos.z - zr) < 4 then
+          local ns, nlat = geo.project(cw.line, node.pos.x, node.pos.y, s, 200)
+          if ns and math.abs(nlat) < halfW and ns > s0 + 40 and (not bs or ns > bs) then best, bs = n, ns end
+        end
+      end
+      if best and not seen[best] then seen[best] = true; wps[#wps + 1] = string.format('%q', best); lastS = bs end
+    end
+    if s >= cw.line.length - 5 then break end
+  end
+  if #wps == 0 then return 'no nodes ahead' end
+  local key = table.concat(wps, ',')
+  wpEnd = lastS
+  if key == lastKey and not force then return nil end
+  lastKey = key
+  veh:queueLuaCommand(string.format('ai.driveUsingPath({wpTargetList = {%s}, driveInLane = "on", avoidCars = "on", '
+    .. 'routeSpeed = %.2f, routeSpeedMode = "limit", aggression = 0.3})', key, M.speed))
+  return 'planned ' .. #wps
+end
+
+function M.start(path, openAny, speed_kmh)
+  M.stop()
+  M.file = (openAny or io.open)(path, 'a')
+  M.on, M.speed, acc, planT, wpEnd, lastKey = true, (speed_kmh or 105) / 3.6, 0, -1e9, nil, nil
+  M.stats = { plans = 0, offT = 0, lastWhy = nil }
+  return { ok = M.file ~= nil, path = path }
+end
+
+function M.stop()
+  if M.file then M.file:close() end
+  M.file, M.on = nil, false
+  local world = P('world')
+  local veh = world and world.playerVehicle()
+  if veh then pcall(function() veh:queueLuaCommand('ai.setMode("disabled")') end) end
+  return { ok = true, stats = M.stats }
+end
+
+local enc = function(v) return require('hwTraffic/diag').json(v) end
+
+function M.update(dtReal)
+  if not M.on then return end
+  local world = P('world')
+  local veh = world and world.playerVehicle()
+  local S1 = S()
+  if not veh or not S1 then return end
+  local t = world.now()
+  if t - planT > 2 then
+    planT = t
+    local why = plan(veh, S1, false)
+    if why then M.stats.lastWhy = why; if why:sub(1, 7) == 'planned' then M.stats.plans = M.stats.plans + 1 end end
+  end
+  acc = acc + (dtReal or 0)
+  if acc < 1 or not M.file then return end
+  acc = 0
+  local vel = veh:getVelocity()
+  local line = { k = 'dr', t = math.floor(t * 100) / 100, onC = S1.onCorridor and 1 or 0, cw = S1.playerCw,
+    s = S1.player and math.floor(S1.player.s), lane = S1.player and S1.player.lane,
+    v = math.floor(math.sqrt(vel.x ^ 2 + vel.y ^ 2) * 3.6), why = M.stats.lastWhy, cor = S1.cor and S1.cor.name }
+  local pos = veh:getPosition()
+  line.x, line.y, line.z = math.floor(pos.x), math.floor(pos.y), math.floor(pos.z * 10) / 10
+  if S1.W and S1.cor then
+    local geo = P('geo')
+    local per = {}
+    for _, id in ipairs(S1.cor.order) do
+      local cw = S1.cor.cways[id]
+      local sP, lat = geo.project(cw.line, pos.x, pos.y)
+      local n1, n3, ahead = 0, 0, 0
+      if sP then
+        for _, c in ipairs(S1.W.mic[id].cars) do
+          local d = math.abs(c.s - sP)
+          if d < 1000 then n1 = n1 + 1 end
+          if d < 300 then n3 = n3 + 1 end
+        end
+      end
+      per[#per + 1] = { id = id, n1k = n1, n300 = n3, lat = lat and math.floor(lat * 10) / 10, len = math.floor(cw.line.length) }
+      ahead = ahead
+    end
+    line.cw_ = per
+  end
+  local nm, pp, imp, st = P('nearmodels'), P('puppets'), P('impostors'), P('stream')
+  line.near = nm and nm.stats.shown
+  line.pup = pp and pp.stats and pp.stats.shown
+  line.imp = imp and imp.stats and imp.stats.drawn
+  line.moves, line.reloads = st and st.stats.moves, st and st.stats.reloads
+  local g = P('ground')
+  if g then local n, e = g.summary(); line.gEst = n > 0 and math.floor(e / n * 100) or nil end
+  M.file:write(enc(line), '\n')
+  M.file:flush()
+end
+
+return M
