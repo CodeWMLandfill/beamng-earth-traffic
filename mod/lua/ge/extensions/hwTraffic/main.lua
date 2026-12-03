@@ -338,7 +338,9 @@ local function windowCentres(cam)
       env.centre[id], env.playerS[id] = S.player.s, S.player.s
     else
       local s, lat = geo.project(cw.line, px, py)
-      if s and math.abs(lat) < 400 then env.centre[id] = s end
+      -- up to the farthest pairing usdata makes (OPP_M, 600 m): beyond 400 m the other carriageway had no model
+      -- cars at all, only LOD 2 from the macro model
+      if s and math.abs(lat) < 650 then env.centre[id] = s end
     end
   end
   -- spawning: never pop a ramp car into view within 150 m of the camera

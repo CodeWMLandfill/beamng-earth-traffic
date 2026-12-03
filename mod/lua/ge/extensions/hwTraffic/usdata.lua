@@ -330,14 +330,18 @@ function M.pick(lat, lon, heading, maxDist)
   return best, bestS, bestD, bestE
 end
 
--- The other carriageway of the same road beside point p (bearing b): same ref, the opposite way, within 120 m.
+-- The other carriageway of the same road beside point p (bearing b): same ref, the opposite way, within OPP_M.
+-- 0.8.2 (owner: "I can see an oncoming road with no traffic"): it was 120 m, and on the WA data 18 % of the road
+-- has its carriageways farther apart than that (I-90 and I-5 in the hills, US 395): no oncoming traffic was loaded
+-- there at all. Same ref and the opposite bearing keep it the same road.
+M.OPP_M = 600
 function M.opposite(main, p, b)
   local best, bestD, bestS
-  for _, c in ipairs(M.chainsNear(p[1], p[2], 0.003)) do
+  for _, c in ipairs(M.chainsNear(p[1], p[2], 0.008)) do
     local ch = M.chain(c.st, c.e)
     if ch and ch ~= main and (main.ref == '' or ch.ref == main.ref) then
       local s, d, b2 = M.project(ch, p[1], p[2])
-      if s and d < 120 and angleDiff(b2, (b + 180) % 360) < 40 and (not bestD or d < bestD) then
+      if s and d < (main.ref == '' and 120 or M.OPP_M) and angleDiff(b2, (b + 180) % 360) < 40 and (not bestD or d < bestD) then
         best, bestD, bestS = ch, d, s
       end
     end

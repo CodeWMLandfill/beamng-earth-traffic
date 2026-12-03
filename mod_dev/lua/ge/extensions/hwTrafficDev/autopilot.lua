@@ -12,6 +12,37 @@ local P = function(n) return package.loaded['hwTraffic/' .. n] end
 
 local function S() local m = rawget(_G, 'hwTraffic_main'); return m and m.S end
 
+-- 'pursuit' (default since 2026-12-03 drive 3: the game AI on BeamNG.Earth drifted off I-90 even with good waypoints):
+-- our own lane keeper. Each frame: steer toward a point LOOK m ahead on the lane centre of our line (pure pursuit),
+-- throttle / brake on the speed error. Needs no road graph, so gaps and graph quirks do not stop the test drive.
+-- 'ai': the game AI on road-graph waypoints, as before.
+M.mode = 'pursuit'
+local integ = 0
+local function pursue(veh, S1, dt)
+  local geo, micro = P('geo'), P('micro')
+  local cw = S1.cor.cways[S1.playerCw]
+  local vel = veh:getVelocity()
+  local v = math.sqrt(vel.x ^ 2 + vel.y ^ 2)
+  local lane = math.max(0, math.min((S1.player.lane or 0), 3))
+  M.lane = M.lane or lane
+  local look = math.max(18, v * 1.3)
+  local sT = math.min(cw.line.length - 1, S1.player.s + look)
+  local x, y = geo.sample(cw.line, sT, micro.laneLat(cw, M.lane, sT))
+  local p = veh:getPosition()
+  local d = veh:getDirectionVector()
+  local tx, ty = x - p.x, y - p.y
+  local ang = math.atan2(d.x * ty - d.y * tx, d.x * tx + d.y * ty)    -- > 0: the point is to the left
+  local steer = math.max(-1, math.min(1, -M.steerGain * ang))
+  local err = M.speed - v
+  integ = math.max(-5, math.min(5, integ + err * (dt or 0)))
+  local u = 0.15 * err + 0.03 * integ
+  local thr, brk = math.max(0, math.min(1, u)), math.max(0, math.min(1, -u * 0.6))
+  veh:queueLuaCommand(string.format('input.event("steering", %.4f, 2); input.event("throttle", %.3f, 2); '
+    .. 'input.event("brake", %.3f, 2)', steer, thr, brk))
+  M.lastAng = ang
+end
+M.steerGain = 2.0
+
 local function plan(veh, S1, force)
   local geo, ground, config = P('geo'), P('ground'), P('config')
   if not (S1 and S1.onCorridor and S1.playerCw and S1.player) then return 'off corridor' end
@@ -23,8 +54,11 @@ local function plan(veh, S1, force)
   local wps, seen = {}, {}
   local halfW = 2 * config.v.laneWidth_m + 3
   local lastS
+  local ng = P('navgap')
+  local gapS = ng and ng.first(cw, s0, s0 + 1500)
   for d = 150, 1500, 150 do
     local s = math.min(cw.line.length - 5, s0 + d)
+    if gapS and s > gapS - 20 then break end
     local x, y, z = geo.sample(cw.line, s, 0)
     local zr = ground.at(cw, s) or z
     local ok2, n1, n2 = pcall(map.findClosestRoad, vec3(x, y, zr + 1))
@@ -56,7 +90,11 @@ function M.start(path, openAny, speed_kmh)
   M.file = (openAny or io.open)(path, 'a')
   M.on, M.speed, acc, planT, wpEnd, lastKey = true, (speed_kmh or 105) / 3.6, 0, -1e9, nil, nil
   M.stats = { plans = 0, offT = 0, lastWhy = nil }
-  return { ok = M.file ~= nil, path = path }
+  M.lane, integ = nil, 0
+  local world = P('world')
+  local veh = world and world.playerVehicle()
+  if veh and M.mode == 'pursuit' then pcall(function() veh:queueLuaCommand('ai.setMode("disabled")') end) end
+  return { ok = M.file ~= nil, path = path, mode = M.mode }
 end
 
 function M.stop()
@@ -64,7 +102,8 @@ function M.stop()
   M.file, M.on = nil, false
   local world = P('world')
   local veh = world and world.playerVehicle()
-  if veh then pcall(function() veh:queueLuaCommand('ai.setMode("disabled")') end) end
+  if veh then pcall(function() veh:queueLuaCommand('ai.setMode("disabled"); input.event("steering", 0, 2); '
+    .. 'input.event("throttle", 0, 2); input.event("brake", 0, 2)') end) end
   return { ok = true, stats = M.stats }
 end
 
@@ -77,7 +116,40 @@ function M.update(dtReal)
   local S1 = S()
   if not veh or not S1 then return end
   local t = world.now()
-  if t - planT > 2 then
+  if M.mode == 'pursuit' then
+    if S1.onCorridor and S1.playerCw and S1.player then
+      pursue(veh, S1, dtReal)
+      M.stats.lastWhy = 'pursuit'
+    else
+      veh:queueLuaCommand('input.event("throttle", 0, 2); input.event("brake", 0.5, 2)')
+      M.stats.lastWhy = 'off corridor'
+    end
+  end
+  -- a gap in the game's road graph (a bridge BeamNG.Earth left out, navgap.lua) right ahead: the AI cannot drive it
+  -- (2026-12-03 the test car left I-90 there), so the car is put across it at its speed, the way it would come out
+  local ng = P('navgap')
+  if M.mode == 'ai' and ng and S1.onCorridor and S1.playerCw and S1.player and (not M.hopT or t - M.hopT > 3) then
+    local cw = S1.cor.cways[S1.playerCw]
+    local g = ng.first(cw, S1.player.s, S1.player.s + 40)
+    if g then
+      local st = ng.state[cw.id]
+      local i = math.floor(g / ng.STEP)
+      while st and st.bad[i] and i < math.floor(g / ng.STEP) + 80 do i = i + 1 end
+      local sOut = (i + 1) * ng.STEP
+      local geo, ground, real = P('geo'), P('ground'), P('real')
+      local lat = P('micro').laneLat(cw, math.max(0, S1.player.lane or 0), sOut)
+      local x, y, z, dx, dy = geo.sample(cw.line, sOut, lat)
+      local zr = ground.at(cw, sOut) or ground.near(cw, sOut) or z
+      local vel = veh:getVelocity()
+      local v = math.sqrt(vel.x ^ 2 + vel.y ^ 2)
+      pcall(real.teleVel, veh, vec3(x, y, zr), vec3(dx, dy, 0):normalized(), v, 0.6)
+      M.hopT, M.stats.hops = t, (M.stats.hops or 0) + 1
+      M.stats.lastWhy = string.format('hopped a road-graph gap %d-%d m', g, sOut)
+      planT, wpEnd, lastKey = -1e9, nil, nil
+      return
+    end
+  end
+  if M.mode == 'ai' and t - planT > 2 then
     planT = t
     local why = plan(veh, S1, false)
     if why then M.stats.lastWhy = why; if why:sub(1, 7) == 'planned' then M.stats.plans = M.stats.plans + 1 end end
@@ -88,7 +160,8 @@ function M.update(dtReal)
   local vel = veh:getVelocity()
   local line = { k = 'dr', t = math.floor(t * 100) / 100, onC = S1.onCorridor and 1 or 0, cw = S1.playerCw,
     s = S1.player and math.floor(S1.player.s), lane = S1.player and S1.player.lane,
-    v = math.floor(math.sqrt(vel.x ^ 2 + vel.y ^ 2) * 3.6), why = M.stats.lastWhy, cor = S1.cor and S1.cor.name }
+    v = math.floor(math.sqrt(vel.x ^ 2 + vel.y ^ 2) * 3.6), why = M.stats.lastWhy, cor = S1.cor and S1.cor.name,
+    ang = M.lastAng and math.floor(math.deg(M.lastAng) * 10) / 10 }
   local pos = veh:getPosition()
   line.x, line.y, line.z = math.floor(pos.x), math.floor(pos.y), math.floor(pos.z * 10) / 10
   if S1.W and S1.cor then
