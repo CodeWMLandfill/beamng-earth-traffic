@@ -23,9 +23,9 @@ M.v = {
   worldNearHighway = 2,           -- ... at most this many while the player is on or beside one of our highways
   worldLaneMargin_m = 1.5,        -- a game car within the lanes + this of one of our carriageways is on our highway
   worldAlongCos = 0.85,           -- ... when it heads along it (|cos| above this: not a bridge or a crossing road)
-  worldOnHighway_s = 1.0,         -- ... for this long: then the game respawns it elsewhere at a hidden moment
+  worldOnHighway_s = 1.0,         -- ... for this long: then it is parked (out of the game's traffic) at a hidden moment
   worldRespawnDist_m = 150,       -- farther than this from the camera counts as hidden even in view
-  worldRespawnCool_s = 5,         -- one respawn try per car this often
+  worldUnparkCool_s = 3,          -- away from our highways, one parked game car goes back to the game this often
   worldPinRange_m = 400,          -- a game car on our highway this close is pinned into our model (model cars follow it)
   -- 0.8.2 (owner: "be more picky about what cars are loaded near the player"): LOD 0 is the soft body's own
   -- look now, so a car goes soft body later (7 -> 4.5 s, busy 4 -> 3 s) and back sooner (9 -> 6 s): fewer

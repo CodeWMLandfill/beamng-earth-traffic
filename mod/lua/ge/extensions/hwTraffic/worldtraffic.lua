@@ -9,19 +9,21 @@
 --
 -- The physics budget (Aidan: physics cars always capped at 10): our bound soft bodies + the game's ACTIVE traffic
 -- cars <= config.v.physicsCap. On or beside a highway the mod comes first: the game's traffic gets what our wanted
--- soft bodies leave, and at most worldNearHighway; away from highways it gets worldMax. The game's vehicle pooling
--- switches its extra cars off (setActiveAmount), so its cars far away are parked, not deleted. Our soft-body slots
--- are what the game's active cars leave (M.ourCap), so the two never add up past the cap.
+-- soft bodies leave, and at most worldNearHighway; away from highways it gets worldMax. Extra game cars are parked
+-- by the mod (farthest hidden first: out of the game's list, switched off), not deleted, and handed back one at a
+-- time once the player is away from our highways. Our soft-body slots are what the game's active cars leave
+-- (M.ourCap), so the two never add up past the cap.
 --
 -- Keeping the game's cars off our highways: a game car that drives onto one of our carriageways (an on-ramp, a
--- respawn onto a motorway) is sent elsewhere by the game's own respawn (forceTeleport) at a hidden moment. Until
--- then (in view and close) it is pinned into our model like the player, so model cars and puppets follow it and
--- never drive through it.
+-- respawn onto a motorway) is parked at a hidden moment (the game's own forceTeleport brought them straight back
+-- near the player, in-game run 20261203_130722). Until then (in view and close) it is pinned into our model like
+-- the player, so model cars and puppets follow it and never drive through it.
 --
 -- Engine calls (UNVERIFIED, all pcall'd, the names from lua/ge/extensions/gameplay/traffic.lua):
 --   gameplay_traffic.getState() -> 'off'|'loading'|'spawning'|'on'   getTrafficList()   getTrafficData()
 --   setupTraffic(amount, policeRatio, options)   setActiveAmount(n)   forceTeleport(id)   removeTraffic(id, stopAi)
---   deactivate(stopAi)   deleteVehicles()   veh:getActive()
+--   insertTraffic(id)   getTrafficPool():removeVeh(id)   deactivate(stopAi)   deleteVehicles()   veh:getActive()
+-- In game (run 20261203_130722): setupTraffic, setActiveAmount, forceTeleport, getActive exist and run without error.
 local config = require('hwTraffic/config')
 local diag = require('hwTraffic/diag')
 local world = require('hwTraffic/world')
@@ -33,12 +35,13 @@ local M = {}
 
 M.state = 'idle'        -- 'idle' | 'starting' | 'on' | 'failed'
 M.ours = false          -- true when this module started the game's traffic (stop() then removes it again)
-M.target = nil          -- the active amount last asked of the game
+M.target = nil          -- the game's share of the physics cars now
+M.asked = nil           -- the active amount last passed to setActiveAmount
 M.active = 0            -- the game's active traffic cars (not ours, not the player), measured
 M.total = 0
 M.guests = {}           -- vid -> { car = pinned model car, cwId, ms }
 M.watch = {}            -- vid -> { since = first seen on a highway, tried = last respawn try }
-M.parked = {}           -- vid -> true: switched off by us (only when the game has no setActiveAmount)
+M.parked = {}           -- vid -> true: switched off and out of the game's list by us (park / unpark)
 M.stats = { started = 0, respawned = 0, pinned = 0, unlisted = 0, setAmount = 0, apiMissing = 0 }
 M.lastErr = nil
 
@@ -172,17 +175,56 @@ function M.stop(W)
   for vid in pairs(M.guests) do unpin(vid) end
   if W then scrub(W) end
   M.watch = {}
-  for id in pairs(M.parked) do local veh = world.getObj(id); if veh then pcall(function() veh:setActive(1) end) end end
+  for id in pairs(M.parked) do
+    local veh = world.getObj(id)
+    if veh then
+      if M.ours then pcall(function() veh:delete() end)     -- out of the game's list: deleteVehicles misses it
+      else call('insertTraffic', id); pcall(function() veh:setActive(1) end) end
+    end
+  end
   M.parked = {}
   if M.ours then
     call('deactivate', true)
     call('deleteVehicles')
     diag.log('I', 'world', 'removed the game traffic we started')
     diag.event('worldTraffic', { on = false })
-  elseif M.state == 'on' and M.target then
+  elseif M.state == 'on' and M.asked then
     call('setActiveAmount', config.v.worldMax)    -- the player's own traffic: give back what we held off
   end
-  M.state, M.ours, M.target, M.active, M.total, M.W = 'idle', false, nil, 0, 0, nil
+  M.state, M.ours, M.target, M.asked, M.active, M.total, M.W = 'idle', false, nil, nil, 0, 0, nil
+end
+
+-- ------------------------------------------------------------------ parking game cars ourselves
+-- In-game run 20261203_130722_worldtraffic (I-405 at 17:00): setActiveAmount(2) did not switch active cars off (8
+-- stayed active, physics 8-11 > 10, our soft bodies starved at 0-3), and forceTeleport put cars right back near the
+-- player, onto the motorway too (208 respawns in 10 min, 2-7 game cars on our lanes at all times). So the mod parks
+-- them itself: out of the game's traffic list and vehicle pool (the game neither respawns nor re-activates them),
+-- switched off. A parked car goes back to the game only away from our highways (unpark), one at a time.
+local function park(id, veh, why)
+  call('removeTraffic', id, true)
+  pcall(function()
+    local g = gt()
+    local pool = g and g.getTrafficPool and g.getTrafficPool()
+    if pool and pool.removeVeh then pool:removeVeh(id) end
+  end)
+  pcall(function() veh:setActive(0) end)
+  unpin(id)
+  M.watch[id] = nil
+  M.parked[id] = true
+  M.stats.parked = (M.stats.parked or 0) + 1
+  diag.event('worldPark', { vid = id, why = why })
+end
+
+local function unpark(id)
+  M.parked[id] = nil
+  local veh = world.getObj(id)
+  if not veh then return false end
+  call('insertTraffic', id)
+  pcall(function() veh:setActive(1) end)
+  call('forceTeleport', id)       -- the game puts it on a road of its choosing (away from the player: we are off-highway)
+  M.stats.unparked = (M.stats.unparked or 0) + 1
+  diag.event('worldUnpark', { vid = id })
+  return true
 end
 
 -- ------------------------------------------------------------------ per update (5 Hz from main)
@@ -211,98 +253,83 @@ function M.update(ctx)
   if not okL or type(list) ~= 'table' then return end
   local ids = {}
   for _, id in ipairs(list) do ids[#ids + 1] = id end
-  local active, total = 0, 0
   local seen = {}
   local cam = ctx.cam
-  local actives = {}       -- { id, veh, d, hidden } of the game's active cars (the setActiveAmount fallback)
+  local actives = {}       -- { id, veh, d, hidden } of the game's active cars (not parked this update)
   for _, id in ipairs(ids) do
     if ctx.ownVid and ctx.ownVid(id) then
       -- one of ours ended up in the game's list (its spawner, its pooling): out again, AI left as it is
       call('removeTraffic', id, false)
       M.stats.unlisted = M.stats.unlisted + 1
-    elseif id ~= ctx.playerVid then
+    elseif id ~= ctx.playerVid and not M.parked[id] then
       local veh = world.getObj(id)
-      if veh then
-        total = total + 1
-        local on = vehActive(veh, id)
-        if on then
-          active = active + 1
-          if cam then
-            local p = veh:getPosition()
-            local vis, d = inView(cam, p.x, p.y, p.z)
-            actives[#actives + 1] = { id = id, veh = veh, d = d, hidden = (not vis) or d > v.worldRespawnDist_m }
-          end
-        end
-        local cwId, s, lat
-        if on and ctx.cor then
-          local c = world.vehCentre(veh)
-          local _, vel, dir = world.vehPose(veh)
+      if veh and vehActive(veh, id) then
+        local c = world.vehCentre(veh)
+        local vis, d = true, 0
+        if cam then vis, d = inView(cam, c.x, c.y, c.z) end
+        local hidden = (not vis and d > v.hiddenDist_m) or d > v.worldRespawnDist_m
+        local cwId, s, lat, vel
+        if ctx.cor then
+          local _, vl, dir = world.vehPose(veh)
+          vel = vl
           cwId, s, lat = M.onHighway(ctx.cor, c.x, c.y, dir.x, dir.y)
-          if cwId then
-            seen[id] = true
-            local w = M.watch[id]
-            if not w then w = { since = t }; M.watch[id] = w end
-            local x, y, z = c.x, c.y, c.z
-            local vis, d = true, 0
-            if cam then vis, d = inView(cam, x, y, z) end
-            local hidden = (not vis and d > v.hiddenDist_m) or d > v.worldRespawnDist_m
-            if t - w.since >= v.worldOnHighway_s and hidden and t - (w.tried or -math.huge) > v.worldRespawnCool_s then
-              w.tried = t
-              local ok = call('forceTeleport', id)
-              if ok then
-                M.stats.respawned = M.stats.respawned + 1
-                diag.event('worldRespawn', { vid = id, cw = cwId, s = s, d = d })
-              end
-              unpin(id)
-            elseif ctx.W and d < v.worldPinRange_m then
-              local _, _, _, dx, dy = geo.sample(ctx.cor.cways[cwId].line, s, 0)
-              pin(ctx.W, id, veh, cwId, s, lat, vel.x * dx + vel.y * dy)
-            else
-              unpin(id)
-            end
+        end
+        local parked = false
+        if cwId then
+          seen[id] = true
+          local w = M.watch[id]
+          if not w then w = { since = t }; M.watch[id] = w end
+          if t - w.since >= v.worldOnHighway_s and hidden then
+            park(id, veh, 'highway')                -- on our highway and nobody sees it: gone for good while here
+            M.stats.respawned = M.stats.respawned + 1
+            parked = true
+          elseif ctx.W and d < v.worldPinRange_m then
+            local _, _, _, dx, dy = geo.sample(ctx.cor.cways[cwId].line, s, 0)
+            pin(ctx.W, id, veh, cwId, s, lat, vel.x * dx + vel.y * dy)
+          else
+            unpin(id)
           end
         end
+        if not parked then actives[#actives + 1] = { id = id, veh = veh, d = d, hidden = hidden } end
       end
     end
   end
   for id in pairs(M.watch) do if not seen[id] then M.watch[id] = nil; unpin(id) end end
   for id in pairs(M.guests) do if not seen[id] then unpin(id) end end
-  M.active, M.total = active, total
-  -- the budget: ask the game for its share only when it changes
+  -- parked cars the game or the player deleted
+  for id in pairs(M.parked) do if not world.getObj(id) then M.parked[id] = nil end end
+  -- the budget: tell the game its share (its pooling may use it), and hold it ourselves
   local want = M.worldTarget(v, ctx.onHighway, ctx.ourNeed)
-  if type(g.setActiveAmount) ~= 'function' then
-    M.target = want
-    M.fallbackPool(actives, want, ids)
-  elseif want ~= M.target then
-    local ok = call('setActiveAmount', want)
-    if ok then
-      M.target = want
+  M.target = want
+  if want ~= M.asked and type(g.setActiveAmount) == 'function' then
+    if call('setActiveAmount', want) then
+      M.asked = want
       M.stats.setAmount = M.stats.setAmount + 1
       diag.event('worldBudget', { target = want, onHighway = ctx.onHighway and true or false, ours = ctx.ourNeed })
     end
   end
-end
-
--- No setActiveAmount in this game version: switch the farthest hidden extra cars off ourselves (one per update) and
--- back on when the share grows again. A car switched off here and later gone from the list is forgotten.
-function M.fallbackPool(actives, want, ids)
-  local listed = {}
-  for _, id in ipairs(ids) do listed[id] = true end
-  for id in pairs(M.parked) do if not listed[id] then M.parked[id] = nil end end
-  local n = #actives
-  if n > want then
-    table.sort(actives, function(a, b) return a.d > b.d end)
-    for _, a in ipairs(actives) do
-      if a.hidden then
-        if pcall(function() a.veh:setActive(0) end) then M.parked[a.id] = true; M.active = M.active - 1 end
-        return
-      end
+  if #actives > want then
+    -- the farthest hidden ones first, as many as it takes this update (a car in view is never switched off)
+    table.sort(actives, function(x, y) return x.d > y.d end)
+    local over = #actives - want
+    local keep = {}
+    for _, x in ipairs(actives) do
+      if over > 0 and x.hidden then park(x.id, x.veh, 'budget'); over = over - 1 else keep[#keep + 1] = x end
     end
-  elseif n < want then
+    actives = keep
+  elseif #actives < want and not ctx.onHighway and t - (M.unparkT or -math.huge) >= v.worldUnparkCool_s then
+    -- away from our highways only (on one, a car handed back would be respawned near the player, onto it too)
     for id in pairs(M.parked) do
+      if unpark(id) then M.unparkT = t; break end
+    end
+  end
+  local n = 0
+  for _ in pairs(M.parked) do n = n + 1 end
+  M.active, M.total = #actives, #actives + n
+  for _, id in ipairs(ids) do
+    if not M.parked[id] and id ~= ctx.playerVid and not (ctx.ownVid and ctx.ownVid(id)) then
       local veh = world.getObj(id)
-      M.parked[id] = nil
-      if veh and pcall(function() veh:setActive(1) end) then M.active = M.active + 1; return end
+      if veh and not vehActive(veh, id) then M.total = M.total + 1 end
     end
   end
 end
@@ -311,7 +338,7 @@ function M.summary()
   local n = 0
   for _ in pairs(M.guests) do n = n + 1 end
   return { state = M.state, ours = M.ours, active = M.active, total = M.total, target = M.target, guests = n,
-    respawned = M.stats.respawned, err = M.lastErr }
+    respawned = M.stats.respawned, parked = M.stats.parked or 0, err = M.lastErr }
 end
 
 return M

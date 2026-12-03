@@ -17,6 +17,12 @@
 - **No fighting over vehicles.** While this is on, the game's traffic is never taken over (`autoTakeover` waits); a car
   of our pool that ends up in the game's traffic list is taken out again. Turning the mod off removes the game
   traffic the mod started and leaves traffic the player started alone.
+- **In-game fix (run 20261203_130722_worldtraffic, I-405 at 17:00).** `setActiveAmount(2)` ran but left 8 cars
+  active (physics 8-11, our soft bodies starved at 0-3), and `forceTeleport` put cars straight back near the player
+  and onto the motorway (208 respawns in 10 min, 2-7 game cars on our lanes). Now the mod parks game cars itself:
+  out of the game's traffic list and vehicle pool, switched off. A game car on our highway is parked once hidden; extra
+  cars over the share are parked farthest hidden first (as many as it takes, never one in view). Parked cars go back
+  to the game one every 3 s (`worldUnparkCool_s`), and only away from our highways.
 - Engine calls are unverified (all pcall'd); without `setActiveAmount` the mod parks the farthest hidden extra game
   cars itself. Needs an in-game check: where the game spawns and re-activates its cars, and its respawns on Earth.
 

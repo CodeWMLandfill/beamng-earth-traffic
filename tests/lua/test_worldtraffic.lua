@@ -58,7 +58,9 @@ function S.game_traffic_runs_beside_ours_on_fake_engine()
     list[#list + 1] = side.id; list[#list + 1] = ahead.id; list[#list + 1] = behind.id
     state = 'on'
   end
+  -- as in the game (run 20261203_130722): asked, but no active car is switched off
   gameplay_traffic.setActiveAmount = function(n) calls.amount[#calls.amount + 1] = n end
+  gameplay_traffic.insertTraffic = function(id) list[#list + 1] = id; calls.inserted = (calls.inserted or 0) + 1 end
   gameplay_traffic.forceTeleport = function(id)
     calls.tele[id] = (calls.tele[id] or 0) + 1
     move(E.vehicles[id], 600, 3000, 1, 0, 0)        -- the game puts it on some other road
@@ -72,7 +74,7 @@ function S.game_traffic_runs_beside_ours_on_fake_engine()
 
   main.onExtensionLoaded()
   E.player = E.newVehicle(vec3(1.8, 0, 0.5), vec3(0, 1, 0), 27)
-  local worst, pinnedSeen, smuggled = 0, false, nil
+  local worst, pinnedSeen, smuggled, worldWorst = 0, false, nil, 0
   for f = 1, 60 * 60 do
     E.frame = f
     local dt = E.dt
@@ -90,6 +92,7 @@ function S.game_traffic_runs_beside_ours_on_fake_engine()
     local nReal = 0
     for _ in pairs(main.S.T.real) do nReal = nReal + 1 end
     worst = math.max(worst, nReal + worldtraffic.active)
+    if f > 600 then worldWorst = math.max(worldWorst, worldtraffic.active) end
     if worldtraffic.guests[ahead and ahead.id or -1] then pinnedSeen = true end
   end
   for name, t in pairs(diag.timers) do T.eq(t.errors or 0, 0, 'no errors in ' .. name) end
@@ -97,9 +100,13 @@ function S.game_traffic_runs_beside_ours_on_fake_engine()
   T.eq(calls.setupN, config.v.worldMax, 'with worldMax cars')
   T.ok(main.S.onCorridor, 'player on the corridor')
   for _, x in ipairs({ side, ahead, behind }) do T.ok(not real.byVid[x.id], 'the game cars are never taken over') end
-  T.ok(calls.tele[behind.id], 'the hidden car on our highway was sent elsewhere')
-  T.ok(not calls.tele[side.id], 'the side-road car stays')
-  T.ok(not calls.tele[ahead.id], 'the car in view just ahead is not teleported away in front of the player')
+  T.ok(worldtraffic.parked[behind.id] and not behind.active, 'the hidden car on our highway is parked')
+  local listed = {}
+  for _, id in ipairs(list) do listed[id] = true end
+  T.ok(not listed[behind.id], '... out of the game list, so the game cannot respawn it onto our highway')
+  T.ok(not worldtraffic.parked[ahead.id] and ahead.active, 'the car in view just ahead is not switched off in front of the player')
+  T.ok(worldWorst <= config.v.worldNearHighway + 1, 'on the highway the game share is held by parking: ' .. worldWorst)
+  T.ok(next(calls.tele) == nil, 'nothing handed back while the player is on the highway')
   T.ok(pinnedSeen, 'the car ahead is pinned into our model')
   local g = worldtraffic.guests[ahead.id]
   T.ok(g and g.car.tier == 'player' and g.car.pinned, 'pinned like the player: never drawn or promoted')
@@ -111,6 +118,17 @@ function S.game_traffic_runs_beside_ours_on_fake_engine()
   T.ok(real.stats.binds > 0, 'our soft bodies still bound: ' .. real.stats.binds)
   T.ok(smuggled and calls.removed[smuggled], 'our own car taken out of the game list again')
   T.ok(main.uiState().world.state == 'on', 'the Traffic tab shows it')
+  -- away from our highways: parked cars go back to the game, one per worldUnparkCool_s
+  local nParked = 0
+  for _ in pairs(worldtraffic.parked) do nParked = nParked + 1 end
+  T.ok(nParked >= 1, 'cars parked: ' .. nParked)
+  worldtraffic.unparkT = nil
+  worldtraffic.update({ W = main.S.W, cor = main.S.cor, onHighway = false, ourNeed = 0, playerVid = E.player.id,
+    ownVid = function(id) return real.byVid[id] ~= nil end, cam = { x = 0, y = 0, z = 2, fx = 0, fy = 1, fz = 0 } })
+  T.eq(calls.inserted, 1, 'one parked car handed back off the highway')
+  local back = 0
+  for _ in pairs(calls.tele) do back = back + 1 end
+  T.eq(back, 1, '... and placed by the game')
   -- mod off: the game traffic we started is removed, no guest is left in the model
   local W = main.S.W
   main.setEnabled(false)
