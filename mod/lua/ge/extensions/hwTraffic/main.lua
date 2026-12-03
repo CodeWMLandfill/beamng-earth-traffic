@@ -289,8 +289,8 @@ function M.unloadCorridor()
       for _, c in ipairs(S.W.mic[id].cars) do if c.vid then real.unbind(c) end end
     end
   end
-  puppets.clear()
-  nearmodels.clear()
+  puppets.hideAll()
+  nearmodels.hideAll()
   fade.reset()
   S.cor, S.W, S.T, S.player, S.puppetSet, S.nearSet, S.lod1Set, S.farSet = nil, nil, tiers.new(), nil, {}, {}, {}, {}
   msg('corridor unloaded')

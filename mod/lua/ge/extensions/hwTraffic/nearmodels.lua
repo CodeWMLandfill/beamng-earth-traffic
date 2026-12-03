@@ -527,6 +527,18 @@ function M.updateFar(set, poseOf, cam, night, frameT, cwOf)
   M.stats.farShown = updateLevel(M.levels[2], set, poseOf, cam, night, frameT, cwOf)
 end
 
+-- A corridor unloaded: every object hidden and free again, kept for the next corridor (puppets.hideAll).
+function M.hideAll()
+  for _, p in pairs(M.pool) do
+    for _, it in ipairs(p) do hideNow(it) end
+  end
+  for _, L in ipairs(M.levels) do
+    for k in pairs(L.byCar) do L.byCar[k] = nil end
+    L.ghosts = {}
+  end
+  clearBeams()
+end
+
 function M.clear()
   for _, p in pairs(M.pool) do
     for _, it in ipairs(p) do

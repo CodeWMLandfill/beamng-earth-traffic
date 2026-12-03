@@ -96,6 +96,15 @@ function S.puppets_use_variant_mesh_and_lod_switch()
     if not shape:find('_lod') then for _, it in ipairs(p) do if it.hidden and not it.car then hidden = hidden + 1 end end end
   end
   T.eq(hidden, #list, 'one-level objects released')
+  -- a corridor unload hides every object and keeps it (no create burst on the next corridor, 2026-12-03)
+  local objs, created = puppets.stats.objects, puppets.stats.created
+  puppets.hideAll()
+  T.eq(next(puppets.byCar), nil, 'no car holds an object after hideAll')
+  T.eq(puppets.stats.objects, objs, 'objects kept')
+  for _, p in pairs(puppets.pool) do for _, it in ipairs(p) do T.ok(it.hidden and not it.car, 'hidden and free') end end
+  for f = 40, 40 + math.ceil(#list / per) do puppets.update(set, poseOf, cam, false, f, nil) end
+  T.eq(puppets.stats.shown, #list, 'all drawn again')
+  T.eq(puppets.stats.created, created, 'from the kept objects: none created')
   config.t.puppetLodShapes = false
   puppets.clear()
 end

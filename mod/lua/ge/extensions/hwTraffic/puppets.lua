@@ -322,6 +322,16 @@ function M.update(set, poseOf, cam, night, frameT, cwOf)
   M.stats.shown = shown
 end
 
+-- A corridor unloaded (a teleport, a soft load of another road): every object hidden and free again, kept for the
+-- next corridor. Deleting them made the new corridor create them all again, 5-13 ms each, 8 a frame: 70-150 ms frames
+-- for half a second after every load (harness first-load 2026-12-03). clear() deletes them (mod off, level unload).
+function M.hideAll()
+  for _, p in pairs(M.pool) do
+    for _, it in ipairs(p) do hideNow(it) end
+  end
+  M.byCar, M.ghosts = {}, {}
+end
+
 function M.clear()
   for _, p in pairs(M.pool) do
     for _, it in ipairs(p) do
