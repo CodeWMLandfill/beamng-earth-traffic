@@ -198,6 +198,33 @@ wrote heights in 0.1 m steps) and skipping road rays that hit an overpass (> 1.5
 
     Seen, not fixed: two real cars (vids 21295, 21604) are swapped in and out every 1-10 s for the whole run, and some
     pairs flip within 0.1 s (cars 58 / 106 at 184-185 s): swap thrash near a slow queue, worth a look in tiers.lua.
+- **Spin and mismatch checkers (2026-12-02), contrarian pass first.** A fresh reviewer read the checkers and the
+  five West Coast USA smoke runs. Findings: swap_spin's rule (heading change > 15 deg since the first sample) flagged
+  cars swapped in behind the parked player that steer 15-25 deg to pass it (body and velocity together: 40 of 46 flags
+  in `_141455_`); a pool-spot sample 2 km off with calm vz / yaw rate passed `_physical` (2 false spins, 1 false 697 m
+  drop-in); tele.lua kept the yaw of the previous binding; same-build runs spread 10-54 %, more than between builds.
+  swap_mismatch read `car.body` (the model car's spawn body), and every flagged swap was a pair the mod treats as near
+  on purpose (match.lua NEAR: suv -> van_mini, suv_cross -> sedan_wagon).
+  Changes: spin = body against velocity heading > 30 deg for 2 samples at 3 m/s or more (a slide), or the direction of
+  travel turning > 45 deg in 3 s (off the road); samples within 0.2 s of the swap or > 20 m from the next sample are
+  dropped (spin and drop-in); the mod's own `swapYaw` guard count is in the metric's note; tele.lua resets the yaw rate
+  when a pool car binds to another model car; mismatch compares the swap event's `from` / `to` looks, near pairs allowed.
+  Re-checked: spin 0 / 2.7 / 0 / 1.2 / 0 % on the smoke runs (the 2 flags are the two cars that really left the road,
+  96 and 66 deg), mismatch 0 everywhere, drop-in gate unchanged (75.4 / 78.4 vs 3.0 / 1.2 %).
+  swap-stress (player drives itself, 360 s; old builds with the corridorLoad.lua overlay):
+
+  | run | build | swaps | drop-in | spin | mismatch | bounce | off_road | no_ground | fps p50 |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | `20261202_155109_swapstress` | head d6a7b47 | 129 | 0 % | 0 % | 0 % | 6.51 | 1.01 | 1.63 % | 66 |
+  | `20261202_155902_swapstress` | 0.7.1 1088b28 | 131 | 78.6 % | 0 % | 0 % | 2.56 | 1.21 | 0.04 % | 74 |
+  | `20261202_160623_swapstress` | 0.7.2 84a8bf8 | 51 | 0 % | 0 % | 0 % | 6.66 | 2.72 | 1.38 % | 81 |
+
+  Bounce and off_road do not separate 0.7.1 from later builds on the driving suite either (provisional stays).
+  So the 27 % spin rate was checker noise; real post-swap spins are rare (0-3 %). Not done: 3-4 trials per build.
+- **lod1_no_ground on West Coast USA (about 3 %)**: offline, every miss in `20261202_150314_smoke` is on carriageway B
+  at s 7360-7500 (all samples there, both lanes, cars moving), the last 140 m before B's end, which is near the parked
+  player. Not spread over the road, so not the ray in general. Not yet probed in game (ray from higher up, terrain
+  hole or tunnel portal at that spot): open.
 
 ## The loop
 
@@ -208,5 +235,5 @@ edit code -> python tools/run_tests.py -> python tools/harness/run.py --suite sm
 ```
 
 `python tools/harness/run.py --check runs/<run>` re-checks a finished run (after a checker change, or in the cloud).
-Suites: `smoke` (about 5 min), `i405-busy` (BeamNG.Earth, about 7 min), `reload`, `swap-stress` (player drives itself), `probes`, `materials` (one
+Suites: `smoke` (about 5 min), `swap-stress` (about 8 min), `i405-busy` (BeamNG.Earth, about 7 min), `reload`, `swap-stress` (player drives itself), `probes`, `materials` (one
 screenshot), `i405-nightly` (BeamNG.Earth, about 45 min, nightly).
