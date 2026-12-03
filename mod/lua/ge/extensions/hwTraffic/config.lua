@@ -34,6 +34,7 @@ M.v = {
   bubbleKeep_s = 3.0,             -- a soft body this new is not displaced by a bubble car (tiers.lua: in jams they
   besideRange_m = 500,            -- off the lanes but this near a carriageway: still traffic round the player (main)
   shoulderClear_m = 0.8,          -- a player on the shoulder: bubble only cars within this side gap (tiers.inBubble)
+  auxRun_m = 1600,                -- a wider stretch this short is auxiliary lanes on the right (corridor.anchorLanes)
   easeNear_m = 120,               -- after the first load, no car is spawned this close to the camera (micro.spawnCell)
   easeView_m = 500,               -- ... nor this close inside the camera's view: traffic drives in instead
   wreckDamage = 1000,             -- a soft body with more damage than this is a wreck (map.objects damage, real.updateBound)

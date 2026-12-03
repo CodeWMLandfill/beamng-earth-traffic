@@ -48,7 +48,8 @@ M.rampZone = rampZone
 local function lanesSmooth(cw, s)
   local c = cw.cells
   local k = floor(s / c.len + 0.5)
-  local a, b = c.lanes[max(1, min(c.n, k))], c.lanes[max(1, min(c.n, k + 1))]
+  local L = c.lanesRef or c.lanes                  -- the through lanes stay put past an auxiliary lane (corridor)
+  local a, b = L[max(1, min(c.n, k))], L[max(1, min(c.n, k + 1))]
   if a == b then return a end
   local t = max(0, min(1, (s - (k * c.len - 60)) / 120))
   t = t * t * (3 - 2 * t)

@@ -566,6 +566,14 @@ SUITES['audit-i405'] = {
     'earth': True,
     'steps': earth_start(**I405_BUSY_US) + [{'do': 'config', **_PLAYER}] + _WARM + audit_spots(5),
 }
+# Owner 2026-12-03: "Cars often still aren't in their correct lanes. I-40 West of Albuquerque": the US data there
+# switches between 2 and 3 lanes every few hundred metres (auxiliary lanes, corridor.anchorLanes). Eastbound at Unser
+# Blvd, then 1.5 km on at each spot.
+I40_ABQ = {'lat': 35.06665, 'lon': -106.78411, 's': 'here', 'cw': None, 'hour': 13.0, 'us': True}
+SUITES['audit-i40-abq'] = {
+    'earth': True,
+    'steps': earth_start(**I40_ABQ) + [{'do': 'config', **_PLAYER}] + _WARM + audit_spots(4),
+}
 
 
 # Driving (Aidan, 2026-12-03: "find bugs while the player is moving"): the player drives itself along the corridor at

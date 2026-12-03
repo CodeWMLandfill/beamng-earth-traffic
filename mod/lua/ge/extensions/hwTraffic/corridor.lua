@@ -107,6 +107,7 @@ function M.buildCarriageway(spec)
   for i = 2, nCells do
     if c.lanes[i] < c.lanes[i - 1] then c.bneck[i] = math.min(c.bneck[i], v.laneDropCapFactor) end
   end
+  M.anchorLanes(c, v.auxRun_m)
   for _, b in ipairs(spec.bottlenecks or {}) do
     local i = clamp(math.floor((b.s_m or 0) / cl) + 1, 1, nCells)
     c.bneck[i] = math.min(c.bneck[i], b.factor or 0.9)
@@ -199,6 +200,33 @@ end
 
 -- Lane centre offset (m right of the carriageway's reference line) for lane index (0 = rightmost) of n lanes.
 -- The reference line is the OSM way, drawn at the carriageway's centre.
+-- Lane count the lateral positions are laid out for (c.lanesRef). The OSM lanes tag counts an auxiliary lane
+-- (an on-ramp's acceleration lane, an exit lane) on a short stretch, but the way's line does not move: centred on
+-- the line, every lane jumped half a lane to the left there and back after it (owner 2026-12-03: "Cars often still
+-- aren't in their correct lanes", I-40 west of Albuquerque: 2 and 3 lanes every few hundred metres). A wider run of
+-- at most auxRun_m between narrower ones keeps the through lanes where they were; the extra lanes are added on the
+-- right (lanes are numbered from the left).
+function M.anchorLanes(c, auxRun_m)
+  c.lanesRef = {}
+  for i = 1, c.n do c.lanesRef[i] = c.lanes[i] end
+  local maxCells = math.floor((auxRun_m or 0) / c.len + 0.5)
+  local i = 2
+  while i <= c.n do
+    local base = c.lanes[i - 1]
+    if c.lanes[i] > base then
+      local j = i
+      while j < c.n and c.lanes[j + 1] > base do j = j + 1 end
+      if j < c.n and j - i + 1 <= maxCells then
+        local ref = math.max(base, c.lanes[j + 1])
+        for k = i, j do c.lanesRef[k] = math.min(c.lanes[k], ref) end
+      end
+      i = j + 1
+    else
+      i = i + 1
+    end
+  end
+end
+
 function M.laneOffset(lane, n)
   return ((n - 1) / 2 - lane) * config.v.laneWidth_m
 end
@@ -211,7 +239,8 @@ end
 
 -- World pose of a model car: x, y, z, dx, dy
 function M.pose(cw, s, lane, latShift)
-  local n = M.lanesAt(cw, s)
+  local _, i = M.lanesAt(cw, s)
+  local n = (cw.cells.lanesRef or cw.cells.lanes)[i]
   local off = M.laneOffset(lane, n) + (latShift or 0)
   return geo.sample(cw.line, s, off)
 end
