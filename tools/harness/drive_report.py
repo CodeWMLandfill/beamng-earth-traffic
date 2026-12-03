@@ -22,6 +22,44 @@ def load(path):
     return out
 
 
+def swap_lines(rows):
+    """Do soft bodies behave like the model cars round them (autopilot.lua swap watch, `sw` per second)?"""
+    sws = [r['sw'] for r in rows if r.get('sw')]
+    if not sws:
+        return []
+    out = ['swap watch (model cars within 400 m of the player):']
+    for k in ('model', 'real', 'player'):
+        exp = sum(s['exp'].get(k, 0) for s in sws)
+        hard = sum(s['hard'].get(k, 0) for s in sws)
+        if exp > 0:
+            out.append(f'  following a {k:6}: {exp:7.0f} car-s, hard braking (< -3 m/s2) {hard:5.1f} s = {100 * hard / exp:.2f} %')
+    dvt = sum(s.get('dvT', 0) for s in sws)
+    if dvt > 0:
+        m = sum(s.get('dv', 0) * s.get('dvT', 0) for s in sws) / dvt
+        sd = (sum((s.get('dvSd', 0) ** 2) * s.get('dvT', 0) for s in sws) / dvt) ** 0.5
+        worst = max((s.get('dvMax', 0) for s in sws), key=abs)
+        out.append(f'  soft body speed minus model cars in its lane within 150 m: mean {m:+.1f} km/h, '
+                   f'spread within a second {sd:.1f}, worst {worst:+.1f} ({dvt:.0f} car-s)')
+    cvt = sum(s.get('cvT', 0) for s in sws)
+    if cvt > 0:
+        m = sum(s.get('cv', 0) * s.get('cvT', 0) for s in sws) / cvt
+        sd = (sum((s.get('cvSd', 0) ** 2) * s.get('cvT', 0) for s in sws) / cvt) ** 0.5
+        out.append(f'  control, the same for model cars: mean {m:+.1f} km/h, spread {sd:.1f} ({cvt:.0f} car-s)')
+    out.append(f'  model cars pushed apart (micro.separate, a car inside another): {sum(s.get("sep", 0) for s in sws)}')
+    sw = [x for s in sws for x in s.get('swaps') or []]
+    for d in ('in', 'out'):
+        xs = [x for x in sw if x['dir'] == d and x.get('v0') is not None and x.get('v3') is not None]
+        if not xs:
+            continue
+        dv = [x['v3'] - x['v0'] for x in xs]
+        big = [x for x in xs if abs(x['v3'] - x['v0']) > 15]
+        out.append(f'  swaps {d:3}: {len(xs)} (of {sum(1 for x in sw if x["dir"] == d)}), speed change in 3 s mean '
+                   f'{sum(dv) / len(dv):+.1f} km/h, over 15 km/h: {len(big)}' +
+                   ''.join(f'\n    car {x["car"]}: {x["v0"]} -> {x["v3"]} km/h (from {x.get("tier")}, now {x.get("now")})'
+                           for x in big[:6]))
+    return out
+
+
 def report(run_dir):
     rows = [r for r in load(os.path.join(run_dir, 'drive.jsonl')) if r.get('k') == 'dr']
     if not rows:
@@ -68,6 +106,7 @@ def report(run_dir):
     g = [r.get('gEst') for r in rows if r.get('gEst') is not None]
     if g:
         out.append(f'road profile estimated share: mean {sum(g) / len(g):.0f} %, max {max(g)} %')
+    out.extend(swap_lines(rows))
     whys = {}
     for r in rows:
         whys[r.get('why')] = whys.get(r.get('why'), 0) + 1

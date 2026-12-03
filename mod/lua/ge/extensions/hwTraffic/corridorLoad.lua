@@ -37,9 +37,14 @@ end
 
 -- ------------------------------------------------------------------ all-US highway data (usdata.lua)
 local usInit = false
+M.readYield = nil   -- set by main.lua's soft load while its coroutine runs
 local function us()
   if not usInit then
-    usdata.init(function(path) local t = world.readJson(path); return t end)
+    usdata.init(function(path)
+      local t = world.readJson(path)
+      if M.readYield then M.readYield() end   -- a soft load (main.lua) gives the frame back after each file
+      return t
+    end)
     usInit = true
   end
   return usdata

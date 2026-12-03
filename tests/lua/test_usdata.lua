@@ -327,12 +327,15 @@ function S.stream_follows_the_player_on_fake_engine()
   local moves0, reloads0 = stream.stats.moves, stream.stats.reloads
   local first, s00
   local ids = {}
-  for f = 1, 60 * 50 do
+  -- the load itself is soft (main.loadUSSoft, a few frames): the player waits for it, then drives 51 s (the second chunk move comes right at 50 s)
+  local f0
+  for f = 1, 60 * 50 + 600 do
     E.frame = f
-    E.player.pos = E.player.pos + E.player.vel * E.dt
+    if f0 then E.player.pos = E.player.pos + E.player.vel * E.dt end
     main.onUpdate(E.dt, E.dt, E.dt)
-    if S2.cor and not first then first, s00 = S2.cor, S2.cor.us.s0 end
-    if f == 60 * 20 then for _, c in ipairs(S2.W.mic.A.cars) do if not c.pinned then ids[c] = true end end end
+    if S2.cor and not first then first, s00, f0 = S2.cor, S2.cor.us.s0, f end
+    if f0 and f - f0 >= 60 * 51 then break end
+    if f0 and f - f0 == 60 * 35 then for _, c in ipairs(S2.W.mic.A.cars) do if not c.pinned then ids[c] = true end end end
   end
   for name, t in pairs(diag.timers) do
     if (t.errors or 0) > 0 then
@@ -342,6 +345,7 @@ function S.stream_follows_the_player_on_fake_engine()
     end
   end
   T.ok(first, 'corridor loaded')
+  T.ok(f0 > 2, 'loaded over several frames (soft load), not in one: frame ' .. tostring(f0))
   T.ok(S2.cor == first, 'never reloaded: the same corridor moved on')
   T.ok(stream.stats.moves - moves0 >= 2, 'moved on in chunks: ' .. stream.stats.moves - moves0)
   T.eq(stream.stats.reloads - reloads0, 0, 'no reloads')

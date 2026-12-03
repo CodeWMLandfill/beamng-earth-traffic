@@ -175,6 +175,9 @@ M.v = {
                                   -- 105 km/h the warm-up was not done in time and finished in one 100 ms frame)
   usPrewarmPad_m = 2000,          -- ... together with this much known road next to it (its inflow / queue spill-back)
   usPrewarmBudget_ms = 1.0,       -- ... at most this much time per frame
+  usLoadBudget_ms = 3.0,          -- a new road (on-ramp onto another motorway, first load): read and warmed over frames,
+                                  -- at most this much a frame (owner 2026-12-03: the game stalled for seconds going up
+                                  -- an on-ramp while the traffic data loaded); the old road runs on meanwhile
   timeScale = 1.0,                -- model time per game time (debug)
 
   -- budgets (ms per frame of our GE Lua)

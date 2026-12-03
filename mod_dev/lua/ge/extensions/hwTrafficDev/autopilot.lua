@@ -157,6 +157,115 @@ end
 
 local enc = function(v) return require('hwTraffic/diag').json(v) end
 
+-- Swap watch (owner 2026-12-03: "I don't want the swap from soft body to simulated cars causing weird traffic
+-- anomalies"). Every frame, model cars within 400 m of the player: seconds of hard braking (< -3 m/s2) and seconds
+-- of following, split by what they follow (a soft body, the player, a model car); each soft body's speed against
+-- the model cars in its lane within 150 m; and each swap's speed then and 3 s later. Summed per second into the
+-- drive line as `sw`, read by drive_report.py. Measures only.
+local SW_R, SW_HARD, SW_FOLLOW = 400, -3, 80
+local swAcc, swTrack, swSeen = nil, {}, 0
+local function swReset() swAcc = { exp = { real = 0, player = 0, model = 0 }, hard = { real = 0, player = 0, model = 0 },
+  dv = 0, dv2 = 0, dvn = 0, dvMax = 0, cv = 0, cv2 = 0, cvn = 0, sep = 0 } end
+local swSep = {}
+function M.swapWatch(S1, veh, dt, t)
+  if not (S1.W and S1.cor) or dt <= 0 then return end
+  if not swAcc then swReset() end
+  local geo = P('geo')
+  local pos = veh:getPosition()
+  for _, id in ipairs(S1.cor.order) do
+    local ms = S1.W.mic[id]
+    local sP = geo.project(S1.cor.cways[id].line, pos.x, pos.y)
+    if sP and ms then
+      -- own lane lists (micro.sortLanes refills the model's ms.by: no side effects on the model)
+      local by = {}
+      for _, c in ipairs(ms.cars) do
+        local l = by[c.lane]
+        if not l then l = {}; by[c.lane] = l end
+        l[#l + 1] = c
+      end
+      for _, l in pairs(by) do table.sort(l, function(a, b) return a.s < b.s end) end
+      swAcc.sep = swAcc.sep + ((ms.stats.separated or 0) - (swSep[id] or ms.stats.separated or 0))
+      swSep[id] = ms.stats.separated or 0
+      for _, arr in pairs(by) do
+        for i, c in ipairs(arr) do
+          if math.abs(c.s - sP) < SW_R then
+            local lead = arr[i + 1]
+            if not c.pinned and lead and lead.s - c.s < SW_FOLLOW then
+              local k = lead == S1.player and 'player' or lead.tier == 'real' and 'real' or 'model'
+              swAcc.exp[k] = swAcc.exp[k] + dt
+              if (c.acc or 0) < SW_HARD then swAcc.hard[k] = swAcc.hard[k] + dt end
+            end
+            -- own speed minus the model cars in the lane within 150 m: for soft bodies, and as the control the same
+            -- for model cars (a car in a queue reads slow either way)
+            if c.tier == 'real' or not c.pinned then
+              local sum, n = 0, 0
+              for _, o in ipairs(arr) do
+                if o ~= c and not o.pinned and math.abs(o.s - c.s) < 150 then sum, n = sum + o.v, n + 1 end
+              end
+              if n >= 2 then
+                local d = c.v - sum / n
+                if c.tier == 'real' then
+                  swAcc.dv, swAcc.dv2, swAcc.dvn = swAcc.dv + d * dt, swAcc.dv2 + d * d * dt, swAcc.dvn + dt
+                  if math.abs(d) > math.abs(swAcc.dvMax) then swAcc.dvMax = d end
+                else
+                  swAcc.cv, swAcc.cv2, swAcc.cvn = swAcc.cv + d * dt, swAcc.cv2 + d * d * dt, swAcc.cvn + dt
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  -- swaps: speed at the swap and 3 s later, by car id
+  local real = P('real')
+  local sw = real and real.swaps
+  if sw then
+    if #sw < swSeen then swSeen = 0 end
+    for i = swSeen + 1, #sw do
+      local r = sw[i]
+      swTrack[#swTrack + 1] = { dir = r.dir, car = r.car, v0 = r.v, t0 = t, tier = r.tier }
+    end
+    swSeen = #sw
+  end
+end
+local function swFind(S1, id)
+  for _, cid in ipairs(S1.cor.order) do
+    for _, c in ipairs(S1.W.mic[cid].cars) do if c.id == id then return c end end
+  end
+end
+local function swFlush(S1, t)
+  if not swAcc then return nil end
+  local out = { exp = {}, hard = {} }
+  for k, v in pairs(swAcc.exp) do out.exp[k] = math.floor(v * 10) / 10; out.hard[k] = math.floor(swAcc.hard[k] * 10) / 10 end
+  if swAcc.dvn > 0 then
+    local m = swAcc.dv / swAcc.dvn
+    out.dv = math.floor(m * 36) / 10
+    out.dvSd = math.floor(math.sqrt(math.max(0, swAcc.dv2 / swAcc.dvn - m * m)) * 36) / 10
+    out.dvMax = math.floor(swAcc.dvMax * 36) / 10
+    out.dvT = math.floor(swAcc.dvn * 10) / 10
+  end
+  if swAcc.cvn > 0 then
+    local m = swAcc.cv / swAcc.cvn
+    out.cv = math.floor(m * 36) / 10
+    out.cvSd = math.floor(math.sqrt(math.max(0, swAcc.cv2 / swAcc.cvn - m * m)) * 36) / 10
+    out.cvT = math.floor(swAcc.cvn * 10) / 10
+  end
+  out.sep = swAcc.sep
+  local keep, done = {}, {}
+  for _, r in ipairs(swTrack) do
+    if t - r.t0 >= 3 then
+      local c = S1.W and swFind(S1, r.car)
+      done[#done + 1] = { dir = r.dir, car = r.car, tier = r.tier, v0 = r.v0 and math.floor(r.v0 * 36) / 10,
+        v3 = c and math.floor(c.v * 36) / 10, now = c and c.tier }
+    else keep[#keep + 1] = r end
+  end
+  swTrack = keep
+  if #done > 0 then out.swaps = done end
+  swReset()
+  return out
+end
+
 function M.update(dtReal)
   if not M.on then return end
   local world = P('world')
@@ -202,6 +311,7 @@ function M.update(dtReal)
     local why = plan(veh, S1, false)
     if why then M.stats.lastWhy = why; if why:sub(1, 7) == 'planned' then M.stats.plans = M.stats.plans + 1 end end
   end
+  M.swapWatch(S1, veh, dtReal or 0, t)
   acc = acc + (dtReal or 0)
   if acc < 1 or not M.file then return end
   acc = 0
@@ -230,6 +340,7 @@ function M.update(dtReal)
       ahead = ahead
     end
     line.cw_ = per
+    line.sw = swFlush(S1, t)
   end
   local nm, pp, imp, st = P('nearmodels'), P('puppets'), P('impostors'), P('stream')
   line.near = nm and nm.stats.shown

@@ -21,6 +21,11 @@ function S.gaps_are_found_and_routes_know_them()
   local g = navgap.first(cw, 1500, 2600)
   T.ok(g and g >= 2000 and g <= 2025, 'the gap found where it starts: ' .. tostring(g))
   T.eq(navgap.first(cw, 2150, 2600), nil, 'and none after it')
+  -- far from the player the game has no road graph (found nothing near = a false gap): such samples are not checked
+  navgap.reset()
+  local function graphNear(_, y) if math.abs(y - 1000) > 450 then return 300 end return 1.5 end
+  for _ = 1, 200 do navgap.update(cw, 1000, 5, graphNear) end
+  T.eq(navgap.first(cw, 0, 5000), nil, 'nothing beyond the road graph marked a gap')
   -- no road graph at all (a stock map without one): nothing is a gap
   navgap.reset()
   for _ = 1, 100 do navgap.update(cw, 1800, 5, function() return nil end) end

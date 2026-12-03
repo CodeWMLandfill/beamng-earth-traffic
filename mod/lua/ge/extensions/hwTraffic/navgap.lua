@@ -10,7 +10,10 @@ local M = {}
 
 M.STEP = 25
 M.GAP_M = 8
-M.RANGE_M = 1500
+-- Only round the player: the game's road graph is there only about 450 m round the player, so a sample checked
+-- farther out found no road and was marked a gap for good (I-405 drive 2026-12-03: every car ahead was kept off
+-- soft-body physics, none was bound in 8 minutes). Was 1500.
+M.RANGE_M = 350
 M.state = {}          -- cwId -> { line, bad = { [i] = true | false } }
 M.stats = { checks = 0, gaps = 0 }
 

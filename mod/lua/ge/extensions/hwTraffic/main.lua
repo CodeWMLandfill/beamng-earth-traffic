@@ -55,14 +55,19 @@ local function onRemove(car, why)
   if S.T.real[car] then tiers.onDemoted(S.T, car, world.now()) end
 end
 
-local function startModel(cor)
+local function newModel(cor)
+  return model.new(cor, { hour = world.todHour(), dayType = world.dayType(), seed = config.seed or (os.time() % 100000) })
+end
+
+-- W, wm: a model already built and warmed (the soft load below)
+local function startModel(cor, W, wm)
   S.cor = cor
   ground.reset()
   navgap.reset()
   S.groundSeed = {}
   local hour = world.todHour()
-  S.W = model.new(cor, { hour = hour, dayType = world.dayType(), seed = config.seed or (os.time() % 100000) })
-  local wm = model.warmStart(S.W)
+  S.W = W or newModel(cor)
+  wm = wm or model.warmStart(S.W)
   S.T = tiers.new()
   S.player = cars.newPinned('player', 4.6)
   S.streamJob = nil
@@ -99,6 +104,59 @@ function M.loadUS(quiet)
   if S.W then M.unloadCorridor() end
   startModel(cor)
   return true
+end
+
+-- Soft load (owner 2026-12-03: "I went up an on ramp and it slowed the game way down for a few seconds while it
+-- loaded in the traffic data"). The automatic loads (first load, another motorway, a long jump) read the data files
+-- one a frame and warm the new model in slices of usLoadBudget_ms a frame, in a coroutine; the old road keeps
+-- running until the new one is ready, then they swap in one frame. M.loadUS stays the at-once load (menus, tests).
+local function sameStretch(a, b)
+  return a and b and a.chain == b.chain and math.abs(a.s1 - b.s1) < 1000 and math.abs(a.s0 - b.s0) < 1000
+end
+
+function M.loadUSSoft()
+  if S.usJob then return true end
+  local job = { t0 = world.now(), ms = 0, frames = 0 }
+  job.co = coroutine.create(function()
+    local cor, err = corridorLoad.loadUS()
+    if not cor then job.err = err; return end
+    if sameStretch(S.cor and S.cor.us, cor.us) then job.same = true; return end
+    coroutine.yield()
+    local W = newModel(cor)
+    W.warmYield = job.yieldIfLate
+    local wm = model.warmStart(W)
+    W.warmYield = nil
+    job.cor, job.W, job.wm = cor, W, wm
+  end)
+  S.usJob = job
+  return true
+end
+
+local function stepUSSoft()
+  local job = S.usJob
+  if not job then return end
+  local t0 = os.clock()
+  job.deadline = t0 + config.v.usLoadBudget_ms / 1000
+  job.yieldIfLate = job.yieldIfLate or function() if os.clock() > job.deadline then coroutine.yield() end end
+  corridorLoad.readYield = coroutine.yield
+  local ok, err = coroutine.resume(job.co)
+  corridorLoad.readYield = nil
+  job.ms, job.frames = job.ms + (os.clock() - t0) * 1000, job.frames + 1
+  if ok and coroutine.status(job.co) ~= 'dead' then
+    if world.now() - job.t0 < 60 then return end
+    err = 'took over 60 s'
+  end
+  S.usJob = nil
+  if not ok or err then
+    S.usWhy = tostring(err)
+    diag.log('W', 'corridor', 'soft load failed: %s', tostring(err))
+    return
+  end
+  S.usWhy = job.err
+  if not job.cor then return end
+  if S.W then M.unloadCorridor() end
+  startModel(job.cor, job.W, job.wm)
+  diag.log('I', 'corridor', 'soft load: %.0f ms over %d frames (%.1f s)', job.ms, job.frames, world.now() - job.t0)
 end
 
 -- Moves the corridor on by one chunk (stream.lua) with everything on it carried over. The outside fix-ups for each
@@ -138,6 +196,8 @@ end
 -- A jump further than usStreamMax_m, or a move that fails, reloads the whole corridor as before. Off the corridor
 -- for 8 s (another motorway): loads the road the player is on.
 local function followUS(now)
+  stepUSSoft()
+  if S.usJob then return end
   if not (config.t.usFollow and S.cor and S.cor.us and S.W) then return end
   local v = config.v
   if S.onCorridor and S.playerCw then
@@ -151,14 +211,14 @@ local function followUS(now)
     local s0, s1 = stream.target(S.cor.us, cP, dir)
     if s0 then
       S.streamJob = nil
-      if math.abs(s0 - S.cor.us.s0) > v.usStreamMax_m then stream.stats.reloads = stream.stats.reloads + 1; M.loadUS(true); return end
+      if math.abs(s0 - S.cor.us.s0) > v.usStreamMax_m then stream.stats.reloads = stream.stats.reloads + 1; M.loadUSSoft(); return end
       if not (job and job.s0 == s0 and job.s1 == s1) then job = stream.prepare(S.cor, S.W, s0, s1) end
       local ok, why = false, 'no plan'
       if job then ok, why = moveCorridor(job) end
       if not ok then
         diag.log('W', 'corridor', 'could not move the corridor on (%s): reloading it', tostring(why))
         stream.stats.reloads = stream.stats.reloads + 1
-        M.loadUS(true)
+        M.loadUSSoft()
       end
       return
     end
@@ -173,14 +233,14 @@ local function followUS(now)
     local cw = S.cor.cways[S.playerCw]
     local spec = cw.spec and cw.spec.chain
     if cw.line.length - S.player.s < v.usFollowMargin_m and spec and spec.s1 < spec.length - 200 and spec.id == S.cor.us.chain then
-      M.loadUS(true)
+      M.loadUSSoft()
     end
   else
     S.streamJob = nil
     if now - (S.usFollowT or 0) < 2 then return end
     S.usFollowT = now
     S.usOffT = S.usOffT or now
-    if now - S.usOffT > 8 then S.usOffT = now; M.loadUS(true) end
+    if now - S.usOffT > 8 then S.usOffT = now; M.loadUSSoft() end
   end
 end
 
@@ -593,7 +653,7 @@ local function tryAutoLoad()
   S.autoTried = now
   if not world.earthReady() then return end
   if config.t.autoLoadUS and corridorLoad.usAvailable() then
-    M.loadUS(true)   -- US data installed: only the road under the player (not on a motorway yet: try again in 3 s)
+    M.loadUSSoft()   -- US data installed: only the road under the player (not on a motorway yet: try again in 3 s)
     return
   end
   local packs = corridorLoad.listPacks()
@@ -635,6 +695,7 @@ end
 function M.onVehicleResetted(vid) real.onVehicleResetted(vid); if probes then probes.onReset(vid) end end
 function M.onVehicleDestroyed(vid) real.vehicleDestroyed(vid) end
 function M.onBeamNGEarthRebased(info)
+  S.usJob = nil   -- a soft load in progress has the old game coordinates: start again
   if S.cor then corridorLoad.replace(S.cor); S.cor.zCal = nil end
   ground.reset()
   navgap.reset()
