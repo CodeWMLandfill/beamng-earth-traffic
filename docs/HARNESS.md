@@ -258,3 +258,20 @@ edit code -> python tools/run_tests.py -> python tools/harness/run.py --suite sm
 `python tools/harness/run.py --check runs/<run>` re-checks a finished run (after a checker change, or in the cloud).
 Suites: `smoke` (about 5 min), `swap-stress` (about 8 min), `i405-busy` (BeamNG.Earth, about 7 min), `reload`, `swap-stress` (player drives itself), `probes`, `materials` (one
 screenshot), `i405-nightly` (BeamNG.Earth, about 45 min, nightly).
+
+## Performance runs (2026-12-03, 0.8.1-test report)
+
+`mod_dev/.../perf.lua` writes every frame to `runs/<run>/perf.jsonl` (frame ms, our Lua ms per module, GE Lua heap
+for the allocation rate, per-module allocation, drawn counts, active pool cars). Suites switch one thing per phase
+(`perf-parked`, `perf-drive`, `perf-parts`, `perf-pool`, `perf-probe`; `perf-i405`, `perf-i405-drive` on Earth);
+`python tools/harness/perf_report.py runs/<run>` prints the table. Switch hitches land in an ignored `settle` phase.
+
+- The test folder must use Aidan's graphics (his settings.json `Graphic*` keys, 1920x1009 window): the first runs
+  were at Normal / 1296x759 and understated the GPU side. Copied 2026-12-03; backup `settings.json.bak-normal-gfx`.
+- West Coast USA, parked, Ultra: mod on 11.2 ms, off 6.5 ms. Soft-body physics ~0.2 ms per active car (12 -> 5
+  active: 10.4 -> 8.9 ms); LOD 0 on/off, LOD 1 + LOD 2 off, debug window: ~1 ms together; pool 24 / 12 / 17 / 24:
+  11.4 / 11.2 / 11.4 / 11.5 ms (parked pool cars cost nothing). No frame over 33 ms in any run.
+- Found: a swap whose spot is blocked retried every frame (85 a second for minutes), re-teleporting its stand-in and
+  logging a warning each time; LOD 2 drawing made 5 MB/s of GE Lua garbage (a vec3 / Point2F / ColorF per box).
+  Both fixed on perf/0.8.2. Open: with the player parked, 5 soft-body cars stay bound for minutes (noPromotions did
+  not release them); on the I-405 US-data spot no car came close enough for LOD 0 or a swap.
