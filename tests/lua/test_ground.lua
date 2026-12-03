@@ -212,9 +212,8 @@ function S.other_carriageway_on_a_viaduct_is_seeded_at_its_own_height()
   local A = { id = 'A', line = geo.polyline(pa) }
   local B = { id = 'B', line = geo.polyline(pb) }
   ground.reset()
-  local now = 0
   for f = 1, 300 do
-    now = f / 60
+    local now = f / 60
     local zB = ground.seedZ(B, 400, 100, A, 400)
     local iB = ground.seed(B, 400, zB, now)
     ground.update(B, iB, 500, 300, now, 40)
