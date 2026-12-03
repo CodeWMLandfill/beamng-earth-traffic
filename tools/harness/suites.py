@@ -757,10 +757,12 @@ SUITES['beside-road'] = {
 # the player is within 300 m, and go once he has left (600 m on).
 SUITES['crash-hold'] = {
     'earth': True,
-    'steps': earth_start(**dict(I405_BUSY_US, hour=12.5)) + [{'do': 'config', **_PLAYER}] + _WARM
+    # 17:00 (the jam): soft bodies round the player at a stop; noon free flow had none 20-200 m away (run 12:09).
+    # The kick is polled until there is one.
+    'steps': earth_start(**I405_BUSY_US) + [{'do': 'config', **_PLAYER}] + _WARM
     + drive_steps(minutes=1)[:-3] + [
         {'do': 'autopilot', 'on': False}, {'do': 'freeze', 'on': True}, {'sleep': 2},
-        {'do': 'lua', 'code': "CRASH_MODE = 'kick'\n" + _CRASH, 'timeout': 30, 'save': 'crash_kick'},
+        {'poll': "CRASH_MODE = 'kick'\n" + _CRASH, 'every': 3, 'max_s': 60, 'save': 'crash_kick'},
         {'sleep': 0.5}, {'do': 'lua', 'code': "CRASH_MODE = 'look'\n" + _CRASH, 'timeout': 30, 'save': 'crash_look_0s5'}]
     + [s for k in range(10) for s in ({'sleep': 5}, {'do': 'lua', 'code': "CRASH_MODE = 'look'\n" + _CRASH,
                                                      'timeout': 30, 'save': f'crash_look{k:02d}'})]

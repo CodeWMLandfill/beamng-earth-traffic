@@ -21,7 +21,7 @@ if mode == 'kick' then
       end
     end
   end
-  if not best then return { kicked = false, why = 'no soft body 20-200 m away' } end
+  if not best then return { done = false, kicked = false, why = 'no soft body 20-200 m away' } end
   local v = world.getObj(best.vid)
   local d = v:getDirectionVector()
   local side = vec3(d.y, -d.x, 0):normalized()                  -- to its right
@@ -31,7 +31,7 @@ if mode == 'kick' then
     'obj:applyClusterVelocityScaleAdd(v.data.refNodes[0].ref, 1, %f, %f, 0)', dir.x * 25, dir.y * 25)) end)
   local vel = v:getVelocity()
   rawset(_G, '__hwtCrash', { vid = best.vid, car = best.car, t = world.now(), d0 = bd })
-  return { queued = ok, err = err and tostring(err), vid = best.vid, dist = bd,
+  return { done = true, kicked = true, queued = ok, err = err and tostring(err), vid = best.vid, dist = bd,
     speed0 = math.sqrt(vel.x ^ 2 + vel.y ^ 2) }
 end
 local c = rawget(_G, '__hwtCrash')
