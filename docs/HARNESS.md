@@ -218,6 +218,12 @@ wrote heights in 0.1 m steps) and skipping road rays that hit an overpass (> 1.5
   | `20261202_155109_swapstress` | head d6a7b47 | 129 | 0 % | 0 % | 0 % | 6.51 | 1.01 | 1.63 % | 66 |
   | `20261202_155902_swapstress` | 0.7.1 1088b28 | 131 | 78.6 % | 0 % | 0 % | 2.56 | 1.21 | 0.04 % | 74 |
   | `20261202_160623_swapstress` | 0.7.2 84a8bf8 | 51 | 0 % | 0 % | 0 % | 6.66 | 2.72 | 1.38 % | 81 |
+  | `20261202_163359_swapstress` | head 2598283 | 9 | 0 % | 0 % | 0 % | 4.83 | 1.15 | 2.69 % | 71 |
+
+  Swap counts swing 9-131 between swap-stress runs of the same suite (the AI-driven player meets very different
+  traffic): too few swaps in a run make its swap metrics meaningless; look at n before reading them.
+  Smoke after all of today's changes (`20261202_164122_smoke`): PASS, drop-in 2.7 % (n 37), spin 0, mismatch 0,
+  bounce 5.70, off_road 1.68, no_ground 3.59 %, fps p50 88.
 
   Bounce and off_road do not separate 0.7.1 from later builds on the driving suite either (provisional stays).
   So the 27 % spin rate was checker noise; real post-swap spins are rare (0-3 %). Not done: 3-4 trials per build.
