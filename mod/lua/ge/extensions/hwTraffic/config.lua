@@ -2,7 +2,7 @@
 -- change all of them. Values follow the v1 plan (Traffic mod v1: programming plan, 2026-12-01).
 local M = {}
 
-M.VERSION = '0.9.0-test'
+M.VERSION = '0.9.1-test'
 M.seed = nil          -- fixed traffic seed (test harness); nil = from the clock
 M.GIT_SHA = nil       -- set by the test harness (tools/harness) to the installed commit
 
@@ -242,6 +242,8 @@ M.t = {
   nearFlip = false,              -- near models face the other way (the game's vehicles face -Y; probe P11 checks)
   lod1FromNear = true,           -- LOD 1 = the car's LOD 0 model simplified (meshlod.lua); off = the hand-built lookalikes
   fadeMode = 'auto',             -- 'auto' = cross-fade every LOD change (fade.lua), 'off' = instant changes
+  fadeStatic = 'off',            -- how LOD 0 / LOD 1 objects fade: 'off' (overlap, never doubled), 'distance' (ignored
+                                 -- by the engine, run 20261203), 'instance' (instanceColor alpha, unverified)
   freezeMacro = false, freezeMicro = false, freezeTiers = false,
   noPromotions = false, noDemotions = false, freezeRoutes = false, freezeImpostors = false,
   isolate = 'none',              -- 'none' | 'real' | 'near' | 'puppets' | 'impostors' | 'macro'

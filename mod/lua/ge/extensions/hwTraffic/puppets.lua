@@ -149,12 +149,14 @@ local function hideNow(it)
   local o = scenetree.findObjectById(it.id)
   if o and not it.hidden then o:setHidden(true) end
   if o and it.faded then fade.apply(o, it, 1) end
+  fade.unshown(it.car, it)
   it.hidden, it.car, it.x, it.a, it.fadeDir, it.ghost = true, nil, nil, nil, nil, nil
 end
 
 -- the car's object fades out where the car is, and is free again once invisible
 local function letGo(car, it)
   if M.byCar[car] == it then M.byCar[car] = nil end
+  fade.unshown(car, it)
   if it.hidden or not fade.on() then hideNow(it); return end
   fade.start(it, -1)
   it.ghost = true
@@ -214,7 +216,7 @@ local function drawOne(it, car, vr, poseOf, cam, flip, frameT, cwOf, dt, v)
   local o = scenetree.findObjectById(it.id)
   if not o then return false end
   local a = fade.step(it, dt)
-  local fading = it.fadeDir ~= nil or a < 1 or it.faded or fade.hold ~= nil
+  local fading = it.fadeDir ~= nil or a < 1 or it.faded or fade.hold ~= nil or (it.ia or 1) < 1
   if it.hidden then o:setHidden(false); it.hidden = false end
   setLengthScale(o, it, (car.len or vr.len) / vr.len)
   local moved = true
@@ -230,17 +232,18 @@ local function drawOne(it, car, vr, poseOf, cam, flip, frameT, cwOf, dt, v)
     o:setPosRot(x, y, z, q.x, q.y, q.z, q.w)
     it.x, it.y, it.z, it.dx, it.dy = x, y, z, dx, dy
     if fading then fade.apply(o, it, a, x, y, z, cam) end
-    if it.color ~= car.color then
+    local ia = fade.instanceAlpha(a)
+    if it.color ~= car.color or it.ia ~= ia then
       local c = car.color or { 1, 1, 1 }
-      o:setField('instanceColor', 0, string.format('%.3f %.3f %.3f 1', c[1], c[2], c[3]))
-      it.color = car.color
+      o:setField('instanceColor', 0, string.format('%.3f %.3f %.3f %.2f', c[1], c[2], c[3], ia))
+      it.color, it.ia = car.color, ia
     end
     o:updateInstanceRenderData()
     M.stats.moved = M.stats.moved + 1
   else
     M.stats.skipped = M.stats.skipped + 1
   end
-  if not it.ghost then car.zDraw = z end
+  if not it.ghost then car.zDraw = z; fade.shown(car, it) end
   return true, x, y, z, dx, dy
 end
 
@@ -270,7 +273,7 @@ function M.update(set, poseOf, cam, night, frameT, cwOf)
         it = it or acquire(shape)
         it.car = car
         M.byCar[car] = it
-        if car.fadeSkip then it.a, it.fadeDir = 1, nil else fade.start(it, 1) end
+        if car.fadeSkip or not fade.staticOn() then it.a, it.fadeDir = 1, nil else fade.start(it, 1) end
       end
       car.fadeSkip = nil
       local ok, x, y, z, dx, dy = drawOne(it, car, vr, poseOf, cam, flip, frameT, cwOf, dt, v)
@@ -283,8 +286,11 @@ function M.update(set, poseOf, cam, night, frameT, cwOf)
     end
   end
   for it, car in pairs(M.ghosts) do
-    drawOne(it, car, car.variant or M.variantOf(car), poseOf, cam, flip, frameT, cwOf, dt, v)
-    if (it.a or 0) <= 0 then M.ghosts[it] = nil; hideNow(it) end
+    if not fade.staticOn() and fade.covered(car, it) then M.ghosts[it] = nil; hideNow(it)
+    else
+      drawOne(it, car, car.variant or M.variantOf(car), poseOf, cam, flip, frameT, cwOf, dt, v)
+      if (it.a or 0) <= 0 then M.ghosts[it] = nil; hideNow(it) end
+    end
   end
   M.stats.shown = shown
 end

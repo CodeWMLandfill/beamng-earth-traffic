@@ -3,15 +3,19 @@
 -- pop: soft body <- LOD 0 (the soft body fades in, the LOD 0 model out), LOD 0 <-> LOD 1, LOD 1 <-> LOD 2 (the far
 -- box or lights). A car that appears from nothing (a new puppet at the edge of the range) fades in too.
 --
--- How a mesh fades (UNVERIFIED in game, the overnight `lod1` suite checks it):
---   TSStatic   Torque's distance fade, alphaFadeEnable / alphaFadeStart / alphaFadeEnd / alphaFadeInverse: the engine
---              draws the object at alpha 1 - (d - start) / (end - start) for camera distance d, and not at all past
---              end. Setting start and end round the object's distance each frame gives any alpha we want:
---              start = d - (1 - a) * W, end = start + W. The fields are set only on the few objects fading this
---              frame; at alpha 1 alphaFadeEnable goes back off.
+-- How a mesh fades:
 --   vehicle    veh:setMeshAlpha(a, '', false) (the soft body fading in at a swap).
 --   LOD 2      the debug drawer's colour alpha.
--- config.t.fadeMode: 'auto' (the above), 'off' (no fades, the old instant change).
+--   TSStatic   config.t.fadeStatic picks the method (the LOD 0 / LOD 1 / lookalike objects):
+--     'off'      (default) no TSStatic alpha. A static leaving a car stays solid under the vehicle or the impostor
+--                fading in over it, then hides; a static replaced by another static (LOD 0 <-> LOD 1) goes the
+--                frame the new one shows (M.covered), so the two are never drawn doubled. Since LOD 1 is made from
+--                LOD 0 with the same box, that change is a swap of the same outline.
+--     'distance' Torque's distance fade (alphaFadeEnable / Start / End round the object's distance). In-game run
+--                20261203_042623_lod1: IGNORED, alphaFadeEnable is only a dynamic field on TSStatic.
+--     'instance' the alpha of instanceColor (with useInstanceRenderData). UNVERIFIED: likely fades only the paint
+--                material, if any; the `lod1` suite's fade_full / fade_low screenshots judge it.
+-- config.t.fadeMode: 'auto' (the above), 'off' (no fades at all, the old instant change).
 local config = require('hwTraffic/config')
 local world = require('hwTraffic/world')
 
@@ -22,6 +26,22 @@ M.stats = { fading = 0, started = 0, set = 0, vehicles = 0, errors = 0 }
 M.hold = nil                  -- debug / in-game test: every LOD 0 and LOD 1 object drawn at this alpha (nil = off)
 
 function M.on() return config.t.fadeMode ~= 'off' and (config.v.fade_s or 0) > 0 end
+function M.staticMode() return M.on() and (config.t.fadeStatic or 'off') or 'off' end
+function M.staticOn() return M.staticMode() ~= 'off' end
+
+-- car -> the static object drawing it now (not a ghost): a ghost of the same car is hidden at once when another
+-- static covers it and statics cannot fade (no doubled cars)
+M.shownBy = {}
+function M.shown(car, it) if car then M.shownBy[car] = it end end
+function M.unshown(car, it) if car and M.shownBy[car] == it then M.shownBy[car] = nil end end
+function M.covered(car, it) local o = car and M.shownBy[car]; return o ~= nil and o ~= it end
+
+-- the alpha to put in instanceColor (fadeStatic 'instance'), 1 otherwise
+function M.instanceAlpha(a)
+  if M.staticMode() ~= 'instance' then return 1 end
+  if M.hold then a = M.hold end
+  return math.floor(math.max(0, math.min(1, a or 1)) * 100 + 0.5) / 100
+end
 function M.duration() return config.v.fade_s or 0.5 end
 
 -- An item (puppets.lua / nearmodels.lua object record) starts fading in (dir 1) or out (dir -1) from its current
@@ -67,7 +87,7 @@ local function fmt(x) return string.format('%.3f', x) end
 -- object's fade fields are on, so nothing is set on objects at full alpha.
 function M.apply(o, it, a, ox, oy, oz, cam)
   if M.hold then a = M.hold end
-  if config.t.fadeMode == 'off' then a = 1 end
+  if M.staticMode() ~= 'distance' then a = 1 end
   local s, e
   if cam and a < 0.999 then
     local d = math.sqrt((ox - cam.x) ^ 2 + (oy - cam.y) ^ 2 + (oz - cam.z) ^ 2)
@@ -128,6 +148,7 @@ end
 function M.reset()
   for vid in pairs(M.vehicles) do setVehAlpha(vid, 1) end
   M.vehicles = {}
+  M.shownBy = {}
 end
 
 return M

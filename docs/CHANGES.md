@@ -1,5 +1,19 @@
 # Changes
 
+## 0.9.1-test (fixes from the first in-game `lod1` run, 20261203_042623_lod1, 2026-12-03)
+
+- **LOD 1 keeps LOD 0's size.** Every LOD 1 came out smaller than its LOD 0 (11 of 20 past the bar; worst bastion
+  23 cm narrower, bottom 10 cm higher): edge collapse moves a vertex to an end or the middle of an edge, so it cut
+  mirror tips and the round bottoms of the tyres. The vertices on the faces of the model's box now carry a heavy plane
+  for that face, so collapses keep them on it, and the result is fitted onto the shell's box at the end (pessima:
+  box now within 1 mm; the fit moves it by about 1 mm). Cache files are now `_l1v2`, so every config is built again.
+- **No more TSStatic alpha by default.** The engine ignores the distance-fade fields on TSStatic (alphaFadeEnable is
+  only a dynamic field; the cars stayed solid at alpha 0.1). New `fadeStatic`: 'off' (default) never fades a static
+  and never draws two for one car: LOD 0 <-> LOD 1 (the same outline now) swaps in one frame, and a static leaving for
+  a soft body or a LOD 2 box stays solid under it while that fades in. Soft bodies (setMeshAlpha) and LOD 2 (debug
+  draw alpha) still fade. 'instance' tries the alpha of instanceColor (unverified, the `lod1` suite judges it);
+  'distance' is the old method.
+
 ## 0.9.0-test (LOD 1 made from the LOD 0 models, fades between LODs, 2026-12-03)
 
 - **LOD 1 is now the car's own LOD 0 model, simplified.** Aidan: "model a new suite of LOD 1+ cars based on the LOD 0

@@ -1,23 +1,25 @@
--- LOD 1 from LOD 0 + fades, in-game check (0.9.0-test): one chunk for the harness `lua {code}` command, run after the
+-- LOD 1 from LOD 0 + fades, in-game check (0.9.1-test): one chunk for the harness `lua {code}` command, run after the
 -- pool is ready, the LOD 0 models are built and the LOD 1 models made from them (suite `lod1`). Returns a table;
 -- changes nothing (the fade hold and the field probe put everything back).
 -- PASS when all hold (checks 1-4):
 --   1 build: lod1Stats.failed == 0, built + cached == the number of LOD 0 models (nearbuild.done that are not false)
 --   1b built > 0 (the suite deletes the cache first, so the builder really ran this time; cached > 0 would mean the
 --      delete failed and the old files were judged)
---   2 every measured LOD 1 shape ok (shapes[...].ok), size within 8 cm of its LOD 0 box (voxel 4 cm) and origin
+--   2 every measured LOD 1 shape ok (shapes[...].ok), size within 8 cm of its LOD 0 box (0.9.1 keeps the box's faces
+--     in the edge collapse and fits the rest; run 20261203 had up to -23 cm) and origin
 --     within 5 cm (dCx, dCy, dMinZ: an offset frame is exactly what pops at the swap, since LOD 1 is placed with
 --     LOD 0's box). Rows with measured = false (no object made yet) are "not measured", not failures.
 --   3 tiers: the suite samples this check several times; max farShown > 0 over the samples, no module errors
 --   4 standIns empty (no grey stand-in .json the game wrote next to our files: the LOD 1 files use the game's own
 --     materials by name, like LOD 0)
 --   5 placement: each shown LOD 1 object's world box centre within 0.5 m of its car, bottom within +-0.3 m of the road
---   6 fades: fade.stats.errors == 0. The suite runs this check with fade.hold = 0.1, so fieldProbe (taken on a held
---     object) says whether alphaFadeEnable is a real field (in getStaticFields) or only a dynamic one (ignored by
---     the engine). Screenshots fade_full (hold 1) and fade_low (hold 0.1) are the same camera: the LOD 0 / LOD 1
---     cars must nearly vanish in fade_low. If they do not, the engine ignores the fields and config.t.fadeMode must
---     go to 'off' (else cars are doubled for 0.5 s at each change). This pair is also the only check for doubled
---     cars; no number here catches them.
+--   6 fades: fade.stats.errors == 0. Run 20261203_042623_lod1 showed TSStatic ignores alphaFade (a dynamic field
+--     only), so 0.9.1 defaults to fadeStatic 'off' (statics never fade, never doubled: a static replaced by another
+--     static goes the same frame; one leaving for a soft body / impostor stays solid under it for fade_s). The suite
+--     tries fadeStatic 'instance' (instanceColor alpha) for the fade_full (hold 1) / fade_low (hold 0.1) pair at one
+--     camera: cars nearly gone in fade_low = it works and can become the default; only the paint fading = partial
+--     (keep 'off'); no change = ignored (keep 'off'). lod1_check_held reports instanceColor of a held object.
+--     The pop pair (7) runs with fadeStatic 'off', the default.
 --   7 look / pop: screenshots pop_before / pop_after at one fixed camera, before and 1 s after nearCap = 0 sends
 --     the near LOD 0 cars to LOD 1: the cars must keep their outline, glass, lights and paint (no holes, spikes,
 --     shift, or backwards cars). lod1_a / lod1_b are general views.
@@ -111,7 +113,9 @@ try('fieldProbe', function()
   local held = fade.hold
   local o = it and scenetree.findObjectById(it.id)
   if not o then return 'no LOD 0 / LOD 1 object shown' end
-  local r = { class = o.getClassName and o:getClassName() or '?', hold = held, itFaded = it.faded }
+  local r = { class = o.getClassName and o:getClassName() or '?', hold = held, itFaded = it.faded,
+    fadeStatic = (package.loaded['hwTraffic/config'] or { t = {} }).t.fadeStatic, ia = it.ia }
+  pcall(function() r.instanceColor = o:getField('instanceColor', 0) end)
   for _, fn in ipairs({ 'getFields', 'getFieldList', 'getStaticFields', 'getDynamicFields' }) do
     local ok, t = pcall(function() return o[fn](o) end)
     if ok and type(t) == 'table' then
@@ -135,7 +139,7 @@ try('fieldProbe', function()
   for _, n in ipairs(st) do if n:lower() == 'alphafadeenable' then inStatic = true end end
   for _, n in ipairs(dy) do if n:lower() == 'alphafadeenable' then inDynamic = true end end
   r.verdict = inStatic and 'static field (engine should honour it)'
-    or (inDynamic and 'dynamic only (engine ignores it: set fadeMode off)') or 'not listed (judge by the screenshots)'
+    or (inDynamic and 'dynamic only (engine ignores distance fade)') or 'not listed (judge by the screenshots)'
   return r
 end)
 -- 7) errors and the near log lines

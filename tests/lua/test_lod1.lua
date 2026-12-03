@@ -136,7 +136,7 @@ function S.lod1_keeps_the_outline_and_drops_the_hidden_parts()
     x0, x1, y0, y1, z0, z1 = math.min(x0, x), math.max(x1, x), math.min(y0, y), math.max(y1, y), math.min(z0, z), math.max(z1, z)
   end
   for _, c in ipairs({ { x0, CAR.x0 }, { x1, CAR.x1 }, { y0, CAR.y0 }, { y1, CAR.y1 }, { z0, CAR.z0 } }) do
-    T.near(c[1], c[2], 0.03, 'outline kept')
+    T.near(c[1], c[2], 0.01, 'outline kept')
   end
   T.near(z1, 1.505, 0.03, 'roof (glass on top) kept')
   -- the profile LOD 2 uses
@@ -145,6 +145,45 @@ function S.lod1_keeps_the_outline_and_drops_the_hidden_parts()
   T.near(prof.height, 1.305, 0.02, 'profile height')
   T.near(prof.cx, 0, 0.02, 'profile centre x')
   T.near(prof.minZ, 0.2, 0.02, 'profile bottom')
+end
+
+-- run 20261203_042623_lod1: edge collapse cut mirror tips and the round tyre bottoms, so every LOD 1 came out up to
+-- 23 cm narrower than its LOD 0. A sphere (all curve, the worst case) cut to 120 triangles keeps its box.
+function S.simplify_keeps_the_box_on_a_round_shape()
+  local meshlod = require('hwTraffic/meshlod')
+  local P, cn = {}, {}
+  local NU, NV, R = 32, 24, 0.9
+  local function vid(i, j) return j * (NU + 1) + i + 1 end
+  for j = 0, NV do
+    local th = math.pi * j / NV
+    for i = 0, NU do
+      local ph = 2 * math.pi * (i % NU) / NU
+      P[#P + 1], P[#P + 2], P[#P + 3] = R * math.sin(th) * math.cos(ph), R * math.sin(th) * math.sin(ph), R * math.cos(th)
+    end
+  end
+  local function tri(a, b, c) for _, v in ipairs({ a, b, c }) do for _ = 1, 1 do cn[#cn + 1] = v; for _ = 1, 4 do cn[#cn + 1] = 1 end end end end
+  for j = 0, NV - 1 do
+    for i = 0, NU - 1 do
+      tri(vid(i, j), vid(i, j + 1), vid(i + 1, j + 1)); tri(vid(i, j), vid(i + 1, j + 1), vid(i + 1, j))
+    end
+  end
+  local mdl = { P = P, groups = { paint = { corners = cn } }, order = { 'paint' } }
+  local res = meshlod.simplify(mdl, 120)
+  T.ok(res.tris <= 130, 'simplified: ' .. res.tris)
+  for a = 1, 3 do T.ok(res.fit[a] < 0.01, 'box kept by the collapses themselves (axis ' .. a .. '): ' .. res.fit[a]) end
+  local lo, hi = { 1e9, 1e9, 1e9 }, { -1e9, -1e9, -1e9 }
+  local axes = { res.X, res.Y, res.Z }
+  for t = 1, res.nt do
+    if res.alive[t] then
+      for k = 0, 2 do
+        local v = res.tv[t * 3 - 2 + k]
+        for a = 1, 3 do lo[a] = math.min(lo[a], axes[a][v]); hi[a] = math.max(hi[a], axes[a][v]) end
+      end
+    end
+  end
+  for a = 1, 3 do
+    T.near(lo[a], -R, 0.001, 'min ' .. a); T.near(hi[a], R, 0.001, 'max ' .. a)
+  end
 end
 
 function S.shell_corners_lie_on_the_model()

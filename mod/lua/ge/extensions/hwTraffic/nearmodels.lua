@@ -244,12 +244,14 @@ local function hideNow(it)
   local o = scenetree.findObjectById(it.id)
   if o and not it.hidden then o:setHidden(true) end
   if o and it.faded then fade.apply(o, it, 1) end
+  fade.unshown(it.car, it)
   it.hidden, it.car, it.x, it.a, it.fadeDir, it.ghost = true, nil, nil, nil, nil, nil
 end
 
 -- A car's object leaves it: fades out where the car is (a ghost) and is free again once invisible.
 local function letGo(L, car, it)
   if L.byCar[car] == it then L.byCar[car] = nil end
+  fade.unshown(car, it)
   if it.hidden or not fade.on() then hideNow(it); return end
   fade.start(it, -1)
   it.ghost = true
@@ -277,7 +279,10 @@ function M.place(sh, x, y, z, dx, dy, sy, flip)
   return ox, oy, z - (sh.minZ or 0), fx, fy
 end
 
-local function colourText(c) c = c or { 1, 1, 1 }; return string.format('%.3f %.3f %.3f 1', c[1], c[2], c[3]) end
+local function colourText(c, a)
+  c = c or { 1, 1, 1 }
+  return string.format('%.3f %.3f %.3f %.2f', c[1], c[2], c[3], a or 1)
+end
 
 -- The box a car of this look is placed by: LOD 0's measured box when there is one, so LOD 0 and LOD 1 of a car sit
 -- exactly on top of each other (one frame, one origin), else the outline measured when LOD 1 was made.
@@ -302,7 +307,7 @@ local function drawOne(it, car, box, poseOf, cam, flip, frameT, cwOf, dt, v)
   if not o then return false end
   it.box = box
   local a = fade.step(it, dt)
-  local fading = it.fadeDir ~= nil or a < 1 or it.faded or fade.hold ~= nil
+  local fading = it.fadeDir ~= nil or a < 1 or it.faded or fade.hold ~= nil or (it.ia or 1) < 1
   if it.hidden then o:setHidden(false); it.hidden = false end
   local sy = math.max(0.85, math.min(1.15, (car.len or box.len) / box.len))
   if math.abs((it.sy or 1) - sy) >= 0.005 then pcall(function() o:setScale(vec3(1, sy, 1)) end); it.sy = sy end
@@ -318,16 +323,17 @@ local function drawOne(it, car, box, poseOf, cam, flip, frameT, cwOf, dt, v)
     o:setPosRot(ox, oy, oz, q.x, q.y, q.z, q.w)
     it.x, it.y, it.z, it.dx, it.dy = x, y, z, dx, dy
     if fading then fade.apply(o, it, a, ox, oy, oz, cam) end
-    if it.color ~= car.color then
-      o:setField('instanceColor', 0, colourText(car.color))
-      it.color = car.color
+    local ia = fade.instanceAlpha(a)
+    if it.color ~= car.color or it.ia ~= ia then
+      o:setField('instanceColor', 0, colourText(car.color, ia))
+      it.color, it.ia = car.color, ia
     end
     o:updateInstanceRenderData()
     M.stats.moved = M.stats.moved + 1
   else
     M.stats.skipped = M.stats.skipped + 1
   end
-  if not it.ghost then car.zDraw = z end
+  if not it.ghost then car.zDraw = z; fade.shown(car, it) end
   return true, x, y, z, dx, dy
 end
 
@@ -376,7 +382,7 @@ local function updateLevel(L, set, poseOf, cam, night, frameT, cwOf)
       if it then
         it.car = car
         L.byCar[car] = it
-        if car.fadeSkip then it.a, it.fadeDir = 1, nil else fade.start(it, 1) end
+        if car.fadeSkip or not fade.staticOn() then it.a, it.fadeDir = 1, nil else fade.start(it, 1) end
       end
     end
     local sh = shape and M.shapes[shape]
@@ -401,8 +407,11 @@ local function updateLevel(L, set, poseOf, cam, night, frameT, cwOf)
     local box = it.box or sh
     if not box or not (sh and sh.ok) then L.ghosts[it] = nil; hideNow(it)
     else
-      drawOne(it, car, box, poseOf, cam, flip, frameT, cwOf, dt, v)
-      if (it.a or 0) <= 0 then L.ghosts[it] = nil; hideNow(it) end
+      if not fade.staticOn() and fade.covered(car, it) then L.ghosts[it] = nil; hideNow(it)
+      else
+        drawOne(it, car, box, poseOf, cam, flip, frameT, cwOf, dt, v)
+        if (it.a or 0) <= 0 then L.ghosts[it] = nil; hideNow(it) end
+      end
     end
   end
   L.shown = shown

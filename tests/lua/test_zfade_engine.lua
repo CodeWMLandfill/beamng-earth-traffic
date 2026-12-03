@@ -11,6 +11,7 @@ function S.lod0_to_lod1_cross_fades_on_the_same_spot()
   local nearbuild = require('hwTraffic/nearbuild')
   local shapes = require('hwTraffic/shapes')
   config.t.fadeMode, config.v.fade_s, config.t.nearTier, config.t.lod1FromNear = 'auto', 0.5, true, true
+  config.t.fadeStatic = 'distance'      -- the mechanism (the engine ignores it, run 20261203; default is 'off')
   nearmodels.clear()
   nearmodels.materialsOk = true
   local l0, l1 = '/settings/hwTraffic/near/c1_x.dae', '/settings/hwTraffic/near/c1_x_l1v1.dae'
@@ -66,6 +67,62 @@ function S.lod0_to_lod1_cross_fades_on_the_same_spot()
   fade.vehicleIn(veh.id)
   fade.vehicleDone(veh.id)
   T.eq(veh.alpha, 1, 'unbound mid-fade: back to full')
+  nearmodels.clear()
+  config.t.fadeStatic = 'off'
+end
+
+-- fadeStatic 'off' (the default since run 20261203): no TSStatic alpha. LOD 0 -> LOD 1 is a swap of the same outline
+-- with the two never drawn together for more than one frame; a static leaving for a soft body / impostor stays solid
+-- under it for fade_s, then hides. 'instance' puts the alpha in instanceColor.
+function S.static_fades_off_overlap_without_doubles()
+  local E = require('engine_stub')
+  local config = require('hwTraffic/config')
+  local nearmodels = require('hwTraffic/nearmodels')
+  local nearbuild = require('hwTraffic/nearbuild')
+  local shapes = require('hwTraffic/shapes')
+  config.t.fadeMode, config.v.fade_s, config.t.nearTier, config.t.lod1FromNear = 'auto', 0.5, true, true
+  config.t.fadeStatic = 'off'
+  nearmodels.clear()
+  nearmodels.materialsOk = true
+  local l0, l1 = '/settings/hwTraffic/near/c2_x.dae', '/settings/hwTraffic/near/c2_x_l1v1.dae'
+  nearmodels.byVariant = { [shapes.VARIANTS[1].name] = { { config = 'c2', shape = l0, model = 'simple_traffic' } } }
+  nearbuild.lod1.c2 = { shape = l1, prof = { len = 4.6, width = 1.9, height = 1.4, cx = 0, cy = 0.1, minZ = 0 } }
+  local car = { id = 8, s = 60, lane = 0, lat = 0, v = 0, len = 4.6, width = 1.9, variant = shapes.VARIANTS[1], color = { 0, 0, 1 }, tier = 'near' }
+  local cam = { x = 0, y = 0, z = 2, fx = 0, fy = 1, fz = 0, cosHalfFov = 0.5 }
+  local function poseOf() return 0, 60, 0, 0, 1 end
+  local function frame(near, far)
+    E.frame = E.frame + 1
+    nearmodels.update(near, poseOf, cam, false, E.frame)
+    nearmodels.updateFar(far, poseOf, cam, false, E.frame)
+  end
+  local function objOf(L) local it = nearmodels.levels[L].byCar[car]; return it and scenetree.findObjectById(it.id), it end
+  frame({ [car] = true }, {})
+  local o0, it0 = objOf(1)
+  T.ok(o0 and not o0.hidden, 'LOD 0 shown')
+  T.eq(it0.a, 1, 'at full alpha at once')
+  T.ok(o0.fields.alphaFadeEnable ~= '1', 'no distance-fade fields')
+  -- LOD 0 -> LOD 1: never both drawn after the first frame
+  frame({}, { [car] = true })
+  frame({}, { [car] = true })
+  local o1 = objOf(2)
+  T.ok(o1 and not o1.hidden, 'LOD 1 shown')
+  T.ok(o0.hidden, 'LOD 0 hidden once LOD 1 covers the car (no doubled car)')
+  -- LOD 1 -> soft body (the car leaves every static set): the LOD 1 object stays solid for fade_s, then hides
+  car.tier = 'real'
+  frame({}, {})
+  T.ok(not o1.hidden, 'stays under the soft body fading in')
+  for _ = 1, 40 do frame({}, {}) end
+  T.ok(o1.hidden, 'hidden after fade_s')
+  -- 'instance': the alpha goes into instanceColor
+  car.tier = 'near'
+  config.t.fadeStatic = 'instance'
+  frame({ [car] = true }, {})
+  local oi = objOf(1)
+  T.ok(oi.fields.instanceColor and oi.fields.instanceColor:match(' 0%.%d+$'), 'instanceColor alpha < 1 while fading in: '
+    .. tostring(oi.fields.instanceColor))
+  for _ = 1, 40 do frame({ [car] = true }, {}) end
+  T.ok(oi.fields.instanceColor:match(' 1%.00$'), 'back to 1: ' .. tostring(oi.fields.instanceColor))
+  config.t.fadeStatic = 'off'
   nearmodels.clear()
 end
 

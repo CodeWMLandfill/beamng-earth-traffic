@@ -355,6 +355,7 @@ SUITES['lod1'] = {
         {'do': 'screenshot', 'name': 'lod1_b'},
         # fades: one camera, every LOD 0 / LOD 1 car at alpha 1 then 0.1; cars nearly gone in fade_low = the engine
         # takes the fade fields. The check runs while held so its field probe sees a faded object.
+        {'do': 'config', 't': {'fadeStatic': 'instance'}},
         {'do': 'lua', 'code': _FADE_HOLD.format(a=1)},
         {'sleep': 1},
         {'do': 'screenshot', 'name': 'fade_full'},
@@ -363,6 +364,7 @@ SUITES['lod1'] = {
         {'do': 'screenshot', 'name': 'fade_low'},
         {'do': 'lua', 'code': _LOD1_CHECK, 'save': 'lod1_check_held', 'timeout': 30},
         {'do': 'lua', 'code': "package.loaded['hwTraffic/fade'].hold = nil; return 'released'"},
+        {'do': 'config', 't': {'fadeStatic': 'off'}},
         {'sleep': 2},
         # pop: the same camera, near LOD 0 cars sent to LOD 1 (nearCap 0), before and after
         {'do': 'screenshot', 'name': 'pop_before'},

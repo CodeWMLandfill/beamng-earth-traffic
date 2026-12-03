@@ -21,7 +21,7 @@ local daetrim = require('hwTraffic/daetrim')
 
 local M = {}
 
-M.VERSION = 1                 -- part of the cache file name: a change to the method builds new files
+M.VERSION = 2                 -- part of the cache file name: a change to the method builds new files
 M.TARGET_TRIS = 2500          -- per car (LOD 0 models run 30-60 k); config.v.lod1Tris overrides
 M.stats = { refused = 0 }
 
@@ -542,6 +542,11 @@ end
 -- edge whose collapse would turn a neighbouring triangle over waits (it is tried again later at a higher cost).
 -- Corners keep their own normal, texture coordinates and colour; only positions move.
 local BOUND_W = 4             -- weight of the open-edge planes against the surface planes
+-- Extremes (in-game run 20261203_042623_lod1: every LOD 1 came out up to 23 cm narrower / 10 cm higher at the bottom
+-- than its LOD 0, since collapses pick an end or the middle of an edge and so cut mirror tips and the round bottoms
+-- of the tyres). Vertices within EXT_TOL of the box's faces get a heavy plane quadric for that face, so collapses keep
+-- them on it; what is left is fitted back onto the shell's box at the end (M.stats.fit, a few mm).
+local EXT_TOL, EXT_W = 0.015, 10
 
 local function quadAdd(Q, v, a, b, c, d, w)
   local k = (v - 1) * 10
@@ -687,6 +692,21 @@ function M.simplify(mdl, target, tick)
       end
     end
   end
+  -- the box's faces: heavy planes on the vertices that touch them
+  local lo, hi = { 1e9, 1e9, 1e9 }, { -1e9, -1e9, -1e9 }
+  local axes = { X, Y, Z }
+  for a = 1, 3 do
+    local A = axes[a]
+    for v = 1, nv do local x = A[v]; if x < lo[a] then lo[a] = x end; if x > hi[a] then hi[a] = x end end
+  end
+  for a = 1, 3 do
+    local A = axes[a]
+    local na, nb2, nc = a == 1 and 1 or 0, a == 2 and 1 or 0, a == 3 and 1 or 0
+    for v = 1, nv do
+      if A[v] - lo[a] < EXT_TOL then quadAdd(Q, v, na, nb2, nc, -lo[a], EXT_W) end
+      if hi[a] - A[v] < EXT_TOL then quadAdd(Q, v, na, nb2, nc, -hi[a], EXT_W) end
+    end
+  end
   -- 3) the heap
   local ver = {}
   for v = 1, nv do ver[v] = 0 end
@@ -825,7 +845,33 @@ function M.simplify(mdl, target, tick)
     steps = steps + 1
     if tick and steps % 500 == 0 then tick() end
   end
-  return { tris = live, alive = alive, tv = tv, tg = tg, tq = tq, nt = nt, X = X, Y = Y, Z = Z }
+  -- 5) fit the result's box onto the shell's (so LOD 1 is exactly LOD 0's size and sits on the same spot)
+  local lo1, hi1 = { 1e9, 1e9, 1e9 }, { -1e9, -1e9, -1e9 }
+  for t = 1, nt do
+    if alive[t] then
+      for k = 0, 2 do
+        local v = tv[t * 3 - 2 + k]
+        for a = 1, 3 do
+          local x = axes[a][v]
+          if x < lo1[a] then lo1[a] = x end
+          if x > hi1[a] then hi1[a] = x end
+        end
+      end
+    end
+  end
+  local fit = {}
+  for a = 1, 3 do
+    local e1, e0 = hi1[a] - lo1[a], hi[a] - lo[a]
+    if e1 > 1e-6 and e0 > 1e-6 then
+      local k, A, l0, l1 = e0 / e1, axes[a], lo[a], lo1[a]
+      for v = 1, nv do A[v] = l0 + (A[v] - l1) * k end
+      fit[a] = math.max(math.abs(lo1[a] - lo[a]), math.abs(hi1[a] - hi[a]))
+    else
+      fit[a] = 0
+    end
+  end
+  M.stats.fit = fit
+  return { tris = live, alive = alive, tv = tv, tg = tg, tq = tq, nt = nt, X = X, Y = Y, Z = Z, fit = fit }
 end
 
 -- ------------------------------------------------------------------ profile (for LOD 2)
