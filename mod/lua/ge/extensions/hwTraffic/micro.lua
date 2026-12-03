@@ -58,6 +58,27 @@ end
 M.lanesSmooth = lanesSmooth
 
 -- Lateral offset of a lane at s (lane -1 is one lane right of lane 0).
+-- The player passing a slow edge lane fast, near its outer side, is beside it on the shoulder even where our line
+-- sits a metre or two off the game's road (in-game run 2026-12-03, I-405: the right shoulder was read as lane 0 and
+-- the queue he passed was swapped in and out, 19 soft-body crashes). Called after pin for the player only.
+M.PASS_MS = 8          -- faster than every car in the edge lane beside him by this much
+M.PASS_U = 0.25        -- and within this many lane widths of the outer line (or past it)
+function M.passingShoulder(ms, d)
+  if d.shoulder or not d.u or (d.v or 0) < M.PASS_MS then return d.shoulder end
+  local n = d.nLanes or 1
+  local edge
+  if d.u <= -0.5 + M.PASS_U then edge = 0 elseif d.u >= n - 0.5 - M.PASS_U then edge = n - 1 else return nil end
+  local seen = false
+  for _, c in ipairs(ms.cars) do
+    if c ~= d and c.lane == edge and not c.shoulder and abs(c.s - d.s) < 30 then
+      if c.v > d.v - M.PASS_MS then return nil end
+      seen = true
+    end
+  end
+  if seen then d.shoulder, d.lane = true, edge end
+  return d.shoulder
+end
+
 function M.laneLat(cw, lane, s)
   return corridor.laneOffset(lane, lanesSmooth(cw, s))
 end
@@ -706,6 +727,7 @@ function M.pin(ms, d, s, lat, vAlong, acc)
   -- it, nothing is pushed, and the bubble takes only cars it really comes near (tiers.inBubble).
   local off = lane < 0 and not rampZone(ms.cw, s)
   d.shoulder = d.offRoad or (off and u < -0.5 - M.SHOULDER_U) or (lane >= n and u > n - 0.5 + M.SHOULDER_U) or nil
+  d.u, d.nLanes = u, n
   if lane < 0 then lane = off and 0 or -1 end
   if lane >= n then lane = n - 1 end
   d.lane = lane

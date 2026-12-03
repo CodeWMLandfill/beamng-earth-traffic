@@ -410,6 +410,7 @@ local function locatePlayer()
   local vs, vl, om, omT = motion.roadFrame(S.motion, dx, dy, kappa)
   S.player.offRoad = S.beside   -- beside the road (or crossing over it): in no lane, whatever the offset (micro.pin)
   micro.pin(S.W.mic[best], S.player, bestS + S.player.len / 2, bestLat, vs, 0)
+  micro.passingShoulder(S.W.mic[best], S.player)
   S.onCorridor = true
   S.playerX, S.playerY, S.playerDx, S.playerDy = c.x, c.y, dir.x, dir.y
   local pmo = S.playerMotion

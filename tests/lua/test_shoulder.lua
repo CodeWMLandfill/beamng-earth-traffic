@@ -70,6 +70,22 @@ function S.shoulder_driver_is_in_no_lane()
     for _, c in ipairs(q) do if tiers.reach(c, pm) < 5 then soon = soon + 1 end end
     T.eq(soon, 0, case[1] .. ': queued cars with a reach time under 5 s')
   end
+  -- in-game run 2026-12-03: our line a metre or two off the game's road, the player on the right shoulder read
+  -- as the right part of lane 0. Passing the stopped edge lane fast near its outer side = on the shoulder.
+  do
+    local W, cw = setup()
+    local ms = W.mic.test
+    queue(ms, cw, 0, 2000, 30)
+    local p = cars.newPinned('player')
+    micro.addPinned(ms, p)
+    micro.pin(ms, p, 2100, micro.laneLat(cw, 0, 2100) + 0.3 * w, 25, 0)
+    T.ok(not p.shoulder, 'geometry alone: lane 0')
+    T.ok(micro.passingShoulder(ms, p), 'passing the stopped lane 0 at 90 km/h: on the shoulder')
+    micro.pin(ms, p, 2100, micro.laneLat(cw, 0, 2100) + 0.3 * w, 2, 0)
+    T.ok(not micro.passingShoulder(ms, p), 'at queue speed: in lane 0')
+    micro.pin(ms, p, 2100, micro.laneLat(cw, 1, 2100), 25, 0)
+    T.ok(not micro.passingShoulder(ms, p), 'in lane 1: not the shoulder')
+  end
   -- a car on the edge of its lane, not past the line, is still in the lane
   local W, cw = setup()
   local ms = W.mic.test
