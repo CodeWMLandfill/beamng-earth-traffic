@@ -222,6 +222,7 @@ def _fill_default(chain, need, per, pts, heads, lanes_at, add, groups, state, no
         # heading in radians, east = 0, north = pi / 2 (compass bearings are clockwise from north)
         preds = flow.predict([pts[i][1] for i in need], [pts[i][0] for i in need],
                              [math.radians(90 - heads[i]) for i in need], road)
+        preds = _smooth(need, preds)
     for j, i in enumerate(need):
         ln = lanes_at(i)
         if preds:
@@ -241,6 +242,26 @@ def _fill_default(chain, need, per, pts, heads, lanes_at, add, groups, state, no
             'default', 'default' if pkind == 'default' else pkind, None, now_year,
             dirAadt=round(ln * DEFAULT_AADT_PER_LANE[True] * 0.5), prof=pkey, profSrc=plabel,
             src=f'OSM default: {ln} lanes x {DEFAULT_AADT_PER_LANE[True]} veh/day per lane, halved per direction'))
+
+
+SMOOTH_SAMPLES = 10   # +-1 km at STEP_M 100: the model's point estimates jitter with the local grid cells
+
+
+def _smooth(need, preds):
+    """Median of log AADT over +-SMOOTH_SAMPLES neighbours within each unbroken stretch of model samples, so the
+    volume steps at real changes (lanes, cities) and not every few hundred metres."""
+    out = [dict(p) for p in preds]
+    start = 0
+    for j in range(1, len(need) + 1):
+        if j == len(need) or need[j] != need[j - 1] + 1:
+            seg = range(start, j)
+            logs = [math.log(preds[k]['aadt']) for k in seg]
+            for n, k in enumerate(seg):
+                lo, hi = max(0, n - SMOOTH_SAMPLES), min(len(logs), n + SMOOTH_SAMPLES + 1)
+                w = sorted(logs[lo:hi])
+                out[k]['aadt'] = math.exp(w[len(w) // 2])
+            start = j
+    return out
 
 
 def flowmodel_year():

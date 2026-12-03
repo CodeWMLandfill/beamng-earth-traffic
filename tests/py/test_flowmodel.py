@@ -131,6 +131,9 @@ class TestConflate(unittest.TestCase):
         self.assertEqual(infos[0]['semiPct'], 12)
         self.assertAlmostEqual(infos[0]['dirAadt'], infos[0]['aadt'] / 2, delta=1)
         self.assertEqual(infos[0]['grade'], 'D')      # model 15 + default profile 5 + age 25 = 45
+        # one odd sample in a smooth stretch is smoothed away
+        sm = conflate._smooth([0, 1, 2, 3, 4, 10, 11], [dict(aadt=a) for a in (100, 100, 900, 100, 100, 50, 60)])
+        self.assertEqual([round(p['aadt']) for p in sm], [100, 100, 100, 100, 100, 60, 60])
         # without a model: the old default
         c2 = chain(47.0, 47.6, -122.3)
         conflate.conflate_chain(c2, sidx, {}, [], [], 'WA', 2026)
