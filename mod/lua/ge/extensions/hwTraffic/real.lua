@@ -922,10 +922,17 @@ function M.updateBound(e, ms, by, steerNow)
     -- speed cap from our car-following (the AI does not see puppets): IDM 1 s ahead
     local a = micro.accIn(ms, car, car.lane, car.s, car.v, by)
     local v0 = (car.v0f or 1) * cw.cells.vf[math.max(1, math.min(cw.cells.n, math.floor(car.s / cw.cells.len) + 1))] / 1.1
-    local target = math.max(0, math.min(v0, car.v + a * 1.0))
-    if not e.lastSpeed or math.abs(target - e.lastSpeed) > 0.5 then
+    -- 2026-12-03 (stall-i405 runs 20261203_132929 / _135242: a car stood at 0 km/h for minutes on an empty road and
+    -- the queue behind it with it): from a stop, v + a * 1 s is 0.5-0.8 m/s, a limit the game AI does not pull away
+    -- at, and the 0.5 m/s dead-band never sent a higher one. Below 3 m/s the target looks 3 s ahead (IDM a is
+    -- already negative when the gap is short), and a stopped car that should go gets its target again every 2 s.
+    local horizon = (a > 0 and car.v < 3) and 3.0 or 1.0
+    local target = math.max(0, math.min(v0, car.v + a * horizon))
+    local t = now()
+    local stuck = target > 0.5 and math.abs(vAlong) < 0.3 and t - (e.lastSpeedT or -1e9) > 2
+    if not e.lastSpeed or math.abs(target - e.lastSpeed) > 0.5 or stuck then
       veh:queueLuaCommand(string.format('ai.setSpeedMode("limit"); ai.setSpeed(%.2f)', target))
-      e.lastSpeed = target
+      e.lastSpeed, e.lastSpeedT = target, t
       M.stats.speedCalls = M.stats.speedCalls + 1
     end
     M.route(e, cw, false)
