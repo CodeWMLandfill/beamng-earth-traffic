@@ -30,6 +30,11 @@ sys.path.insert(0, os.path.dirname(HERE))
 
 from harness import checkers, report  # noqa: E402
 from harness.mailbox import HarnessError, Mailbox, find_harness_dir  # noqa: E402
+# quick by default (owner 2026-12-03: "the tests take way too long"): half-length drives and perf phases; --full
+# for the overnight runs. Read before the suites are built.
+os.environ['HWT_QUICK'] = '0' if '--full' in sys.argv else '1'
+if '--fresh-lod1' in sys.argv:
+    os.environ['HWT_FRESH_LOD1'] = '1'
 from harness.suites import SUITES  # noqa: E402
 
 DEFAULTS = {
@@ -355,7 +360,8 @@ def log_offsets_now(hdir):
     return out
 
 
-def run_suite(cfg, suite_name, asked=False, attach=False, keep_game=False, baseline=None, mod_from=None, overlay=()):
+def run_suite(cfg, suite_name, asked=False, attach=False, keep_game=False, baseline=None, mod_from=None, overlay=(),
+              skip_install=False):
     suite = SUITES[suite_name]
     run_id = datetime.datetime.now().strftime('%Y%m%d_%H%M%S') + '_' + suite_name.replace('-', '')
     out_dir = os.path.join(cfg['runs_dir'], run_id)
@@ -368,7 +374,7 @@ def run_suite(cfg, suite_name, asked=False, attach=False, keep_game=False, basel
         logf.write(line + '\n')
         logf.flush()
 
-    meta = {'run': run_id, 'suite': suite_name, 'sha': code_sha(), 'branch': git('rev-parse', '--abbrev-ref', 'HEAD'),
+    meta = {'run': run_id, 'suite': suite_name, 'quick': os.environ.get('HWT_QUICK') == '1', 'sha': code_sha(), 'branch': git('rev-parse', '--abbrev-ref', 'HEAD'),
             'started': datetime.datetime.now().isoformat(timespec='seconds'), 'asked': asked,
             'mod_from': mod_from, 'overlay': list(overlay or [])}
     refuse = check_guards(cfg, asked, attach)
@@ -385,7 +391,8 @@ def run_suite(cfg, suite_name, asked=False, attach=False, keep_game=False, basel
         mod_src = None
         if mod_from:
             mod_src, meta['mod_sha'] = mod_worktree(cfg, mod_from, log)
-        install(cfg, meta['sha'], log, mod_src=mod_src, overlay=overlay)
+        if not skip_install:
+            install(cfg, meta['sha'], log, mod_src=mod_src, overlay=overlay)
         if not attach:
             # a hello.json left by the last game would pass for this one's (the harness rewrites it at load)
             old = find_harness_dir(cfg['user_root'])
@@ -434,7 +441,12 @@ def run_suite(cfg, suite_name, asked=False, attach=False, keep_game=False, basel
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description='hwTraffic in-game test runner (docs/HARNESS.md)')
-    ap.add_argument('--suite', choices=sorted(SUITES))
+    ap.add_argument('--suite', help='a suite, or several separated by commas: one game launch for all of them '
+                    '(the game stays open between them). Suites: ' + ', '.join(sorted(SUITES)))
+    ap.add_argument('--full', action='store_true', help='full-length drives and perf phases (overnight); the default '
+                    'is quick: half length')
+    ap.add_argument('--fresh-lod1', action='store_true', help='clear the LOD 1 cache even if the builder code did not '
+                    'change')
     ap.add_argument('--asked', action='store_true', help='Aidan asked for this run now (skips the nightly window)')
     ap.add_argument('--attach', action='store_true', help='use the game the harness already runs (no launch/close)')
     ap.add_argument('--keep-game', action='store_true', help='leave the game running after the suite')
@@ -460,10 +472,26 @@ def main(argv=None):
         sys.exit(code)
     if not a.suite:
         ap.error('--suite or --check is required')
-    code, out = run_suite(cfg, a.suite, asked=a.asked, attach=a.attach, keep_game=a.keep_game, baseline=baseline,
-                          mod_from=a.mod_from, overlay=a.overlay)
-    print(open(os.path.join(out, 'report.md'), encoding='utf-8').read())
-    sys.exit(code)
+    names = [n.strip() for n in a.suite.split(',') if n.strip()]
+    bad = [n for n in names if n not in SUITES]
+    if bad:
+        ap.error('unknown suite(s): ' + ', '.join(bad))
+    worst = 0
+    for k, name in enumerate(names):
+        last = k == len(names) - 1
+        # a batch: the first suite launches the game, the rest attach to it; only the last one closes it. If a suite
+        # crashed the game, the next one launches it again.
+        same_game = k > 0 and bool(SUITES[name].get('earth')) == bool(SUITES[names[k - 1]].get('earth'))
+        if k > 0 and not same_game and not a.attach and game_running(cfg):
+            kill_game(cfg, None, print)
+        attach = a.attach or (same_game and game_running(cfg))
+        code, out = run_suite(cfg, name, asked=a.asked, attach=attach, keep_game=a.keep_game or not last,
+                              baseline=baseline, mod_from=a.mod_from, overlay=a.overlay, skip_install=attach and k > 0)
+        print(open(os.path.join(out, 'report.md'), encoding='utf-8').read())
+        worst = max(worst, code)
+    if len(names) > 1 and not a.keep_game and game_running(cfg):
+        kill_game(cfg, None, print)
+    sys.exit(worst)
 
 
 if __name__ == '__main__':

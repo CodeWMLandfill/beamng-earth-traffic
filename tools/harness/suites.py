@@ -9,7 +9,12 @@ A step is one of:
   {'from_reply': 'teleport', 'of': <step index>}  see FREEWAY below: send the previous lua result as teleport args
 Suites marked earth=True need BeamNG.Earth (the Earth app started with the test user folder, docs/HARNESS.md).
 """
+import hashlib
 import os
+
+# Owner 2026-12-03: "the tests take way too long". QUICK (run.py --quick, the default for day runs): drives and
+# perf phases at half length. The overnight runs keep the full length (run.py --full).
+QUICK = os.environ.get('HWT_QUICK') == '1'
 
 
 LEVEL_WCUSA = '/levels/west_coast_usa/main.level.json'
@@ -25,6 +30,9 @@ return api.teleport(%r, %r, 'harness')
 # Starts freeroam on a level (tries the APIs of recent BeamNG versions in turn).
 LOAD_LEVEL = """
 local lvl = %r
+-- already on it (a batch: the game stayed open after the last suite): no reload
+local cur = getMissionFilename and getMissionFilename() or ''
+if cur ~= '' and lvl:find(cur:match('/levels/([^/]+)/') or '#none#', 1, true) and be:getPlayerVehicle(0) then return true end
 local ok = pcall(function() freeroam_freeroam.startFreeroam(lvl) end)
 if not ok then ok = pcall(function() core_levels.startLevel(lvl) end) end
 return ok
@@ -85,6 +93,21 @@ US_LOAD = [{'do': 'lua', 'code': "if hwTraffic_main then hwTraffic_main.unloadCo
            {'sleep': 5}]
 
 
+EARTH_HERE = """
+local lat, lon = %r, %r
+local api = rawget(_G, 'beamngEarth_api')
+local v = be:getPlayerVehicle(0)
+if not (api and v) then return { done = false, why = 'no api or player' } end
+local okR, ready = pcall(api.ready)
+local okP, p = pcall(api.pose)
+local here = okP and type(p) == 'table' and p.lat and math.abs(p.lat - lat) < 0.02 and math.abs(p.lon - lon) < 0.03
+local pos = v:getPosition()
+local hit = castRayStatic(vec3(pos.x, pos.y, pos.z + 3), vec3(0, 0, -1), 20)
+local ground = hit ~= nil and hit < 20
+return { done = (okR and ready and here and ground) and true or false, ready = okR and ready, here = here, hit = hit }
+"""
+
+
 def earth_start(lat=47.6075, lon=-122.1880, s='here', cw=None, hour=None, us=False):
     """BeamNG.Earth: go to lat, lon, let the mod load the corridor, park the player on its shoulder at s.
 
@@ -98,9 +121,13 @@ def earth_start(lat=47.6075, lon=-122.1880, s='here', cw=None, hour=None, us=Fal
         {'do': 'lua', 'code': LOAD_LEVEL % LEVEL_EARTH, 'timeout': 60},
         {'wait': 'player', 'timeout': 600},
     ] + clock + [
-        {'sleep': 10},
+        {'sleep': 3},
         {'do': 'lua', 'code': EARTH_GO % (lat, lon), 'timeout': 30},
-        {'sleep': 60},                      # the place loads and the player is set down
+        # the place loads and the player is set down: was a fixed 60 s, now polled (the car near the spot, ground
+        # under it, then 5 s to settle)
+        {'sleep': 8},
+        {'poll': EARTH_HERE % (lat, lon), 'every': 3, 'max_s': 120, 'save': 'earth_here'},
+        {'sleep': 5},
         # the all-US data if installed, else the mod loads the I-405 pack by itself (autoLoad). The Bellevue
         # point is beside the freeway, not on it (probe 2026-12-02: corridor loaded, onCorridor false), so
         # snap onto the corridor's shoulder before waiting for ready
@@ -276,7 +303,7 @@ SUITES = {
 # Performance (2026-12-02, 0.8.1-test frame-time report): every-frame frame times (perf.jsonl, mod_dev perf.lua) in
 # phases that switch one thing at a time, on top of what Aidan plays with: preset Medium, debug window and overlays on
 # (his config.json). Each phase gets PERF_SETTLE_S before its mark so the switch's own hitch is not counted.
-PERF_PHASE_S = 90
+PERF_PHASE_S = 45 if QUICK else 90
 PERF_SETTLE_S = 8
 _AIDAN = {'preset': 'Medium', 't': {'debugMode': True, 'showUI': True, 'showOverlays': True, 'nearTier': True}}
 PERF_PHASES = [
@@ -306,14 +333,34 @@ def perf_phases(phases=PERF_PHASES, phase_s=PERF_PHASE_S, mod_off=True):
 WAIT_WARM = {'do': 'lua', 'timeout': 10, 'code':
              "local nb = package.loaded['hwTraffic/nearbuild']; local f = package.loaded['hwTraffic/fleet']; "
              "return { build = nb and nb.busy() or false, pool = f and f.state, stats = nb and nb.stats }"}
-_WARM = [{'sleep': 40}, WAIT_WARM, {'sleep': 20}, WAIT_WARM]
+# was 40 + 20 s fixed: now polled until the pool is full and the LOD 0 builder idle (at least 15 s, at most 120 s)
+_WARM_DONE = WAIT_WARM['code'].replace('return {', 'return { done = (f and f.state == "ready" or false) and not (nb and nb.busy()), ', 1)
+_WARM = [{'sleep': 15}, {'poll': _WARM_DONE, 'every': 3, 'max_s': 120, 'save': 'warm'}]
 
 # 0.9 LOD 1 made from LOD 0, and fades between LODs (tools/harness/lod1_check.lua, criteria in its header). Contrarian
 # pass 2026-12-03 folded in: the cache is deleted first (else old files are judged and the builder never runs), the
 # builds are waited for by polling (not a fixed sleep), lod1BuildMs goes back to 3 and the builder must be idle before
 # the perf phases, farShown is sampled several times, the fade and pop checks are screenshot pairs at one camera, and
 # the perf phases use the perf-parked preset (_AIDAN) in the order on / off / on_b so drift shows.
+# the LOD 1 cache is cleared only when the builder code changed (it cost 3.5 min of rebuild every run): a stamp of
+# the builder files' hash is kept beside the cache
+def _builder_hash():
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'mod', 'lua', 'ge', 'extensions', 'hwTraffic')
+    h = hashlib.sha1()
+    for n in ('nearbuild.lua', 'meshlod.lua', 'daetrim.lua', 'nearmodels.lua'):
+        p = os.path.join(root, n)
+        if os.path.isfile(p):
+            with open(p, 'rb') as f:
+                h.update(f.read())
+    # HWT_FRESH_LOD1=1 (run.py --fresh-lod1): a stamp that never matches, so the cache goes
+    return h.hexdigest()[:12] + ('-fresh' if os.environ.get('HWT_FRESH_LOD1') == '1' else '')
+
+
+_LOD1_STAMP = '/settings/hwTraffic/near/l1code.txt'
 _LOD1_CLEAR = (
+    "local want = '" + _builder_hash() + "'; local have = readFile('" + _LOD1_STAMP + "'); "
+    "if have == want then return { removed = 0, kept = want } end; "
+    "writeFile('" + _LOD1_STAMP + "', want); "
     "local n = 0; "
     "for _, pat in ipairs({ {'/settings/hwTraffic/near/', '*_l1v*.dae'}, {'/settings/hwTraffic/lod1/', '*.json'}, "
     "{'/settings/hwTraffic/near/', '*.json'} }) do "
@@ -529,7 +576,9 @@ _MACRO = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'macro_pr
 _WHEELS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'wheel_probe.lua'), encoding='utf-8').read()
 
 
-def drive_steps(minutes=8, audit_every_s=120, speed_kmh=105):
+def drive_steps(minutes=8, audit_every_s=120, speed_kmh=105, shoulder=None):
+    if QUICK:
+        minutes, audit_every_s = min(minutes, 3), 60
     # Owner, watching drive 4 (2026-12-03): the parked test car held traffic up before it drove, then met little of
     # it, and pulled out into a car. So the traffic is loaded afresh right before (no queue left behind the car), and
     # the car starts in a lane at the drive speed, in the biggest gap of the flow (autopilot launch).
@@ -537,7 +586,7 @@ def drive_steps(minutes=8, audit_every_s=120, speed_kmh=105):
              {'wait': 'corridor', 'timeout': 120}, {'sleep': 3},
              {'do': 'freeze', 'on': False},
              {'do': 'perf', 'on': True}, {'mark': 'drive'},
-             {'do': 'autopilot', 'on': True, 'speed_kmh': speed_kmh, 'launch': True}]
+             {'do': 'autopilot', 'on': True, 'speed_kmh': speed_kmh, 'launch': not shoulder, 'shoulder': shoulder}]
     for k in range(max(1, int(minutes * 60 // audit_every_s))):
         steps += [{'sleep': audit_every_s}, {'do': 'lua', 'code': _AUDIT, 'timeout': 30, 'save': f'audit_d{k}'},
                   {'do': 'lua', 'code': _MACRO, 'timeout': 30, 'save': f'macro_d{k}'},
@@ -604,4 +653,19 @@ SUITES['drive-i405-early'] = {
 SUITES['drive-i5-am'] = {
     'earth': True,
     'steps': earth_start(**I5_DOWNTOWN_US) + [{'do': 'config', **_PLAYER}] + _WARM + drive_steps(minutes=6),
+}
+
+# Owner's driving style (2026-12-03): "I often drive faster than traffic in the shoulder. Either oncoming or opposing",
+# and "When I'm driving fast beside stop and go traffic, the game often stutters ... coming from the real cars". The
+# I-405 17:00 jam, the test car at 90 km/h on the right shoulder, then on the median shoulder (beside the oncoming
+# carriageway). Watch: frame times (perf.jsonl), soft bodies spawned and dropped, swaps.
+SUITES['drive-shoulder-jam'] = {
+    'earth': True,
+    'steps': earth_start(**I405_BUSY_US) + [{'do': 'config', **_PLAYER}] + _WARM + drive_steps(minutes=4, speed_kmh=90,
+                                                                                               shoulder='right'),
+}
+SUITES['drive-median-jam'] = {
+    'earth': True,
+    'steps': earth_start(**I405_BUSY_US) + [{'do': 'config', **_PLAYER}] + _WARM + drive_steps(minutes=4, speed_kmh=90,
+                                                                                               shoulder='left'),
 }

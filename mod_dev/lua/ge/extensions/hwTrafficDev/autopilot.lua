@@ -27,7 +27,16 @@ local function pursue(veh, S1, dt)
   M.lane = M.lane or lane
   local look = math.max(18, v * 1.3)
   local sT = math.min(cw.line.length - 1, S1.player.s + look)
-  local x, y = geo.sample(cw.line, sT, micro.laneLat(cw, M.lane, sT))
+  -- shoulder driving (owner 2026-12-03: "I often drive faster than traffic in the shoulder"): a virtual lane just
+  -- outside the right edge ('right') or the median edge ('left'), at the set speed, no car following
+  local latT
+  if M.shoulder then
+    local nl = math.max(1, math.floor(micro.lanesSmooth(cw, sT) + 0.5))
+    latT = micro.laneLat(cw, M.shoulder == 'left' and -1 or nl, sT)
+  else
+    latT = micro.laneLat(cw, M.lane, sT)
+  end
+  local x, y = geo.sample(cw.line, sT, latT)
   local p = veh:getPosition()
   local d = veh:getDirectionVector()
   local tx, ty = x - p.x, y - p.y
@@ -36,7 +45,7 @@ local function pursue(veh, S1, dt)
   -- car following (I-405 drive 2026-12-03: the test car drove into the back of a queue and rolled): the nearest
   -- model car ahead in our lane sets a speed that keeps 1.5 s + 8 m behind it
   local vT, gapMin = M.speed, nil
-  for _, c in ipairs(S1.W.mic[S1.playerCw].cars) do
+  for _, c in ipairs(M.shoulder and {} or S1.W.mic[S1.playerCw].cars) do
     if c ~= S1.player and c.lane == M.lane and c.s > S1.player.s then
       local gap = c.s - (c.len or 4.6) / 2 - (S1.player.s + 2.4)
       if not gapMin or gap < gapMin then gapMin = gap; M.leadV = c.v end
@@ -145,17 +154,18 @@ local function launch(veh, S1, v)
   return { lane = best.lane, s = math.floor(best.s), gap = math.floor(best.gap), v = math.floor(v * 3.6) }
 end
 
-function M.start(path, openAny, speed_kmh, doLaunch)
+function M.start(path, openAny, speed_kmh, doLaunch, shoulder)
   M.stop()
   M.file = (openAny or io.open)(path, 'a')
   M.on, M.speed, acc, planT, wpEnd, lastKey = true, (speed_kmh or 105) / 3.6, 0, -1e9, nil, nil
   M.stats = { plans = 0, offT = 0, lastWhy = nil }
   M.lane, integ = nil, 0
+  M.shoulder = shoulder
   local world = P('world')
   local veh = world and world.playerVehicle()
   if veh and M.mode == 'pursuit' then pcall(function() veh:queueLuaCommand('ai.setMode("disabled")') end) end
   local placed, why
-  if doLaunch and veh then placed, why = launch(veh, S(), M.speed) end
+  if doLaunch and veh and not shoulder then placed, why = launch(veh, S(), M.speed) end
   return { ok = M.file ~= nil, path = path, mode = M.mode, launch = placed or why }
 end
 
