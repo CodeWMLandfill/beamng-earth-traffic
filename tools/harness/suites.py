@@ -970,3 +970,64 @@ SUITES['stall-i405'] = {
                                        {'do': 'lua', 'code': _HOP, 'timeout': 30, 'save': f'hop_stall_{k:02d}'})]
     + [{'do': 'autopilot', 'on': False}, {'mark': 'end'}, {'do': 'perf', 'on': False}],
 }
+
+
+# LOD cycle (Aidan, 2026-12-03: "run cars through all their different LOD states including soft body to find out the
+# weaknesses in the LOD shifting system"). tools/harness/lod_trace.lua watches every car within 450 m each frame:
+# which look draws it (soft body, LOD 0, LOD 1 from LOD 0, LOD 1, LOD 2), and the jump, height step and heading step
+# of the look against the model car at each change, blinks (drawn by nothing inside LOD 1 range), doubles (a solid
+# ghost beside the new look) and flaps (A -> B -> A within 1 s). The drive goes through every speed the tiers see:
+# cruise, a crawl, parked in the lane (traffic passes through all LODs), 230 km/h on the shoulder, and the free
+# camera 2 km away (everything drops to LOD 2) and back (everything comes up at once).
+_LODT = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lod_trace.lua'), encoding='utf-8').read()
+_LODS = "return __hwtLodSummary and __hwtLodSummary() or 'no trace'"
+
+
+def lod_cycle_steps(tag=''):
+    lt = lambda name: {'do': 'lua', 'code': _LODS, 'timeout': 30, 'save': f'lod{tag}_{name}'}
+    return [{'do': 'lua', 'code': _LODT, 'timeout': 30, 'save': f'lod{tag}_install'},
+            {'do': 'freeze', 'on': False}, {'do': 'perf', 'on': True}, {'mark': f'lodcycle{tag}'},
+            {'do': 'autopilot', 'on': True, 'speed_kmh': 105, 'launch': True}, {'sleep': 60}, lt('cruise'),
+            {'do': 'autopilot', 'on': True, 'speed_kmh': 40, 'launch': False}, {'sleep': 40}, lt('crawl'),
+            {'do': 'autopilot', 'on': False}, {'do': 'lua', 'code': _CHAOS['park'], 'timeout': 30},
+            {'sleep': 45}, lt('parked'),
+            {'do': 'lua', 'code': _CHAOS['unpark'], 'timeout': 30},
+            {'do': 'autopilot', 'on': True, 'speed_kmh': 230, 'launch': False, 'shoulder': 'right'}, {'sleep': 35},
+            lt('fast'),
+            {'do': 'autopilot', 'on': True, 'speed_kmh': 105, 'launch': False}, {'sleep': 15},
+            {'do': 'lua', 'code': _CHAOS['freecam'], 'timeout': 30}, {'sleep': 12},
+            {'do': 'lua', 'code': _CHAOS['freecam_off'], 'timeout': 30}, {'sleep': 20}, lt('freecam'),
+            {'do': 'autopilot', 'on': False}, {'mark': 'end'}, {'do': 'perf', 'on': False}]
+
+
+SUITES['lod-cycle'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=12.5)) + [{'do': 'config', **_PLAYER}] + _WARM + lod_cycle_steps(),
+}
+
+
+# Tunnels and bridges (Aidan, 2026-12-03: "please test all those points"). I-90 on the Lacey V. Murrow floating
+# bridge (2 km over Lake Washington, then the Mount Baker tunnel west or the Mercer Island lids east, whichever
+# carriageway the car is put on), then I-5 on the Ship Canal Bridge (the express lanes run on a lower deck under the
+# main lanes: stacked carriageways). LOD trace + hop samples (far cars, ground) while driving; the recorder's sky /
+# no-ground / bounce checks cover the near cars.
+I90_BRIDGE = {'lat': 47.5895, 'lon': -122.2650, 's': 'here', 'cw': None, 'hour': 13.0, 'us': True}
+I5_SHIPCANAL = (47.6480, -122.3215)
+
+
+def structure_drive(tag, minutes=3):
+    steps = [{'do': 'lua', 'code': _LODT, 'timeout': 30, 'save': f'lod_{tag}_install'},
+             {'do': 'freeze', 'on': False}, {'do': 'perf', 'on': True}, {'mark': tag},
+             {'do': 'autopilot', 'on': True, 'speed_kmh': 95, 'launch': True}]
+    for k in range(int(minutes * 60 // 20)):
+        steps += [{'sleep': 20}, {'do': 'lua', 'code': _HOP, 'timeout': 30, 'save': f'hop_{tag}_{k:02d}'},
+                  {'do': 'screenshot', 'name': f'{tag}_{k:02d}'}]
+    return steps + [{'do': 'lua', 'code': _LODS, 'timeout': 30, 'save': f'lod_{tag}'},
+                    {'do': 'autopilot', 'on': False}, {'mark': f'{tag}_end'}, {'do': 'perf', 'on': False}]
+
+
+SUITES['structures'] = {
+    'earth': True,
+    'steps': earth_start(**I90_BRIDGE) + [{'do': 'config', **_PLAYER}] + _WARM + structure_drive('i90bridge', 4)
+    + earth_go_corridor(*I5_SHIPCANAL, hour=13.0) + [{'sleep': 10}] + structure_drive('i5stacked', 3),
+}
