@@ -867,8 +867,12 @@ function M.updateBound(e, ms, by, steerNow)
     -- where the player cannot see it. In view (within RESCUE_SEEN_M and inside the camera's field of view) the car
     -- keeps driving and its route is planned again (the AI steers back); one that stays off the road is handed back
     -- to the model by the usual demotion once it is out of view.
+    -- 2026-12-03 harness logs: "slewed 178 deg ... 0.04-0.10 s after the swap", the same angle for every car of a run
+    -- (149 deg in another): the heading read in the first frames after the teleport is still the parked one, not a
+    -- slew. Those cars were teleported a second time for nothing. Judged from 0.15 s on (a real slew takes longer).
+    local settled = ck.frames > 3 and now() - ck.t0 > 0.15
     local seen = false
-    if roadErr > config.v.swapYawLimit_deg and ck.frames > 1 then
+    if roadErr > config.v.swapYawLimit_deg and settled then
       local cam = world.camera()
       local ex, ey, ez = c.x - cam.x, c.y - cam.y, c.z - cam.z
       local d = math.sqrt(ex * ex + ey * ey + ez * ez)
@@ -881,7 +885,7 @@ function M.updateBound(e, ms, by, steerNow)
         M.route(e, cw, true)
       end
     end
-    if roadErr > config.v.swapYawLimit_deg and ck.frames > 1 and not seen then
+    if roadErr > config.v.swapYawLimit_deg and settled and not seen then
       ck.rescues = (ck.rescues or 0) + 1
       M.stats.swapYaw = (M.stats.swapYaw or 0) + 1
       diag.log('W', 'real', 'car %d slewed %.0f deg off the road %.2f s after the swap (rescue %d)', e.vid, roadErr,

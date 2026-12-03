@@ -19,7 +19,7 @@ local function setup()
   local veh = E.newVehicle(vec3(2000, -lat, 0.5), vec3(1, 0, 0), 27)
   local car = { id = 9001, s = 2002.3, len = 4.6, lane = 1, v = 27, v0f = 1 }
   local e = { vid = veh.id, car = car, state = 'bound', since = 0, routeT = -1e9,
-    check = { t0 = require('hwTraffic/world').now(), v = 27, x = 2000, y = -lat, dx = 1, dy = 0, frames = 3 } }
+    check = { t0 = require('hwTraffic/world').now() - 1, v = 27, x = 2000, y = -lat, dx = 1, dy = 0, frames = 4 } }
   real.byVid[veh.id] = e
   return E, config, real, ms, veh, e, car
 end
@@ -53,7 +53,11 @@ function S.slewing_car_is_put_back_then_demoted()
   T.eq(real.stats.swapYaw or 0, 0, 'a car heading along the road is left alone')
   local tp0 = E.calls.teleport or 0
   veh.dir = vec3(0, 1, 0)                                  -- swung round 90 degrees
-  e.check.frames = 3
+  -- in the first 0.15 s the heading is still the parked one (2026-12-03): no rescue then
+  e.check.frames, e.check.t0 = 4, require('hwTraffic/world').now() - 0.05
+  real.updateBound(e, ms, by, false)
+  T.eq(real.stats.swapYaw or 0, 0, 'not judged in the first 0.15 s after the teleport')
+  e.check.frames, e.check.t0 = 4, require('hwTraffic/world').now() - 1
   real.updateBound(e, ms, by, false)
   T.eq(real.stats.swapYaw, 1, 'slew detected')
   T.eq((E.calls.teleport or 0) - tp0, 1, 'car put back on its lane')
@@ -62,7 +66,7 @@ function S.slewing_car_is_put_back_then_demoted()
   for _, c in ipairs(veh.cmds) do if c:find('hwTrafficVE.prime') then primed = true end end
   T.ok(primed, 'primed again after the rescue')
   for _ = 1, config.v.swapYawRetries do
-    veh.dir = vec3(0, 1, 0); e.check.frames = 3
+    veh.dir = vec3(0, 1, 0); e.check.frames, e.check.t0 = 4, require('hwTraffic/world').now() - 1
     real.updateBound(e, ms, by, false)
   end
   T.ok(failed == car, 'after the retries the car goes back to a puppet')
