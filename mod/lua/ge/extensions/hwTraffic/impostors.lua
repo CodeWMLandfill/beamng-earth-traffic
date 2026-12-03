@@ -160,12 +160,14 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
     if not cull or d < M.VIEW_ALL_M then return true end
     return ((x - cam.x) * fxh + (y - cam.y) * fyh) / d > cosEdge - (pad or 0) / d
   end
+  local maxD = 0
   local function draw(x, y, z, dx, dy, d, len, width, sc)
     sc = sc or 1
     if d > fadeFrom then sc = sc * math.max(0, (range - d) / (range - fadeFrom)) end
     if sc < 0.05 then return end
     if not visible(x, y, d) then culled = culled + 1; return end
     inView = inView + 1
+    if d > maxD then maxD = d end                  -- the farthest car drawn (harness: cars past the loaded ground)
     local towards = (dx * (cam.x - x) + dy * (cam.y - y)) > 0
     if night then
       local c = faded(colorFor(true, towards))
@@ -270,7 +272,7 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
     end
   end
   M.stats.drawn, M.stats.cells, M.stats.ms = drawn, cells, (world.now() - t0) * 1000
-  M.stats.inView, M.stats.culled = inView, culled
+  M.stats.inView, M.stats.culled, M.stats.maxD = inView, culled, maxD
   M.stats.capped = drawn >= cap
   if config.t.adaptiveRange then
     if drawn >= cap then M.effRange = math.max(v.impostorNear_m + 200, range * 0.97)

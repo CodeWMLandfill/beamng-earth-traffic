@@ -677,3 +677,93 @@ SUITES['drive-median-jam'] = {
     'steps': earth_start(**I405_BUSY_US) + [{'do': 'config', **_PLAYER}] + _WARM + drive_steps(minutes=4, speed_kmh=90,
                                                                                                shoulder='left'),
 }
+
+
+# ------------------------------------------------------------------ bug hunt (2026-12-03, G1-G8)
+# The ranked in-game tests from the bug-class review ("hwTraffic: bug classes, predicted bugs and ranked tests").
+# G1 shoulder is drive-shoulder-jam + drive-median-jam + drive-i405 (control, in lane, same spot and hour).
+_HOP = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'hop_probe.lua'), encoding='utf-8').read()
+_CRASH = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'crash_probe.lua'), encoding='utf-8').read()
+
+
+def hop_samples(tag, n=15, every=3):
+    return [s for k in range(n) for s in ({'sleep': every}, {'do': 'lua', 'code': _HOP, 'timeout': 30,
+                                                                'save': f'hop_{tag}_{k:02d}'})]
+
+
+def hop(lat, lon, tag, n=15, every=3):
+    """Teleport with BeamNG.Earth's own API (the ground streams in there) and watch what is drawn for n x every s."""
+    return [{'do': 'lua', 'code': _HOP, 'timeout': 30, 'save': f'hop_{tag}_before'},
+            {'mark': f'hop_{tag}'},
+            {'do': 'lua', 'code': EARTH_GO % (lat, lon), 'timeout': 30}] + hop_samples(tag, n, every)
+
+
+def earth_go_corridor(lat, lon, hour=None):
+    """Like earth_start on a level already loaded: go there, load the corridor afresh, park on its shoulder."""
+    clock = [{'do': 'setTime', 'hour': hour, 'play': False}] if hour is not None else []
+    return clock + [
+        {'do': 'lua', 'code': EARTH_GO % (lat, lon), 'timeout': 30},
+        {'sleep': 8},
+        {'poll': EARTH_HERE % (lat, lon), 'every': 3, 'max_s': 120, 'save': 'earth_here'},
+        {'sleep': 5}] + US_LOAD + [
+        {'wait': 'corridor', 'timeout': 300},
+        {'do': 'teleport', 's': 'here', 'shoulder': True},
+        {'do': 'freeze', 'on': True},
+        {'wait': 'ready', 'timeout': 180}]
+
+
+# G2: semis. Half the trucks semis (truckShare 0.5), midday I-405 drive: every semi bind against the game's own
+# coupler hook (events 'coupled' / 'decoupled', main.onCouplerAttached).
+SUITES['semi-hitch'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=12.5)) + [{'do': 'config', **_PLAYER},
+                                                             {'do': 'config', 'v': {'truckShare': 0.5}}]
+    + _WARM + drive_steps(minutes=4) + [{'do': 'lua', 'code': _HOP, 'timeout': 30, 'save': 'semis'},
+                                        {'do': 'config', 'v': {'truckShare': 0.08}}],
+}
+# G3: swaps on a grade. I-40 eastbound down Nine Mile Hill (about 5 %), west of Albuquerque, 13:00. Also the owner's
+# "wrong lanes, I-40 west of Albuquerque" on the screenshots.
+I40_HILL = {'lat': 35.05226, 'lon': -106.85323, 's': 'here', 'cw': None, 'hour': 13.0, 'us': True}
+SUITES['grade-swaps'] = {
+    'earth': True,
+    'steps': earth_start(**I40_HILL) + [{'do': 'config', **_PLAYER}] + _WARM + drive_steps(minutes=4),
+}
+# G4: teleports. From the I-405 start: 2 km on along it, 20 km on (Renton), then 2,000 km to I-40 at Albuquerque.
+SUITES['teleport-sweep'] = {
+    'earth': True,
+    'steps': earth_start(**I405_BUSY_US) + [{'do': 'config', **_PLAYER}] + _WARM + [{'do': 'freeze', 'on': False}]
+    + hop(47.632023, -122.188205, '2km') + hop(47.479633, -122.20174, '20km')
+    + hop(35.06665, -106.78411, 'abq', n=20),
+}
+# G5: beside the motorway (owner: "near a highway but not on it, I can't see any traffic"): 150 m west of I-405, then
+# 400 m west, then back onto it.
+SUITES['beside-road'] = {
+    'earth': True,
+    'steps': earth_start(**I405_BUSY_US) + [{'do': 'config', **_PLAYER}] + _WARM + [{'do': 'freeze', 'on': False}]
+    + hop(47.632023, -122.190205, 'w150', n=12) + hop(47.632023, -122.193505, 'w400', n=12)
+    + hop(47.632023, -122.188205, 'back', n=10),
+}
+# G6: a crashed soft body. Drive in lane, throw the nearest soft body sideways, stop; it must stay a soft body while
+# the player is within 300 m, and go once he has left (600 m on).
+SUITES['crash-hold'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=12.5)) + [{'do': 'config', **_PLAYER}] + _WARM
+    + drive_steps(minutes=1)[:-3] + [
+        {'do': 'lua', 'code': "CRASH_MODE = 'kick'\n" + _CRASH, 'timeout': 30, 'save': 'crash_kick'},
+        {'sleep': 1}, {'do': 'autopilot', 'on': False}, {'do': 'freeze', 'on': True}]
+    + [s for k in range(10) for s in ({'sleep': 5}, {'do': 'lua', 'code': "CRASH_MODE = 'look'\n" + _CRASH,
+                                                     'timeout': 30, 'save': f'crash_look{k:02d}'})]
+    + [{'do': 'teleport', 's': 'here', 'ahead': 600, 'shoulder': True}]
+    + [s for k in range(6) for s in ({'sleep': 5}, {'do': 'lua', 'code': "CRASH_MODE = 'look'\n" + _CRASH,
+                                                    'timeout': 30, 'save': f'crash_gone{k:02d}'})]
+    + [{'mark': 'end'}, {'do': 'perf', 'on': False}],
+}
+# G7: the I-40 audit by Earth teleports (audit-i40-abq teleported along the line onto unloaded ground, z 0).
+SUITES['audit-i40-hops'] = {
+    'earth': True,
+    'steps': earth_start(**I40_ABQ) + [{'do': 'config', **_PLAYER}] + _WARM + [
+        s for k, (la, lo) in enumerate([(35.03086, -106.95073), (35.05226, -106.85323), (35.09346, -106.73086)])
+        for s in earth_go_corridor(la, lo) + [{'sleep': 30}, {'do': 'lua', 'code': _AUDIT, 'timeout': 30,
+                                                                'save': f'audit_h{k}'},
+                                              {'do': 'screenshot', 'name': f'audit_h{k}'}]],
+}

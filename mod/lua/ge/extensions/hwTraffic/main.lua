@@ -799,6 +799,15 @@ function M.onCouple(vid, text)
   real.stats.couple = text
   diag.event('couple', { vid = vid, did = text })
 end
+-- the game's coupler hooks: did a semi's trailer really latch (harness semi-hitch, owner "Semis still aren't attached")
+function M.onCouplerAttached(a, b)
+  real.stats.coupled = (real.stats.coupled or 0) + 1
+  diag.event('coupled', { a = a, b = b })
+end
+function M.onCouplerDetached(a, b)
+  real.stats.decoupled = (real.stats.decoupled or 0) + 1
+  diag.event('decoupled', { a = a, b = b })
+end
 function M.onCouplerInfo(vid, along, up, kind, tag)
   real.onCouplerInfo(vid, along, up, kind, tag)
   diag.event('coupler', { vid = vid, along = along, up = up, kind = kind, tag = tag })
