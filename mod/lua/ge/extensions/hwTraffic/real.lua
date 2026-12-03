@@ -946,6 +946,67 @@ function M.updateBound(e, ms, by, steerNow)
   return true
 end
 
+-- 2026-12-03 (drive-i5-am: a wreck lying across the road was in one lane of the model; cars in the next lanes were
+-- swapped in at 22 m/s just behind it and drove into it, 4 more wrecks in 8 s): a wreck blocks every lane its body
+-- covers (micro blocks, tagged with its vid): model cars stop or change lane before it, soft bodies get it in their
+-- speed cap. Rebuilt every steer update from where the wreck lies now; gone with the wreck.
+local WRECK_INTRUDE_M = 0.3      -- a lane counts as blocked when the body reaches this far into it
+
+local function clearWreckBlocks(ms)
+  local keep = {}
+  for _, b in ipairs(ms.blocks) do if not b.wreck then keep[#keep + 1] = b end end
+  ms.blocks = keep
+end
+
+-- the lanes (and s range) the vehicle's footprint covers on carriageway cw
+function M.footprintLanes(cw, x, y, hx, hy, len, width, hint)
+  local hn = math.sqrt(hx * hx + hy * hy)
+  if hn < 1e-6 then hx, hy, hn = 1, 0, 1 end
+  hx, hy = hx / hn, hy / hn
+  local sx, sy = -hy, hx
+  local w = config.v.laneWidth_m
+  local s0, s1, u0, u1
+  for _, k in ipairs({ { 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 } }) do
+    local px = x + hx * len / 2 * k[1] + sx * width / 2 * k[2]
+    local py = y + hy * len / 2 * k[1] + sy * width / 2 * k[2]
+    local s, lat = geo.project(cw.line, px, py, hint, 120)
+    if not s then return nil end
+    local ns = micro.lanesSmooth(cw, s)
+    local u = (ns - 1) / 2 - lat / w
+    s0, s1 = math.min(s0 or s, s), math.max(s1 or s, s)
+    u0, u1 = math.min(u0 or u, u), math.max(u1 or u, u)
+  end
+  local n = cw.cells.lanes[math.max(1, math.min(cw.cells.n, math.floor(((s0 + s1) / 2) / cw.cells.len) + 1))]
+  local m = WRECK_INTRUDE_M / w
+  local lanes = {}
+  for k = 0, n - 1 do
+    if u1 > k - 0.5 + m and u0 < k + 0.5 - m then lanes[#lanes + 1] = k end
+  end
+  return lanes, s0, s1
+end
+
+function M.wreckBlocks(msOf)
+  local touched = {}
+  for _, e in ipairs(M.pool) do
+    local car = e.car
+    if e.state == 'bound' and car and car.wrecked and not car.removed then
+      local ms = msOf(car)
+      local veh = ms and world.getObj(e.vid)
+      if veh then
+        if not touched[ms] then touched[ms] = true; clearWreckBlocks(ms) end
+        local c = world.vehCentre(veh)
+        local hd = veh:getDirectionVector()
+        local lanes, s0, s1 = M.footprintLanes(ms.cw, c.x, c.y, hd.x, hd.y, car.len or 4.6, car.width or 1.9, car.s)
+        for _, lane in ipairs(lanes or {}) do
+          ms.blocks[#ms.blocks + 1] = { lane = lane, s0 = s0 - 1, s1 = s1 + 1, wreck = e.vid }
+        end
+      end
+    end
+  end
+  for ms in pairs(M.wreckMs or {}) do if not touched[ms] then clearWreckBlocks(ms) end end
+  M.wreckMs = touched
+end
+
 -- Parked cars must stay parked: if anything (the game's traffic or vehicle pooling) switched one back on or moved
 -- it, park it again. Traffic cars the game spawned after the takeover are taken over too. Every 1 s.
 local function watchdog(t)

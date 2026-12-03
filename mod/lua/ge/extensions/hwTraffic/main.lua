@@ -719,6 +719,7 @@ local function update(dtReal, dtSim)
         end
       end
     end
+    if steerNow then real.wreckBlocks(msOf) end      -- a wreck blocks the lanes its body covers (drive-i5-am)
     real.update((S.onCorridor and real.taken) and config.v.standby or 0, S.T.candidates)
     if config.t.nearTier then nearbuild.update(real.pool) end
     nearmodels.checkMaterials(real.pool)
