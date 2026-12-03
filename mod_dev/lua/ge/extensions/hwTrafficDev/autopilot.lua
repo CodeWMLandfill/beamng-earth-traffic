@@ -112,7 +112,14 @@ local function launch(veh, S1, v)
   local best
   for lane = math.min(1, nl - 1), 0, -1 do
     local ss = {}
-    for _, c in ipairs(cars) do if c.lane == lane and math.abs(c.s - S1.player.s) < 600 then ss[#ss + 1] = c.s end end
+    for _, c in ipairs(cars) do
+      if c.lane == lane and math.abs(c.s - S1.player.s) < 600 then
+        ss[#ss + 1] = c.s
+        -- a soft body's body can be metres from its model place: keep 25 m clear of it (load-i405 2026-12-03: the
+        -- test car was set down onto one and stuck on its bonnet for the whole drive)
+        if c.vid then ss[#ss + 1], ss[#ss + 2] = c.s - 25, c.s + 25 end
+      end
+    end
     ss[#ss + 1], ss[#ss + 2] = S1.player.s - 600, S1.player.s + 600
     table.sort(ss)
     for i = 1, #ss - 1 do
@@ -122,13 +129,20 @@ local function launch(veh, S1, v)
     end
   end
   if not best then return nil, 'no gap' end
+  -- at the speed of the car ahead in that lane, not the drive speed (load-i405 2026-12-03: launched at 105 km/h into
+  -- a 37 m gap of a jam, into the car ahead within a second)
+  local ahead
+  for _, c in ipairs(cars) do
+    if c.lane == best.lane and c.s > best.s and (not ahead or c.s < ahead.s) then ahead = c end
+  end
+  if ahead and ahead.s - best.s < 300 then v = math.min(v, math.max(0, ahead.v or 0)) end
   local x, y, z, dx, dy = geo.sample(cw.line, best.s, micro.laneLat(cw, best.lane, best.s))
   local zr = ground.at(cw, best.s) or ground.near(cw, best.s) or z
   local ok, err = pcall(real.teleVel, veh, vec3(x, y, zr), vec3(dx, dy, 0):normalized(), v, 0.6)
   if not ok then return nil, tostring(err) end
   pcall(real.prime, veh, v)                       -- a gear for the speed, as a swapped-in car gets
   M.lane = best.lane
-  return { lane = best.lane, s = math.floor(best.s), gap = math.floor(best.gap) }
+  return { lane = best.lane, s = math.floor(best.s), gap = math.floor(best.gap), v = math.floor(v * 3.6) }
 end
 
 function M.start(path, openAny, speed_kmh, doLaunch)
