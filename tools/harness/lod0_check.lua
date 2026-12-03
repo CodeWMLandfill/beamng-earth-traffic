@@ -3,7 +3,7 @@
 -- PASS when all hold (checks 1 and 2):
 --   1 pool: >= 12 items with model simple_traffic and no err
 --   2 build.stats.failed == 0, built + cached >= 6
---   3 every shapes entry ok = true, len 3.5-6.5, width 1.5-2.4, height 1.2-2.4
+--   3 every shapes entry ok = true, len 3.5-6.5, width 1.5-2.7 (mirrors count), height 1.2-2.4
 --   4 standIns empty (no grey stand-in .json the game wrote next to our files)
 --   5 tiers.near > 0 and <= cap
 --   6 placement: dxy < 0.5 m, bottomMinusRoad within +-0.3 m, the extents' long axis along the heading

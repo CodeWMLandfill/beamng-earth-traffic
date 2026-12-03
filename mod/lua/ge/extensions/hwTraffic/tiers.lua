@@ -404,8 +404,9 @@ end
 -- LOD 0 (0.8): of the puppets just chosen, the nearCap with the largest screen size inside nearRange_m (x the same
 -- weights, x rangeScale under load) are drawn with the game's simplified traffic model instead of our lookalike.
 -- A near car keeps its model until nearHysteresis past the range. canDraw(car) says whether a model is ready for the
--- car (not for a semi: the game has no simplified one). Run right after updatePuppets. Returns the set.
-function M.updateNear(T, canDraw, rangeScale)
+-- car (not for a semi: the game has no simplified one). keep = cars that must stay LOD 0 (just demoted from soft
+-- body): they go first and count against the cap. Run right after updatePuppets. Returns the set.
+function M.updateNear(T, canDraw, rangeScale, keep)
   local v = config.v
   local set, n = {}, 0
   T.near, T.nNear, T.nearFarthest = set, 0, 0
@@ -414,12 +415,15 @@ function M.updateNear(T, canDraw, rangeScale)
   local range = v.nearRange_m * (rangeScale or config.rangeScale())
   T.nearRange = range
   local puppets = T.puppets or {}
+  for _, c in ipairs(keep or {}) do
+    if n < cap and not set[c] and (not canDraw or canDraw(c)) then set[c] = true; n = n + 1 end
+  end
   for _, sc in ipairs(T._scored or {}) do
     if n >= cap then break end
     local c = sc.c
     if puppets[c] then
       local r = range * (sc.w or 1) * (c.tier == 'near' and (1 + v.nearHysteresis) or 1)
-      if sc.d <= r and (not canDraw or canDraw(c)) then
+      if not set[c] and sc.d <= r and (not canDraw or canDraw(c)) then
         set[c] = true
         n = n + 1
         T.nearFarthest = max(T.nearFarthest, sc.d)

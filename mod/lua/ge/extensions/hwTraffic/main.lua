@@ -391,7 +391,9 @@ local function stepTiers(cam, now)
     tiers.onDemoted(T, c, now)
     -- shown in this same frame (no gap): as LOD 0, the same simplified model as the soft body, when one is ready
     S.puppetSet[c] = true
-    if nearmodels.canDraw(c) then
+    local nNear = 0
+    for _ in pairs(S.nearSet) do nNear = nNear + 1 end
+    if nNear < config.nearBudget() and nearmodels.canDraw(c) then
       c.tier = 'near'
       S.nearSet[c] = true
     else
@@ -441,17 +443,19 @@ local function stepPuppets(cam, dt)
       end
     end
     local set = tiers.updatePuppets(S.T, { all = list, cam = cam, player = { cw = S.playerCw } })
-    -- LOD 0: the nearest of them get the game's simplified traffic model (the soft body's own look)
-    -- (not during a top-down capture: every car is LOD 1 there)
-    local near = tiers.updateNear(S.T, function(c) return not capture.running() and nearmodels.canDraw(c) end)
-    -- recently demoted cars stay drawn for at least 2 s, in the LOD they had (no blink at the swap)
+    -- recently demoted cars stay drawn for at least 2 s, in the LOD they had (no blink at the swap); those that were
+    -- LOD 0 keep it and count against its cap first
     local now = world.now()
+    local keepNear = {}
     for c in pairs(S.puppetSet) do
       if c.demotedAt and now - c.demotedAt < 2 and not c.removed and c.tier ~= 'real' then
         set[c] = true
-        if S.nearSet[c] and nearmodels.canDraw(c) then near[c] = true end
+        if S.nearSet[c] then keepNear[#keepNear + 1] = c end
       end
     end
+    -- LOD 0: the nearest of them get the game's simplified traffic model (the soft body's own look)
+    -- (not during a top-down capture: every car is LOD 1 there)
+    local near = tiers.updateNear(S.T, function(c) return not capture.running() and nearmodels.canDraw(c) end, nil, keepNear)
     local lod1 = {}
     for c in pairs(set) do if not near[c] then lod1[c] = true end end
     for _, id in ipairs(S.cor.order) do

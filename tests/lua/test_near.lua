@@ -170,6 +170,11 @@ function S.near_set_cap_range_hysteresis()
   -- a car the model cannot draw (the semi) stays LOD 1 and leaves the slot to the next
   local near4 = tiers.updateNear(T0, function(c) return c.id ~= 1 end, 1.0)
   T.ok(not near4[all[1].car] and T0.nNear == config.v.nearCap, 'semi skipped, cap still filled')
+  -- cars just demoted from soft body keep LOD 0 and count against the cap (0.8.0-test in game: 21 of 20)
+  local far = { all[39].car, all[40].car }
+  local near5 = tiers.updateNear(T0, nil, 1.0, far)
+  T.ok(near5[far[1]] and near5[far[2]], 'kept cars stay LOD 0')
+  T.eq(T0.nNear, config.v.nearCap, 'and the cap still holds')
   -- the presets set the count, auto mode never trims it
   config.applyPreset('Low')
   T.eq(config.nearBudget(), 8, 'Low preset')
