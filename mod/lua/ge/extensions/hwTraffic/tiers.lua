@@ -189,6 +189,16 @@ function M.preference(c, ctx, cwId)
   return f
 end
 
+-- Owner 2026-12-03: crashed-into cars "should only be swapped out as a last ditch cause or once the player has left
+-- the area". A wreck (real.updateBound) stays a soft body while the player is within wreckKeep_m: no 'far', 'gone'
+-- or road-graph-gap demotion, and only a car about to touch the player may take its slot.
+local function keepWreck(c, p)
+  if not c.wrecked or c.removed or not p or not p.x or not c.wx then return false end
+  local dx, dy = c.wx - p.x, c.wy - p.y
+  return dx * dx + dy * dy < config.v.wreckKeep_m * config.v.wreckKeep_m
+end
+M.keepWreck = keepWreck
+
 function M.update(T, ctx)
   local v, tg = config.v, config.t
   local now = ctx.now
@@ -253,7 +263,7 @@ function M.update(T, ctx)
   for c in pairs(T.real) do
     nReal = nReal + 1
     c.yieldTo = nil
-    if not tg.noDemotions and not tg.freezeTiers then
+    if not tg.noDemotions and not tg.freezeTiers and not keepWreck(c, p) then
       local resident = now - (c.realSince or now) >= v.minResidency_s
       local gone = not own or c.cwId ~= p.cw or c.removed
       if gone then
@@ -317,7 +327,8 @@ function M.update(T, ctx)
           -- (only in slow traffic: at speed, a wrong-way player above all, the cars ahead must come first)
           local young = now - (r.realSince or -huge) < v.bubbleKeep_s and not overlapForced[c]
             and pm and abs(pm.vs or 0) < v.bubbleKeepBelow_ms
-          if not demoting[r] and not r.bubble and not (must and young) then
+          local wreck = keepWreck(r, p) and not overlapForced[c]
+          if not demoting[r] and not r.bubble and not (must and young) and not wreck then
             local k
             if must then k = key(r) + (want[r] and 0 or 100)
             elseif now - (r.realSince or now) >= v.minResidency_s then

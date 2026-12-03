@@ -657,7 +657,7 @@ function M.unbind(car)
     x = p and p.x, y = p and p.y, z = p and p.z })
   M.park(e)
   M.stats.releases = M.stats.releases + 1
-  car.vid = nil
+  car.vid, car.wrecked = nil, nil
 end
 
 -- ------------------------------------------------------------------ routes and speed
@@ -802,6 +802,21 @@ function M.updateBound(e, ms, by, steerNow)
   local cw = ms.cw
   local c = world.vehCentre(veh)
   local vel = veh:getVelocity()
+  car.wx, car.wy = c.x, c.y
+  -- a crashed car (owner 2026-12-03: crashed-into cars stay soft bodies until he leaves; tiers.keepWreck): from now
+  -- on it is left where it lies, AI off, no rescue teleport, no re-routing
+  if not car.wrecked then
+    local o = rawget(_G, 'map') and map.objects and map.objects[e.vid]
+    local dmg = o and tonumber(o.damage)
+    if dmg and dmg > config.v.wreckDamage then
+      car.wrecked = now()
+      e.check = nil
+      M.stats.wrecks = (M.stats.wrecks or 0) + 1
+      veh:queueLuaCommand('ai.setMode("disabled")')
+      diag.log('I', 'real', 'car %d is a wreck (damage %.0f): kept as a soft body until the player leaves', e.vid, dmg)
+      diag.event('wreck', { vid = e.vid, damage = dmg, x = c.x, y = c.y, v = car.v })
+    end
+  end
   local s, lat = geo.project(cw.line, c.x, c.y, car.s - car.len / 2, 120)
   if not s then return true end
   local _, _, _, dx, dy = geo.sample(cw.line, s, 0)
@@ -812,7 +827,7 @@ function M.updateBound(e, ms, by, steerNow)
   -- and its route nodes, then re-plan the route once a second while it lasts.
   local hd = veh:getDirectionVector()
   local hn = math.sqrt(hd.x * hd.x + hd.y * hd.y)
-  if hn > 0.1 and not e.check and car.v > 3 then
+  if hn > 0.1 and not e.check and car.v > 3 and not car.wrecked then
     local cosA = (hd.x * dx + hd.y * dy) / hn
     local ang = math.deg(math.acos(math.max(-1, math.min(1, cosA))))
     if ang > config.v.turnLimit_deg then
@@ -894,7 +909,7 @@ function M.updateBound(e, ms, by, steerNow)
       e.check = nil
     end
   end
-  if steerNow then
+  if steerNow and not car.wrecked then
     -- speed cap from our car-following (the AI does not see puppets): IDM 1 s ahead
     local a = micro.accIn(ms, car, car.lane, car.s, car.v, by)
     local v0 = (car.v0f or 1) * cw.cells.vf[math.max(1, math.min(cw.cells.n, math.floor(car.s / cw.cells.len) + 1))] / 1.1
