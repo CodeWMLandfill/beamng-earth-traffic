@@ -353,7 +353,7 @@ end
 -- Engine callbacks: keep T.real in sync with what actually happened.
 function M.onPromoted(T, c, now)
   c.promoting = nil
-  c.tier, c.pinned, c.realSince, c.yieldTo = 'real', true, now, nil
+  c.tier, c.pinned, c.realSince, c.yieldTo, c.retryAt = 'real', true, now, nil, nil
   T.real[c] = true
   T.stats.promotions = T.stats.promotions + 1
 end
