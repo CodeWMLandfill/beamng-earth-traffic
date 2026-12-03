@@ -443,10 +443,14 @@ _WHEELS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'wheel_p
 
 
 def drive_steps(minutes=8, audit_every_s=120, speed_kmh=105):
-    steps = [{'do': 'lua', 'code': _WHEELS, 'timeout': 30, 'save': 'wheels'},
+    # Owner, watching drive 4 (2026-12-03): the parked test car held traffic up before it drove, then met little of
+    # it, and pulled out into a car. So the traffic is loaded afresh right before (no queue left behind the car), and
+    # the car starts in a lane at the drive speed, in the biggest gap of the flow (autopilot launch).
+    steps = [{'do': 'lua', 'code': _WHEELS, 'timeout': 30, 'save': 'wheels'}] + US_LOAD + [
+             {'wait': 'corridor', 'timeout': 120}, {'sleep': 3},
              {'do': 'freeze', 'on': False},
              {'do': 'perf', 'on': True}, {'mark': 'drive'},
-             {'do': 'autopilot', 'on': True, 'speed_kmh': speed_kmh}]
+             {'do': 'autopilot', 'on': True, 'speed_kmh': speed_kmh, 'launch': True}]
     for k in range(max(1, int(minutes * 60 // audit_every_s))):
         steps += [{'sleep': audit_every_s}, {'do': 'lua', 'code': _AUDIT, 'timeout': 30, 'save': f'audit_d{k}'},
                   {'do': 'screenshot', 'name': f'drive_{k}'}]
@@ -469,4 +473,9 @@ SUITES['gap-i90'] = {
     'steps': earth_start(**I90_VANTAGE) + [{'do': 'config', **_PLAYER}] + _WARM + [
         {'do': 'lua', 'code': _GAPS, 'timeout': 60, 'save': 'gaps'},
         {'do': 'screenshot', 'name': 'gaps'}],
+}
+# the same busy I-405 stretch at night: lights on soft bodies, LOD 0 beams, LOD 2 lights, crashes in dense traffic
+SUITES['drive-i405-night'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=21.5)) + [{'do': 'config', **_PLAYER}] + _WARM + drive_steps(minutes=6),
 }

@@ -85,7 +85,38 @@ local function plan(veh, S1, force)
   return 'planned ' .. #wps
 end
 
-function M.start(path, openAny, speed_kmh)
+-- Launch (owner 2026-12-03, watching the test: "it held up a lot of traffic first", "crashed into a car as it turned
+-- into the road"): the car is put straight into a lane at the drive speed, in the biggest gap of model cars within
+-- 300 m of where it stands, so it joins the flow instead of pulling out of the shoulder in front of it.
+local function launch(veh, S1, v)
+  local geo, micro, ground, real = P('geo'), P('micro'), P('ground'), P('real')
+  if not (S1 and S1.cor and S1.playerCw and S1.player and S1.W) then return nil, 'not on the corridor' end
+  local cw = S1.cor.cways[S1.playerCw]
+  local cars = S1.W.mic[S1.playerCw].cars
+  local nl = math.max(1, math.floor(micro.lanesSmooth(cw, S1.player.s) + 0.5))
+  local best
+  for lane = math.min(1, nl - 1), 0, -1 do
+    local ss = {}
+    for _, c in ipairs(cars) do if c.lane == lane and math.abs(c.s - S1.player.s) < 600 then ss[#ss + 1] = c.s end end
+    ss[#ss + 1], ss[#ss + 2] = S1.player.s - 600, S1.player.s + 600
+    table.sort(ss)
+    for i = 1, #ss - 1 do
+      local mid = (ss[i] + ss[i + 1]) / 2
+      local gap = ss[i + 1] - ss[i]
+      if math.abs(mid - S1.player.s) < 300 and (not best or gap > best.gap) then best = { lane = lane, s = mid, gap = gap } end
+    end
+  end
+  if not best then return nil, 'no gap' end
+  local x, y, z, dx, dy = geo.sample(cw.line, best.s, micro.laneLat(cw, best.lane, best.s))
+  local zr = ground.at(cw, best.s) or ground.near(cw, best.s) or z
+  local ok, err = pcall(real.teleVel, veh, vec3(x, y, zr), vec3(dx, dy, 0):normalized(), v, 0.6)
+  if not ok then return nil, tostring(err) end
+  pcall(real.prime, veh, v)                       -- a gear for the speed, as a swapped-in car gets
+  M.lane = best.lane
+  return { lane = best.lane, s = math.floor(best.s), gap = math.floor(best.gap) }
+end
+
+function M.start(path, openAny, speed_kmh, doLaunch)
   M.stop()
   M.file = (openAny or io.open)(path, 'a')
   M.on, M.speed, acc, planT, wpEnd, lastKey = true, (speed_kmh or 105) / 3.6, 0, -1e9, nil, nil
@@ -94,7 +125,9 @@ function M.start(path, openAny, speed_kmh)
   local world = P('world')
   local veh = world and world.playerVehicle()
   if veh and M.mode == 'pursuit' then pcall(function() veh:queueLuaCommand('ai.setMode("disabled")') end) end
-  return { ok = M.file ~= nil, path = path, mode = M.mode }
+  local placed, why
+  if doLaunch and veh then placed, why = launch(veh, S(), M.speed) end
+  return { ok = M.file ~= nil, path = path, mode = M.mode, launch = placed or why }
 end
 
 function M.stop()
