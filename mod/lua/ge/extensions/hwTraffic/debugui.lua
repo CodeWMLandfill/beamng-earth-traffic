@@ -101,15 +101,20 @@ local function tierCounts(S)
   return n
 end
 
+-- the counts and the LOD table walk every car and build the whole ESC-menu state: 4 times a second is plenty
+local ovT, ovN, ovSt = -1, nil, nil
 local function overview(S, main)
   local f = diag.frame
+  local tnow = os.clock()
+  if tnow - ovT > 0.25 or not ovN then ovT = tnow; ovN, ovSt = nil, nil end
   if im.Button('Turn the traffic mod off') then main.setEnabled(false); return end
   im.SameLine()
   txt('(hands the traffic back to the game and stops everything; the "Traffic: On/Off" app turns it back on)')
   ctxt(S.W and GREEN or YELLOW, 'Status: ' .. tostring(S.status))
   if S.W then
     local h = model.hour(S.W)
-    local n = tierCounts(S)
+    ovN = ovN or tierCounts(S)
+    local n = ovN
     txt(string.format('Model clock %02d:%02d %s%s   player %s   %s', math.floor(h), math.floor(h % 1 * 60), S.W.dayType,
       S.night and ' (night)' or '',
       S.onCorridor and ('on ' .. tostring(S.playerCw) .. string.format(' s=%.0f m lane %d', S.player.s, S.player.lane))
@@ -122,7 +127,8 @@ local function overview(S, main)
       S.T.puppetFarthest or 0, L.impostor, impostors.stats.drawn,
       impostors.stats.capped and ' (capped)' or '', L.micro, n.micro))
     -- each LOD: cap, live range (the count fills nearest first, so the range shrinks in heavy traffic), max range
-    local st = main.uiState()
+    ovSt = ovSt or main.uiState()
+    local st = ovSt
     if table_('lods', 5, { 'LOD', 'cars now', 'cap', 'range now', 'max range' }) then
       for _, l in ipairs(st.lods) do
         row(l.name, l.now and tostring(l.now) or '-', l.cap and tostring(l.cap) or '-',
@@ -683,6 +689,7 @@ local function modelsTab()
   end
 end
 
+local tabs, curS, curMain
 function M.draw(S, main)
   im = im or ui_imgui
   if not im then return end
@@ -691,13 +698,14 @@ function M.draw(S, main)
   if im.SetNextWindowSize and im.ImVec2 then im.SetNextWindowSize(im.ImVec2(760, 560), im.Cond_FirstUseEver or 4) end
   if im.Begin('hwTraffic ' .. config.VERSION .. '###hwTraffic', open) then
     if im.BeginTabBar('hwtabs') then
-      local tabs = {
-        { 'Overview', function() overview(S, main) end }, { 'LODs', function() tiersTab(S) end },
-        { 'Swaps', swapsTab }, { 'Macro', function() macroTab(S) end }, { 'Data', function() dataTab(S, main) end },
-        { 'Micro', function() microTab(S) end },
-        { 'Config', function() configTab(main) end }, { 'Overlays', overlaysTab },
-        { 'Scenarios', function() scenariosTab(main) end }, { 'Probes', probesTab },
-        { 'Recorder', function() recorderTab(S) end }, { 'Capture', function() captureTab(S, main) end },
+      curS, curMain = S, main
+      tabs = tabs or {   -- built once (closures read curS / curMain): no table or closure garbage per frame
+        { 'Overview', function() overview(curS, curMain) end }, { 'LODs', function() tiersTab(curS) end },
+        { 'Swaps', swapsTab }, { 'Macro', function() macroTab(curS) end }, { 'Data', function() dataTab(curS, curMain) end },
+        { 'Micro', function() microTab(curS) end },
+        { 'Config', function() configTab(curMain) end }, { 'Overlays', overlaysTab },
+        { 'Scenarios', function() scenariosTab(curMain) end }, { 'Probes', probesTab },
+        { 'Recorder', function() recorderTab(curS) end }, { 'Capture', function() captureTab(curS, curMain) end },
         { 'Models', modelsTab }, { 'Log', logTab },
       }
       for _, t in ipairs(tabs) do

@@ -88,18 +88,47 @@ function M.seedZ(cw, s, zRoad, refCw, refS)
   return zRoad + d
 end
 
+-- 0.8.2 (owner, Earth: "floating cars in the sky"): across a gap where no ray finds the road (a bridge with no deck
+-- in the ground mesh, a tunnel, a cut the ray misses) every sample used to go on at the last grade, and so did every
+-- sample after the gap, since each was checked only +-2.5 m round a neighbour that was itself a guess: 400 m of
+-- gap on a 5 % approach put the road beyond it 20 m in the air (or under the ground), for good. Now a guess carries
+-- on at a grade that fades out (GAP_FADE per sample), and each sample after a guess looks in a wider band
+-- (GAP_WIDEN m per guessed sample, at most GAP_MAX), under a deck if the first hit is above the road, so the profile
+-- lands on the road again where the ground is back.
+M.GAP_FADE = 0.7
+M.GAP_WIDEN = 1.0
+M.GAP_MAX = 15
+local function reacquire(x, y, zExp, band)
+  local g = world.groundZ(x, y, zExp + band - 4)
+  if not g or g > zExp + band + 0.01 then return nil end
+  if g > zExp + M.UP then
+    -- the first surface is well above the road (a deck, a gantry): the one under it, if that is nearer
+    local g2 = world.groundZ(x, y, g - 0.3 - 4)
+    if g2 and g2 >= zExp - band and math.abs(g2 - zExp) < math.abs(g - zExp) then g = g2 end
+  end
+  if g < zExp - band then return nil end
+  return g
+end
+
 local function fill(cw, p, i, from, dirn, now)
   local zPrev = p.z[from]
   local zPrev2 = p.z[from - dirn]
   local slope = 0
   if zPrev2 then slope = max(-M.MAX_GRADE * M.STEP, min(M.MAX_GRADE * M.STEP, zPrev - zPrev2)) end
+  local run = p.est[from] and (p.run and p.run[from] or 1) or 0     -- guessed samples between i and the last ray hit
+  if run > 0 then slope = slope * M.GAP_FADE end
   local zExp = zPrev + slope
   local s = i * M.STEP
-  if s < 0 or s > cw.line.length then p.z[i], p.est[i], p.t[i] = zExp, true, now; return end
+  p.run = p.run or {}
+  if s < 0 or s > cw.line.length then p.z[i], p.est[i], p.t[i], p.run[i] = zExp, true, now, run + 1; return end
   local x, y = geo.sample(cw.line, s, 0)
   local g = probe(x, y, zExp, M.UP, M.DOWN)
-  if g then p.z[i], p.est[i] = g, nil
-  else p.z[i], p.est[i] = zExp, true; M.stats.estimated = M.stats.estimated + 1 end
+  if not g and run > 0 then
+    g = reacquire(x, y, zExp, min(M.GAP_MAX, M.UP + run * M.GAP_WIDEN))
+    if g then M.stats.reacquired = (M.stats.reacquired or 0) + 1 end
+  end
+  if g then p.z[i], p.est[i], p.run[i] = g, nil, nil
+  else p.z[i], p.est[i], p.run[i] = zExp, true, run + 1; M.stats.estimated = M.stats.estimated + 1 end
   p.t[i] = now
 end
 

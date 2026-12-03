@@ -270,13 +270,13 @@ SUITES = {
 # (his config.json). Each phase gets PERF_SETTLE_S before its mark so the switch's own hitch is not counted.
 PERF_PHASE_S = 90
 PERF_SETTLE_S = 8
-_AIDAN = {'preset': 'Medium', 't': {'showUI': True, 'showOverlays': True, 'nearTier': True}}
+_AIDAN = {'preset': 'Medium', 't': {'debugMode': True, 'showUI': True, 'showOverlays': True, 'nearTier': True}}
 PERF_PHASES = [
     ('aidan', _AIDAN),
     ('no_ui', {'t': {'showUI': False, 'showOverlays': False}}),
     ('no_ui_no_lod0', {'t': {'nearTier': False}}),
     ('no_ui_b', {'t': {'nearTier': True}}),
-    ('aidan_b', {'t': {'showUI': True, 'showOverlays': True}}),
+    ('aidan_b', {'t': {'debugMode': True, 'showUI': True, 'showOverlays': True}}),
 ]
 
 

@@ -578,8 +578,10 @@ function M.onUpdate(dtReal, dtSim, dtRaw)
   end
   local cam = update(dtReal or 0, dtSim or 0)
   diag.run('probes', probes.update, dtSim or 0, S)
-  if config.t.showOverlays then diag.run('debug', overlays.draw, S, cam) end
-  if config.t.showUI then diag.run('debug', debugui.draw, S, M) end
+  if config.t.debugMode then
+    if config.t.showOverlays then diag.run('debug', overlays.draw, S, cam) end
+    if config.t.showUI then diag.run('debug', debugui.draw, S, M) end
+  end
   diag.endFrame(S.frameMs, dtReal or 0)
   config.autoUpdate(t, S.frameMs, dtReal or 0)
   if S.frame % 60 == 0 then world.flush() end
@@ -690,6 +692,7 @@ local UI_SETTINGS = {
   autoEnabled = { 'v', 'autoEnabled', 'bool' },
   autoTargetFrame_ms = { 'v', 'autoTargetFrame_ms', 'num', 6.9, 33.4 },
   matchMaxCost = { 'v', 'matchMaxCost', 'num', 1, 8 },
+  debugMode = { 't', 'debugMode', 'bool' },
   showUI = { 't', 'showUI', 'bool' },
   showOverlays = { 't', 'showOverlays', 'bool' },
   matchCars = { 't', 'matchCars', 'bool' },
@@ -775,7 +778,10 @@ function M.respawnPool()
 end
 
 -- console helpers
-function M.toggleUI() config.t.showUI = not config.t.showUI end
+function M.toggleUI()
+  local on = not (config.t.debugMode and config.t.showUI)
+  config.t.debugMode, config.t.showUI = on or config.t.debugMode, on
+end
 function M.status() return S.status end
 local function setTimeOfDay(h)
   pcall(function()

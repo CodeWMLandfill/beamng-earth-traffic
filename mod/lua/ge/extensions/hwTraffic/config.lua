@@ -215,7 +215,11 @@ M.preset = 'High'
 -- Debug toggles: freeze, isolate, force.
 M.t = {
   enabled = true,
-  showUI = true,                 -- the debug window (console: hwTraffic_main.toggleUI())
+  -- Debug mode (0.8.2): the master switch for the debug window and the world overlays. Off by default: together they
+  -- cost 0.3-0.9 ms a frame and ~1 MB/s of Lua garbage. A config.json saved before 0.8.2 has no debugMode, so a
+  -- player who had the window on gets it off once; ESC > Traffic > Debug turns it back on.
+  debugMode = false,
+  showUI = true,                 -- the debug window, when debugMode is on (console: hwTraffic_main.toggleUI())
   autoLoad = true,               -- load the first corridor pack when BeamNG.Earth is ready
   autoTakeover = true,           -- take over the game's traffic cars once the player is on the corridor
   adaptiveRange = true,          -- LOD 2 range shrinks while its count cap is full (nearest first), up to the max
@@ -241,7 +245,7 @@ M.t = {
   densityCap = false,             -- off (Aidan): queues next to the player keep every car; slow PCs shrink range instead
   swapSpinUp = true, swapBrakeRelease = true, swapGearMatch = true, swapFlipSpin = false,
   stepOnce = false,
-  showOverlays = true,
+  showOverlays = true,           -- the world overlays, when debugMode is on
   -- car looks (tools/make_meshes.py lookalike meshes, debug window > Models)
   puppetLodShapes = false,       -- puppets use <name>_lod.dae (near + far detail level) instead of <name>.dae
   impostorShapes = true,         -- day impostors in their car's paint and size, with a cabin when near
