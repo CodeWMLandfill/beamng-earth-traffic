@@ -355,6 +355,27 @@ class Context:
         return out
 
 
+def chain_is_motorway(c):
+    """A built chain is motorway (vs trunk): its data runs' class (1) by length, else a motorway-style ref
+    (M1, A1(M), I 5), else what the build said (fclass <= 2 means motorway-only build)."""
+    runs = (c.get('data') or {}).get('runs') or []
+    infos = (c.get('data') or {}).get('infos') or []
+    w = {}
+    for s0, s1, i in runs:
+        fc = infos[i].get('fclass') if i < len(infos) else None
+        if fc is not None:
+            w[fc] = w.get(fc, 0) + (s1 - s0)
+    if w:
+        # US packs carry HPMS functional class (1 interstate, 2 other freeway); country packs 1 motorway, 2 trunk
+        from .common import STATES
+        top = 2 if c.get('state') in STATES else 1
+        return max(w, key=w.get) <= top
+    ref = (c.get('ref') or '').upper()
+    if re.match(r'^(I|M)[\s-]?\d', ref) or '(M)' in ref:
+        return True
+    return (c.get('fclass') or 2) <= 2 and not ref
+
+
 def _bisect(s, x):
     lo, hi = 0, len(s)
     while lo < hi:

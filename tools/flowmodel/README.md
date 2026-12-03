@@ -18,3 +18,5 @@ Network: data.transportation.gov and the public S3 buckets of Meta (dataforgood-
 | 9 | `dl_tmas.py`, `tmas_prof.py`, `prof_eval.py` | TMAS 2023 hourly profiles, profile and weekend checks, `flowprofiles.json` |
 | 10 | `validate_osm.py` | end-to-end on a built US state pack (OSM features) |
 | 11 | `fetch_region.py`, `fetch_buildings.py`, `validate_stations.py` | outside the US: grids for a region, station files from the country builder |
+| 12 | `station_feats.py <region> <stations.jsonl> <pack folder> <pop npz> <places npz>` | features for a country's stations (`st_<region>.parquet`) |
+| 13 | `multi.py`, `multi2.py` | leave-one-country-out and within-country block CV; `FOREIGN=GB,NZ,AU-NSW export.py` trains the shipped model |

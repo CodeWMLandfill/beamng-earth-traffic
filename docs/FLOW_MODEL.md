@@ -37,7 +37,7 @@ state DOTs estimate AADT for roads they don't count with regression, random fore
 
 ## Training data
 
-FHWA HPMS 2024, functional classes 1-3, mainline sections (facility types 1 and 2) of all 50 states, DC and Puerto
+FHWA HPMS 2024 (plus counted stations from GB, NZ and AU-NSW, see below), functional classes 1-3, mainline sections (facility types 1 and 2) of all 50 states, DC and Puerto
 Rico: 3.5 million sections, merged into 244,000 count segments (same route, AADT and lanes within a 0.1° cell).
 Weighted by length. Iowa is left out: it codes divided freeways as one-way facilities with both directions' lanes,
 so its lanes per direction can't be read. TMAS 2023 (data.transportation.gov) gives 6,960 station-directions for
@@ -77,20 +77,37 @@ Conflation bug found on the way: `conflate.py` matches HPMS ramp sections (facil
 430 km of Washington's grade-B runs carry ramp AADT (for example 3,205 on I-90 near Spokane). The fix belongs in the
 builder: drop facility types 4-6 before matching.
 
-### Outside the US (station files from the country builder, model trained on the US only)
+### Outside the US (station files from the country builder)
 
-| | GB counted points | NZ | AU-NSW |
+Counting stations from the country packs: GB (DfT counted points; DfT's own estimates left out), NZ (NZTA sites)
+and AU-NSW (TfNSW permanent counters). Network features come from each pack's OSM chains. A chain counts as
+motorway by its data's road class (1), else a motorway-style ref (M1, A1(M)), so trunk roads don't inflate the
+motorway-km features. Getting that wrong had cost British A roads 15 points (45 % vs 30 %).
+
+Median error by station:
+
+| | trained on the US only | on the US + the other two countries | on the US + all three, this country's counts in other 1° blocks |
 |---|---|---|---|
-| motorways, flow model | **22 %** (n 642) | **32 %** (626) | **44 %** (62) |
-| motorways, lanes x 22,000 / x 40,000 | 52 % / 30 % | 49 % / 44 % | 134 % / 325 % |
-| other dual carriageways, flow model | 45 % (1,350) | 74 % (359) | **34 %** (92) |
-| other dual carriageways, lanes x 22,000 | 38 % | 40 % | 66 % |
+| GB motorways (n 606) | 23.6 % | 20.1 % | **18.8 %** |
+| GB other dual carriageways (1,314) | 30.0 % | 32.1 % | **29.1 %** |
+| NZ motorways (626) | 31.8 % | 34.1 % | **24.8 %** |
+| NZ other (359) | 59.2 % | 57.1 % | **31.9 %** |
+| AU-NSW motorways (62) | 45.5 % | 42.6 % | **44.4 %** |
+| AU-NSW other (92) | 38.7 % | 37.9 % | **33.6 %** |
 
-Motorways transfer well. Non-motorway dual carriageways don't. US "other principal arterials" are mostly
-secondary roads (15,000 AADT on 2+2 lanes), while British and New Zealand dual-carriageway A roads and state
-highways carry the intercity traffic (30,000-40,000). Calling them motorways fixes New Zealand (38 %) and breaks
-Britain (53 %), so the fix is to train on those countries' counts as well (next step). Some AU and GB station
-points carry ramp-sized counts on a motorway; the medians above are robust to that, the biases are not.
+Old defaults on the same stations: GB motorways 52 % (x 22,000) and 30 % (x 40,000), NZ motorways 49 % and 44 %,
+NSW motorways 134 % and 325 %, GB other 38 % (x 22,000), NZ other 40 %, NSW other 66 %.
+
+What this means:
+- For a new country with no counts at all (the middle column), expect 20-45 % on motorways. Other roads range from
+  30 % to 57 %. The error there is mostly one bias per country and road class: New Zealand's state highways carry
+  about 1.5x what the US model expects.
+- With some of the country's own counts in training (the right column, the normal case for a country pack), it's
+  19-44 %. Shifting the US model by one offset per road class does almost as well on motorways (GB 20 %, NZ 29 %).
+- The shipped model (`flowmodel.json`) is trained on the US plus every counted station in GB, NZ and AU-NSW
+  (weight 5 miles of HPMS road each). Add Germany and others with `station_feats.py` and `export.py FOREIGN=...`.
+- Some NSW and GB stations carry ramp-sized counts on a motorway (1,200-5,500 next to 25,000). The medians are
+  robust to that; the biases are not.
 
 ### Trucks
 
@@ -115,7 +132,7 @@ model is no better than a constant 5 %. In Britain, where HGVs are 4.5 % of traf
 ## Limits
 
 - HPMS AADT is itself an estimate on many sections (counted every few years, factored in between).
-- The model learns US travel. Other countries need a calibration factor, or better, their counts in training.
+- The model is mostly US travel. Other countries do best with their own counts in training (see above).
 - HRSL has no Australia; Overture buildings x 1.9 stands in for it, which held within a few % over Washington at
   3-100 km.
 - The flow model gives one AADT per place. Ramps and the change across interchanges still come from the pack's

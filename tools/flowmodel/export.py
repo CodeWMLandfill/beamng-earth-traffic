@@ -24,7 +24,15 @@ def compact(m):
     return dict(features=d['feature_names'],trees=trees)
 out={'version':1,'trained':'2026-12-03','data':'FHWA HPMS 2024 (F1-F3 mainline, 50 states + DC, Iowa excluded), Meta HRSL population, Overture places 2026-11-18',
      'target':'log two-way AADT'}
-m=lgb.train(P,lgb.Dataset(S[SHIP],S.y,weight=S.w),600)
+FOR=[r for r in os.environ.get('FOREIGN','').split(',') if r]
+if FOR:
+    Fx=pd.concat([pd.read_parquet(f'st_{r}.parquet') for r in FOR]); Fx=Fx[Fx.counted&(Fx.aadt>=100)].copy()
+    Fx['y']=np.log(Fx.aadt); Fx['w']=float(os.environ.get('WF','5'))
+    out['data']+=', counted stations: '+', '.join(f"{r} {int((Fx.region==r).sum())}" for r in FOR)+' (weight %s miles each)'%os.environ.get('WF','5')
+    TR=pd.concat([S[SHIP+['y','w']],Fx[SHIP+['y','w']]])
+else:
+    TR=S
+m=lgb.train(P,lgb.Dataset(TR[SHIP],TR.y,weight=TR.w),600)
 out['aadt']=compact(m)
 # self-check of the compact evaluator
 def ev(model,x):

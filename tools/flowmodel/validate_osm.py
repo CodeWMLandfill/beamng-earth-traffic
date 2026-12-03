@@ -19,7 +19,7 @@ chains = [json.load(open(f)) for f in sorted(glob.glob(os.path.join(a.pack, a.st
 z = np.load(a.pop); pop = flowmodel.Grid(z['a'].astype(float), float(z['lon0']), float(z['lat1']))
 z = np.load(a.places); places = flowmodel.Grid(z['a'].astype(float), float(z['lon0']), float(z['lat1']))
 fm = flowmodel.FlowModel.__new__(flowmodel.FlowModel)
-fm.m = flowmodel.load(a.model); fm.ctx = flowmodel.Context(chains, pop, places); fm.urban_cut = fm.m['urban_pop3_log1p']
+fm.m = flowmodel.load(a.model); fm.ctx = flowmodel.Context(chains, pop, places, flowmodel.chain_is_motorway); fm.urban_cut = fm.m['urban_pop3_log1p']
 lon, lat, hdg, road, y, w, ok, lanes = [], [], [], [], [], [], [], []
 for c in chains:
     P, s, ln = c['points'], c['s'], c['lanes']
