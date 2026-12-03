@@ -178,6 +178,74 @@ wrote heights in 0.1 m steps) and skipping road rays that hit an overpass (> 1.5
   (`20261202_150314_smoke`): bounce 4.79 / 4.70, off_road 1.22 / 1.33, no_ground 2.7 / 3.4 %, drop-in 2.0 / 1.6 %.
   An earlier run with the fix (`20261202_144859_smoke`) read off_road 1.75 and failed against 1.08: run-to-run
   noise, the reason off_road is only provisional. parked_cars_moving swings 12-17 between runs (not trusted).
+- **Busy I-405 spot (`i405-busy`, 2026-12-02)**: southbound s 21800 m (47.6499, -122.1872, by NE 40th St), 4 lanes,
+  1.6 km from the nearest ramps, HPMS AADT 106k, game clock 17:00 set before the corridor loads (the model takes its
+  clock once, at corridor start; log: `model clock 17:00`), weekday. 240 s of recording.
+  - First try never got ready: the readiness rays started at the player's height, and 30 m west of the shoulder the
+    ground is a bank 5.4 m above the road (ray found nothing). Readiness rays now start 30 m above the player
+    (`harness.GROUND_RAY_UP`); Lua test in `test_harness.lua`.
+  - Run 2 first read swap_spin 5.9 % and drop-in 2.9 %: every event was the swap frame itself (the engine still
+    reports the parked pool spot: z 619, yaw 0, vz -8651 m/s; next frame a yaw rate of 3900-6900 deg/s; the car
+    drives on at the same heading). The swap checkers now drop such samples (`checkers._physical`: |vz| <= 80 m/s,
+    |yaw rate| <= 720 deg/s); test `test_teleport_frame_is_not_a_spin_or_a_drop_in`. The West Coast USA gate is
+    unchanged by it (drop-in 75.4 / 78.4 vs 3.0 / 2.3 %).
+  - Result, height fix confirmed with enough swaps:
+
+    | run | swaps | swap_drop_in | swap_spin | swap_mismatch | lod1_bounce | lod1_off_road | lod1_no_ground | fps p50 |
+    | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+    | `20261202_153050_i405busy` | 164 | 3.7 % (6, all 0.14-0.16 m, vz -1.2 to -1.6) | 0 % | 0 % | 0 | 0 | 0 % | 72 |
+    | `20261202_153717_i405busy` | 170 | 0 % | 0 % | 0 % | 0 | 0 | 0 % | 77 |
+
+    Seen, not fixed: two real cars (vids 21295, 21604) are swapped in and out every 1-10 s for the whole run, and some
+    pairs flip within 0.1 s (cars 58 / 106 at 184-185 s): swap thrash near a slow queue, worth a look in tiers.lua.
+- **Spin and mismatch checkers (2026-12-02), contrarian pass first.** A fresh reviewer read the checkers and the
+  five West Coast USA smoke runs. Findings: swap_spin's rule (heading change > 15 deg since the first sample) flagged
+  cars swapped in behind the parked player that steer 15-25 deg to pass it (body and velocity together: 40 of 46 flags
+  in `_141455_`); a pool-spot sample 2 km off with calm vz / yaw rate passed `_physical` (2 false spins, 1 false 697 m
+  drop-in); tele.lua kept the yaw of the previous binding; same-build runs spread 10-54 %, more than between builds.
+  swap_mismatch read `car.body` (the model car's spawn body), and every flagged swap was a pair the mod treats as near
+  on purpose (match.lua NEAR: suv -> van_mini, suv_cross -> sedan_wagon).
+  Changes: spin = body against velocity heading > 30 deg for 2 samples at 3 m/s or more (a slide), or the direction of
+  travel turning > 45 deg in 3 s (off the road); samples within 0.2 s of the swap or > 20 m from the next sample are
+  dropped (spin and drop-in); the mod's own `swapYaw` guard count is in the metric's note; tele.lua resets the yaw rate
+  when a pool car binds to another model car; mismatch compares the swap event's `from` / `to` looks, near pairs allowed.
+  Re-checked: spin 0 / 2.7 / 0 / 1.2 / 0 % on the smoke runs (the 2 flags are the two cars that really left the road,
+  96 and 66 deg), mismatch 0 everywhere, drop-in gate unchanged (75.4 / 78.4 vs 3.0 / 1.2 %).
+  swap-stress (player drives itself, 360 s; old builds with the corridorLoad.lua overlay):
+
+  | run | build | swaps | drop-in | spin | mismatch | bounce | off_road | no_ground | fps p50 |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | `20261202_155109_swapstress` | head d6a7b47 | 129 | 0 % | 0 % | 0 % | 6.51 | 1.01 | 1.63 % | 66 |
+  | `20261202_155902_swapstress` | 0.7.1 1088b28 | 131 | 78.6 % | 0 % | 0 % | 2.56 | 1.21 | 0.04 % | 74 |
+  | `20261202_160623_swapstress` | 0.7.2 84a8bf8 | 51 | 0 % | 0 % | 0 % | 6.66 | 2.72 | 1.38 % | 81 |
+  | `20261202_163359_swapstress` | head 2598283 | 9 | 0 % | 0 % | 0 % | 4.83 | 1.15 | 2.69 % | 71 |
+
+  Swap counts swing 9-131 between swap-stress runs of the same suite (the AI-driven player meets very different
+  traffic): too few swaps in a run make its swap metrics meaningless; look at n before reading them.
+  Smoke after all of today's changes (`20261202_164122_smoke`): PASS, drop-in 2.7 % (n 37), spin 0, mismatch 0,
+  bounce 5.70, off_road 1.68, no_ground 3.59 %, fps p50 88.
+
+  Bounce and off_road do not separate 0.7.1 from later builds on the driving suite either (provisional stays).
+  So the 27 % spin rate was checker noise; real post-swap spins are rare (0-3 %). Not done: 3-4 trials per build.
+- **lod1_no_ground on West Coast USA (about 3 %): a real placement bug, fixed.** Every miss was on carriageway B at
+  s 7360-7500. Probed in game (`20261202_165224_setup`): B runs on a viaduct 6.4 m above the player's carriageway A.
+  `stepGround` seeded every carriageway with the player's road height, so B's seed ray started under B's deck and took
+  the ground below (about 108 m); the profile stayed ~7 m low and, past the last ray hit, ran downhill at the 8 % cap
+  to 91 m where the road is 105 m: puppets under the terrain. Rays from 20 m and 100 m up hit the road at line height
+  (no tunnel, bridge or hole). Fix: `ground.seedZ` shifts the seed by the difference of the two carriageways' line
+  heights (capped at 30 m; packs without heights give 0, so I-405 is unchanged); test
+  `test_ground.other_carriageway_on_a_viaduct_is_seeded_at_its_own_height`. Smoke after (`20261202_170709_smoke`):
+  no_ground 0 % (was 2.7-3.6 % on every smoke), off_road 0 (was 1.68), bounce 1.67 (was 5.70), drop-in 1.7 % (n 59),
+  spin 0; FAIL only on parked_cars_moving 17 vs 14 (its known 12-17 swing).
+- **swap-stress `20261202_165931_swapstress`** (with the fix): 21 swaps (too few to read), no_ground 0 %, off_road 0.
+- **`i405-reload`** (new suite: Earth, reload twice, the mod loads the pack again by itself), run
+  `20261202_171136_i405reload`: **fails**. After the first reload the pack loads again, but the model throws
+  `corridor.lua:200` ('n' nil, laneOffset) once and `micro.lua:128` ('vf' nil) 20 times, `hwTrafficVE.lua:122/99`
+  errors, cars slew off the road after swaps; readiness stays onCorridor false / groundHit false. Open.
+- **`probes`**: the `probe_done` wait passed on a stale heartbeat (results read while "running", next probe refused);
+  `run.py` now only accepts a heartbeat whose seq is at or past the last command. `20261202_172409_probes`: all 7
+  probes (P2, P1, P3, P4, P7, P9, P10) completed; P4 "NO: the AI drove into the puppet" (closest gap 93 m).
+- **Contrarian pass** before every test from 3:40 PM on (owner's rule): notes per item above.
 
 ## The loop
 
@@ -188,5 +256,5 @@ edit code -> python tools/run_tests.py -> python tools/harness/run.py --suite sm
 ```
 
 `python tools/harness/run.py --check runs/<run>` re-checks a finished run (after a checker change, or in the cloud).
-Suites: `smoke` (about 5 min), `reload`, `swap-stress` (player drives itself), `probes`, `materials` (one
+Suites: `smoke` (about 5 min), `swap-stress` (about 8 min), `i405-busy` (BeamNG.Earth, about 7 min), `reload`, `swap-stress` (player drives itself), `probes`, `materials` (one
 screenshot), `i405-nightly` (BeamNG.Earth, about 45 min, nightly).

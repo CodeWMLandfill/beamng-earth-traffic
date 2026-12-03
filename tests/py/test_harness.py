@@ -36,13 +36,16 @@ def swap(vid, t, car=1, forced=False):
     return {'k': 'e', 't': t, 'kind': 'swap', 'dir': 'in', 'vid': vid, 'car': car, 'forced': forced}
 
 
-def soft(vid, t0, dur, zfn, yawfn=lambda t: 0.0, vzfn=lambda t: 0.0, body=1, car_body=1, hz=10):
+def soft(vid, t0, dur, zfn, yawfn=lambda t: 0.0, vzfn=lambda t: 0.0, body=1, car_body=1, hz=10,
+         headfn=lambda t: 0.0, xyfn=lambda t: (0, 0)):
     out, t, prev = [], t0, None
     while t <= t0 + dur:
         y = yawfn(t)
         rate = None if prev is None else (y - prev) * hz
+        x, yy = xyfn(t)
+        h = headfn(t)
         out.append({'k': 'r', 't': t, 'vid': vid, 'id': 1, 'cw': 'A', 's': 2000 + 25 * (t - t0), 'lane': 1,
-                    'x': 0, 'y': 0, 'z': zfn(t), 'vz': vzfn(t), 'yaw': y, 'yawRate': rate, 'clear': 0.5, 'ray': 10.0,
+                    'x': x, 'y': yy, 'z': zfn(t), 'vz': vzfn(t), 'vx': 25 * math.sin(h), 'vy': 25 * math.cos(h), 'yaw': y, 'yawRate': rate, 'clear': 0.5, 'ray': 10.0,
                     'model': 'fake', 'body': body, 'carBody': car_body, 'near': True})
         prev = y
         t = round(t + 1.0 / hz, 4)
@@ -119,6 +122,57 @@ class Checkers(unittest.TestCase):
         m = checkers.run_all(lines)['metrics']['swap_spin']
         self.assertEqual([e['vid'] for e in m['events']], [7])
 
+    def test_teleport_frame_is_not_a_spin_or_a_drop_in(self):
+        # I-405 busy, 2026-12-02: in the swap frame the engine still reports the parked pool spot (z 619, yaw 0,
+        # vz -8651 m/s), the next frame a yaw rate of thousands of deg/s; the car itself drives on at yaw 3.13
+        def z(t):
+            return 619.0 if t < 10.05 else 10.5
+
+        def yaw(t):
+            return 0.0 if t < 10.05 else 3.13
+        lines = self.base() + [swap(7, 10.0)] + soft(7, 10.0, 3, z, yawfn=yaw, headfn=lambda t: 3.13,
+                                                     vzfn=lambda t: -8651.0 if t < 10.05 else 0.0)
+        m = checkers.run_all(lines)['metrics']
+        self.assertEqual(m['swap_spin']['count'], 0)
+        self.assertEqual(m['swap_drop_in']['count'], 0)
+        self.assertEqual(m['swap_spin']['n'], 1)
+
+    def test_steering_round_the_player_is_not_a_spin(self):
+        # contrarian pass 2026-12-02: cars swapped in behind the parked player steer 20 deg to pass it; body and
+        # velocity turn together, so it is not a spin (the old heading-change rule flagged 10-54 % of swaps)
+        def turn(t):
+            return math.radians(20) * min(1.0, max(0.0, t - 10.5))
+        lines = self.base() + [swap(7, 10.0)] + soft(7, 10.0, 3, lambda t: 10.5, yawfn=turn, headfn=turn)
+        m = checkers.run_all(lines)['metrics']['swap_spin']
+        self.assertEqual((m['n'], m['count']), (1, 0))
+
+    def test_car_driving_off_the_road_is_a_spin(self):
+        # West Coast USA 141047 t 77.4: the car turned 96 deg off the road, body and velocity together
+        def turn(t):
+            return math.radians(90) * min(1.0, max(0.0, t - 10.5))
+        lines = self.base() + [swap(7, 10.0)] + soft(7, 10.0, 3, lambda t: 10.5, yawfn=turn, headfn=turn)
+        self.assertEqual(checkers.run_all(lines)['metrics']['swap_spin']['count'], 1)
+
+    def test_pool_spot_sample_is_not_a_spin_or_a_drop_in(self):
+        # the first sample is the parked pool spot 2 km off, with a calm vz and yaw rate (passes _physical)
+        def xy(t):
+            return (1553.0, 1900.0) if t < 10.05 else (0.0, 25 * (t - 10))
+
+        def yaw(t):
+            return 0.77 if t < 10.05 else 0.0
+        lines = self.base() + [swap(7, 10.0)] + soft(7, 10.0, 3, lambda t: 709.0 if t < 10.05 else 10.5,
+                                                     yawfn=yaw, xyfn=xy)
+        for ln in lines:
+            if ln.get('k') == 'r':
+                ln['yawRate'] = 0.0
+        m = checkers.run_all(lines)['metrics']
+        self.assertEqual(m['swap_spin']['count'], 0)
+        self.assertEqual(m['swap_drop_in']['count'], 0)
+
+    def test_mod_swap_yaw_guard_is_counted(self):
+        lines = self.base() + [swap(7, 10.0), {'k': 'e', 'kind': 'swapYaw', 't': 11.0, 'vid': 7, 'deg': 26}]             + soft(7, 10.0, 3, lambda t: 10.5)
+        self.assertIn('fired on 1 of 1', checkers.run_all(lines)['metrics']['swap_spin']['note'])
+
     def test_mismatch_reads_the_vehicle_body_and_skips_forced(self):
         lines = self.base() + [swap(7, 10.0), swap(8, 20.0, forced=True), swap(9, 30.0)] \
             + soft(7, 10.0, 1, lambda t: 10.5, body=5, car_body=1) \
@@ -127,6 +181,15 @@ class Checkers(unittest.TestCase):
         m = checkers.run_all(lines)['metrics']['swap_mismatch']
         self.assertEqual(m['count'], 1)
         self.assertEqual(m['pairs'], {'1->5': 1})
+
+    def test_mismatch_reads_the_swap_looks_and_allows_near_pairs(self):
+        def sw(vid, t, a, b, forced=False):
+            return dict(swap(vid, t, forced=forced), **{'from': a, 'to': b})
+        lines = self.base() + [sw(7, 10.0, 'suv', 'van_mini'), sw(8, 12.0, 'suv_cross', 'sedan_wagon'),
+                               sw(9, 14.0, 'sedan', 'sedan_full'), sw(10, 16.0, 'sedan', 'pickup'),
+                               sw(11, 18.0, 'sedan', 'truck', forced=True)]
+        m = checkers.run_all(lines)['metrics']['swap_mismatch']
+        self.assertEqual((m['n'], m['count'], m['pairs']), (5, 1, {'sedan->pickup': 1}))
 
     def test_weave(self):
         lane = lambda t: 1 if t < 10 or t >= 14 else 2   # noqa: E731

@@ -127,6 +127,8 @@ local function countPuppetObjects()
   return ok and n or -1
 end
 
+M.GROUND_RAY_UP = 30   -- readiness rays start this far above the player (m)
+
 -- Readiness: the checkers only count what happens after all of these hold (plan: readiness gates).
 local function readiness(S)
   local world = loaded('world')
@@ -139,8 +141,11 @@ local function readiness(S)
       local ok, p = pcall(function() return veh:getPosition() end)
       if ok and p then
         local hits = 0
+        -- rays from GROUND_RAY_UP above the player: beside a road in a cutting the ground 30 m off is higher than
+        -- the car (I-405 SB s 21800 on BeamNG.Earth: a bank 5.4 m up, a ray from the car's height found nothing,
+        -- so the run never got ready)
         for _, d in ipairs({ { 30, 0 }, { -30, 0 }, { 0, 30 }, { 0, -30 } }) do
-          if world.groundZ(p.x + d[1], p.y + d[2], p.z) then hits = hits + 1 end
+          if world.groundZ(p.x + d[1], p.y + d[2], p.z + M.GROUND_RAY_UP) then hits = hits + 1 end
         end
         r.groundHit = hits == 4
       end
@@ -151,6 +156,7 @@ local function readiness(S)
   r.ready = r.level and r.corridor and r.onCorridor and r.groundHit and not r.rebasing
   return r
 end
+M.readiness = readiness
 
 function M.heartbeat()
   local S = mainS()

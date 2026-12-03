@@ -188,12 +188,15 @@ function M.sample(S, near, far)
             local v, d, u = vec(o, 'getVelocity'), vec(o, 'getDirectionVector'), vec(o, 'getDirectionVectorUp')
             local yaw = d and yawOf(d)
             local pr = prevYaw[e.vid]
+            -- a pool vehicle bound to another model car was somewhere else (parked) a moment ago: no yaw rate across
+            -- the swap (contrarian pass 2026-12-02)
+            if pr and pr.car ~= e.car.id then pr = nil end
             local yr
             if yaw and pr and t > pr.t then
               local dy = (yaw - pr.yaw + math.pi) % (2 * math.pi) - math.pi
               yr = dy / (t - pr.t)
             end
-            if yaw then prevYaw[e.vid] = { yaw = yaw, t = t } end
+            if yaw then prevYaw[e.vid] = { yaw = yaw, t = t, car = e.car.id } end
             local clear = e.refClear or refClear(o)
             e.refClear = clear
             M.write({ k = 'r', t = t, vid = e.vid, id = e.car.id, cw = cwOfCar[e.car], s = r2(e.car.s), lane = e.car.lane,

@@ -72,6 +72,22 @@ function M.seed(cw, s, zRoad, now)
   return i
 end
 
+-- The height to seed carriageway cw at s with, from the road under the player's wheels (zRoad, on carriageway refCw
+-- at refS): zRoad moved by the difference of the two lines' heights there. West Coast USA harness runs 2026-12-02
+-- (lod1_no_ground about 3 %, all on carriageway B at s 7360-7500): the player on A, B on a viaduct 6.4 m higher.
+-- Seeded at the player's height, B's ray started under its deck, the profile took the ground under the viaduct and
+-- ran on downhill at the capped grade, 14 m under the road 300 m on. Packs without heights (line flat) give a
+-- difference of 0; a difference over SEED_LINE_MAX is not trusted (bad line heights).
+M.SEED_LINE_MAX = 30
+function M.seedZ(cw, s, zRoad, refCw, refS)
+  if not refCw or refCw == cw or not refS then return zRoad end
+  local _, _, zc = geo.sample(cw.line, s, 0)
+  local _, _, zr = geo.sample(refCw.line, refS, 0)
+  local d = (zc or 0) - (zr or 0)
+  if math.abs(d) > M.SEED_LINE_MAX then return zRoad end
+  return zRoad + d
+end
+
 local function fill(cw, p, i, from, dirn, now)
   local zPrev = p.z[from]
   local zPrev2 = p.z[from - dirn]
