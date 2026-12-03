@@ -5,7 +5,6 @@
 local config = require('hwTraffic/config')
 local corridor = require('hwTraffic/corridor')
 local model = require('hwTraffic/model')
-local micro = require('hwTraffic/micro')
 local cars = require('hwTraffic/cars')
 
 local S = {}
