@@ -33,10 +33,25 @@ local function pursue(veh, S1, dt)
   local tx, ty = x - p.x, y - p.y
   local ang = math.atan2(d.x * ty - d.y * tx, d.x * tx + d.y * ty)    -- > 0: the point is to the left
   local steer = math.max(-1, math.min(1, -M.steerGain * ang))
-  local err = M.speed - v
+  -- car following (I-405 drive 2026-12-03: the test car drove into the back of a queue and rolled): the nearest
+  -- model car ahead in our lane sets a speed that keeps 1.5 s + 8 m behind it
+  local vT, gapMin = M.speed, nil
+  for _, c in ipairs(S1.W.mic[S1.playerCw].cars) do
+    if c ~= S1.player and c.lane == M.lane and c.s > S1.player.s then
+      local gap = c.s - (c.len or 4.6) / 2 - (S1.player.s + 2.4)
+      if not gapMin or gap < gapMin then gapMin = gap; M.leadV = c.v end
+    end
+  end
+  if gapMin then
+    local want = v * 1.5 + 8
+    if gapMin < want * 2 then vT = math.max(0, math.min(M.speed, (M.leadV or 0) + (gapMin - want) * 0.4)) end
+  end
+  M.gap = gapMin
+  local err = vT - v
   integ = math.max(-5, math.min(5, integ + err * (dt or 0)))
   local u = 0.15 * err + 0.03 * integ
   local thr, brk = math.max(0, math.min(1, u)), math.max(0, math.min(1, -u * 0.6))
+  if gapMin and gapMin < 6 then thr, brk = 0, 1 end
   veh:queueLuaCommand(string.format('input.event("steering", %.4f, 2); input.event("throttle", %.3f, 2); '
     .. 'input.event("brake", %.3f, 2)', steer, thr, brk))
   M.lastAng = ang
@@ -194,7 +209,7 @@ function M.update(dtReal)
   local line = { k = 'dr', t = math.floor(t * 100) / 100, onC = S1.onCorridor and 1 or 0, cw = S1.playerCw,
     s = S1.player and math.floor(S1.player.s), lane = S1.player and S1.player.lane,
     v = math.floor(math.sqrt(vel.x ^ 2 + vel.y ^ 2) * 3.6), why = M.stats.lastWhy, cor = S1.cor and S1.cor.name,
-    ang = M.lastAng and math.floor(math.deg(M.lastAng) * 10) / 10 }
+    ang = M.lastAng and math.floor(math.deg(M.lastAng) * 10) / 10, gap = M.gap and math.floor(M.gap) }
   local pos = veh:getPosition()
   line.x, line.y, line.z = math.floor(pos.x), math.floor(pos.y), math.floor(pos.z * 10) / 10
   if S1.W and S1.cor then
@@ -220,6 +235,8 @@ function M.update(dtReal)
   line.near = nm and nm.stats.shown
   line.pup = pp and pp.stats and pp.stats.shown
   line.imp = imp and imp.stats and imp.stats.drawn
+  line.impView = imp and imp.stats and imp.stats.inView
+  line.impRange = imp and imp.stats and imp.stats.range
   line.moves, line.reloads = st and st.stats.moves, st and st.stats.reloads
   -- soft-body crashes: damage of each of our bound cars (map.objects[vid].damage), new damage since last second
   local real = P('real')

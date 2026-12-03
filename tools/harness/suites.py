@@ -439,6 +439,7 @@ SUITES['audit-i405'] = {
 # 105 km/h (mod_dev autopilot.lua: ai.driveUsingPath on game-road nodes on our carriageway, drive.jsonl every second:
 # corridor, lane, speed, cars per carriageway, drawn counts, moves / reloads, soft-body damage), frame times all the
 # way (perf.jsonl), a road audit every 2 minutes, and the LOD 0 wheels / semi hitch probe once before setting off.
+_MACRO = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'macro_probe.lua'), encoding='utf-8').read()
 _WHEELS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'wheel_probe.lua'), encoding='utf-8').read()
 
 
@@ -453,6 +454,7 @@ def drive_steps(minutes=8, audit_every_s=120, speed_kmh=105):
              {'do': 'autopilot', 'on': True, 'speed_kmh': speed_kmh, 'launch': True}]
     for k in range(max(1, int(minutes * 60 // audit_every_s))):
         steps += [{'sleep': audit_every_s}, {'do': 'lua', 'code': _AUDIT, 'timeout': 30, 'save': f'audit_d{k}'},
+                  {'do': 'lua', 'code': _MACRO, 'timeout': 30, 'save': f'macro_d{k}'},
                   {'do': 'screenshot', 'name': f'drive_{k}'}]
     return steps + [{'do': 'autopilot', 'on': False}, {'mark': 'end'}, {'do': 'perf', 'on': False}]
 
@@ -479,3 +481,4 @@ SUITES['drive-i405-night'] = {
     'earth': True,
     'steps': earth_start(**dict(I405_BUSY_US, hour=21.5)) + [{'do': 'config', **_PLAYER}] + _WARM + drive_steps(minutes=6),
 }
+

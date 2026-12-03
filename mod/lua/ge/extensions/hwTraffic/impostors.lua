@@ -121,10 +121,16 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
   M.lastT = t
   local function budgetLeft() return drawn < cap end
   local fadeFrom = range * (1 - M.EDGE_FADE)
+  local inView = 0
   local function draw(x, y, z, dx, dy, d, len, width, sc)
     sc = sc or 1
     if d > fadeFrom then sc = sc * math.max(0, (range - d) / (range - fadeFrom)) end
     if sc < 0.05 then return end
+    -- measure only (owner 2026-12-03: would drawing only what the camera sees buy range?): in the view cone, with
+    -- a margin for the edges of the screen and mirrors
+    local ex, ey = x - cam.x, y - cam.y
+    local hd = math.sqrt(ex * ex + ey * ey)
+    if hd < 1 or (ex * (cam.fx or 0) + ey * (cam.fy or 0)) / hd > (cam.cosHalfFov or 0.5) - 0.2 then inView = inView + 1 end
     local towards = (dx * (cam.x - x) + dy * (cam.y - y)) > 0
     if night then
       local c = colorFor(true, towards)
@@ -211,6 +217,7 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
     end
   end
   M.stats.drawn, M.stats.cells, M.stats.ms = drawn, cells, (world.now() - t0) * 1000
+  M.stats.inView = inView
   M.stats.capped = drawn >= cap
   if config.t.adaptiveRange then
     if drawn >= cap then M.effRange = math.max(v.impostorNear_m + 200, range * 0.97)
