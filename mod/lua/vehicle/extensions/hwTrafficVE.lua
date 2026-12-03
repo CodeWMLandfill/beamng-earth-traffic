@@ -96,11 +96,13 @@ function M.gearFor(speed)
 end
 
 function M.gearIndexFor(speed, nGears)
+  speed = tonumber(speed) or 0   -- 2026-12-03 drives: logged "bad argument #2 to 'max' (number expected, got nil)"
   local g = math.ceil(nGears * math.max(0, speed) / 30)
   return math.max(1, math.min(nGears, g))
 end
 
 function M.prime(speed, gear, flip, spin, brake)
+  speed = tonumber(speed) or 0
   primeLog = {}
   local function try(name, fn)
     local ok, res = pcall(fn)

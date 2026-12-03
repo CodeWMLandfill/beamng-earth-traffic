@@ -289,7 +289,7 @@ function M.update(T, ctx)
     if wanted and c.tier ~= 'real' and not c.promoting then
       -- a bind that failed because its spot was taken waits a moment before the next try (and takes no slot from
       -- another real car meanwhile): 0.8.1-test tried again every frame
-      local cooling = c.retryAt and now < c.retryAt
+      local cooling = c.retryAt and now < c.retryAt and not overlapForced[c]
       local x, y, z = 0, 0, 0
       if ctx.posOf then x, y, z = ctx.posOf(c, p.cw) end
       local inView, dist = true, 0
@@ -303,7 +303,12 @@ function M.update(T, ctx)
         -- wait); any other car only that of an unwanted incumbent, or one whose reach is clearly larger.
         local worst, wk = nil, -huge
         for r in pairs(T.real) do
-          if not demoting[r] and not r.bubble then
+          -- 2026-12-03 drives (I-5 and I-405 jams): with more bubble cars than slots, bubble cars displaced soft bodies
+          -- that had just arrived, which came straight back a second later: a soft body teleported in and out next
+          -- to the player every second, into a stopped queue (21 crashes in one I-5 run). A soft body under
+          -- bubbleKeep_s old is not displaced by a bubble car (unless that one is about to touch the player)
+          local young = now - (r.realSince or -huge) < v.bubbleKeep_s and not overlapForced[c]
+          if not demoting[r] and not r.bubble and not (must and young) then
             local k
             if must then k = key(r) + (want[r] and 0 or 100)
             elseif now - (r.realSince or now) >= v.minResidency_s then
@@ -316,6 +321,7 @@ function M.update(T, ctx)
           T.demote[#T.demote + 1] = worst
           demoting[worst] = true
           worst.demWhy = 'displaced by ' .. tostring(c.id) .. (must and ' (bubble)' or '')
+          worst.retryAt = now + v.displacedCool_s        -- and it does not come straight back
           st.demDisplaced = (st.demDisplaced or 0) + 1
         end
       end
