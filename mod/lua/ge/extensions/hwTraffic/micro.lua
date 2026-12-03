@@ -124,7 +124,7 @@ end
 local function v0At(ms, d)
   if d.slowV then return d.slowV end
   local cw = ms.cw
-  local vf = cw.cells.vf[cellOf(cw, d.s)]
+  local vf = cw.cells.vf[cellOf(cw, d.s)] or cw.cells.vf[1]
   local v0 = d.v0f * vf / 1.1          -- cells carry posted * 1.1; v0f spreads drivers around the posted speed
   for _, b in ipairs(ms.blocks) do
     if d.lane ~= b.lane and d.s > b.s0 - 150 and d.s < b.s1 + 50 then return v0 * 0.7 end   -- rubbernecking
@@ -656,6 +656,9 @@ end
 
 -- Pinned car update from the engine (player / real car): world position projected onto the carriageway.
 function M.pin(ms, d, s, lat, vAlong, acc)
+  -- a soft body blown apart by physics (2026-12-03 I-5 drive) gave NaN: s NaN then broke the model and the ground
+  -- lookups ("table index is NaN"). Keep the last good values instead.
+  if s ~= s or lat ~= lat or vAlong ~= vAlong or math.abs(vAlong) > 200 then return end
   d.sPrev, d.latPrev = d.s, d.lat
   d.s, d.lat, d.v, d.acc = s, lat, max(0, vAlong), acc or 0
   -- nearest lane from the lateral offset

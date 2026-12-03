@@ -354,7 +354,7 @@ local function guessFrom(f, i)
 end
 function M.farGuess(cw, s)
   local f = M.far[cw.id]
-  if not f or f.line ~= cw.line then return nil end
+  if not f or f.line ~= cw.line or s ~= s then return nil end
   local i = floor(s / M.FAR_STEP + 0.5)
   f.gc = f.gc or {}
   local c = f.gc[i]
