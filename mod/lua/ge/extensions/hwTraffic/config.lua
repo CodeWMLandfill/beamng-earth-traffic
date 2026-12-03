@@ -42,7 +42,7 @@ M.v = {
   matchMaxCost = 4.0,
   matchLenWeight = 1.0,           -- per metre of length difference
   matchHeightWeight = 2.0,        -- per metre of height difference (what reads first)
-  matchColourWeight = 0.8,        -- per unit of RGB distance (0..1.7)
+  matchColourWeight = 0.8,        -- per unit of RGB distance (0..1.7); only used with t.recolourSoftBody off
   matchRepeatBonus = 1.0,         -- the vehicle that stood in for this car last time
   matchParkedPenalty = 0.5,       -- a parked vehicle needs 2-3 frames to wake (standby is instant)
   -- our own pool of real vehicles (fleet.lua): spawned when the mod turns on, deleted when it turns off
@@ -220,6 +220,7 @@ M.t = {
   autoTakeover = true,           -- take over the game's traffic cars once the player is on the corridor
   adaptiveRange = true,          -- LOD 2 range shrinks while its count cap is full (nearest first), up to the max
   ownPool = true,                -- spawn our own pool (fleet.lua) when the mod turns on; off = only the game's traffic
+  recolourSoftBody = true,       -- the stand-in soft body takes the puppet's paint at the swap (real.repaint)
   matchCars = true,              -- pick the stand-in by look (match.lua); off = the first free vehicle (0.5 behaviour)
   -- how the game AI drives a real car (A/B for lane weaving, debug window > Config > Switches):
   --   'path'        ai.driveUsingPath on our route (v1 default)

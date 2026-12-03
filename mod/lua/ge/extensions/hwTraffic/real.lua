@@ -14,6 +14,7 @@ local micro = require('hwTraffic/micro')
 local geo = require('hwTraffic/geo')
 local ground = require('hwTraffic/ground')
 local match = require('hwTraffic/match')
+local paints = require('hwTraffic/paints')
 
 local M = {}
 
@@ -504,7 +505,11 @@ function M.finishBind(e)
   -- stretched sedan); only a same-kind or near match passes its look on
   if e.variant and (e.matchCost or 0) <= config.v.matchMaxCost then
     car.variant = e.variant
-    if e.color then car.color = e.color end
+  end
+  -- the paint: the soft body is recoloured to the puppet's paint in this same frame (no respawn); when that is off
+  -- or fails, the model car takes the soft body's colour instead, so the puppet that comes back later matches
+  if not M.repaint(e, veh, car) and e.color and e.variant and (e.matchCost or 0) <= config.v.matchMaxCost then
+    car.color = e.color
   end
   e.lastCar = car.id
   e.check = { t0 = now(), v = speed, x = x, y = y, dx = dx, dy = dy, frames = 0 }
@@ -518,6 +523,40 @@ function M.finishBind(e)
     if car.nearCfgBefore == e.config then M.stats.nearSame = (M.stats.nearSame or 0) + 1 end
   end
   if M.onBound then M.onBound(car, e) end
+  return true
+end
+
+-- Recolour a real vehicle to the model car's paint, body paint slot 1 only (trim in slots 2-3 stays stock):
+-- core_vehicle_manager.liveUpdateVehicleColors(vid, veh, slot, paint) changes paint on a live vehicle without a
+-- respawn (BeamMP uses it for paint-only edits; UNVERIFIED on 0.40). Skipped when the vehicle already wears it.
+-- Returns true when the vehicle now wears the car's paint.
+function M.repaint(e, veh, car)
+  local p = car.paint
+  if not (config.t.recolourSoftBody and p and veh) then return false end
+  if e.paint == p then M.stats.repaintSkipped = (M.stats.repaintSkipped or 0) + 1; return true end
+  local vm = rawget(_G, 'core_vehicle_manager')
+  if not (vm and vm.liveUpdateVehicleColors) then
+    if not M.repaintMissingLogged then
+      M.repaintMissingLogged = true
+      diag.log('W', 'real', 'core_vehicle_manager.liveUpdateVehicleColors missing: soft bodies keep their own paint')
+    end
+    return false
+  end
+  local t = rawget(_G, 'hptimer') and hptimer()
+  local ok, err = pcall(vm.liveUpdateVehicleColors, e.vid, veh, 1, paints.forGame(p))
+  local ms = t and t:stop() or nil
+  if not ok then
+    M.stats.repaintFailed = (M.stats.repaintFailed or 0) + 1
+    diag.log('W', 'real', 'repaint of %s failed: %s', tostring(e.vid), tostring(err))
+    return false
+  end
+  e.paint = p
+  e.color = paints.rgb(p)
+  M.stats.repaints = (M.stats.repaints or 0) + 1
+  if ms then
+    M.stats.repaintMs = (M.stats.repaintMs or 0) + ms
+    M.stats.repaintMaxMs = math.max(M.stats.repaintMaxMs or 0, ms)
+  end
   return true
 end
 

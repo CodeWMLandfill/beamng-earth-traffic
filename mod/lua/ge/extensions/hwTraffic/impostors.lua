@@ -9,7 +9,7 @@ local geo = require('hwTraffic/geo')
 local micro = require('hwTraffic/micro')
 local ground = require('hwTraffic/ground')
 local shapes = require('hwTraffic/shapes')
-local cars = require('hwTraffic/cars')
+local paints = require('hwTraffic/paints')
 
 local M = {}
 
@@ -38,7 +38,7 @@ local function pseudoLook(i, k)
   local acc, body = 0, 1
   for b, sh in ipairs(BODY_SHARE) do acc = acc + sh; if h < acc then body = b; break end end
   local h2 = ((i * 0.5698402910 + k * 0.7548776662) % 1)
-  return shapes.pick(body, h2), cars.COLORS[math.floor(((i * 3 + k * 7) % #cars.COLORS)) + 1]
+  return shapes.pick(body, h2), paints.rgb(paints.pick((i * 0.4142135624 + k * 0.3247179572) % 1))
 end
 M.pseudoLook = pseudoLook
 

@@ -3,6 +3,7 @@
 local config = require('hwTraffic/config')
 local shapes = require('hwTraffic/shapes')
 local pool = require('hwTraffic/driverpool')
+local paints = require('hwTraffic/paints')
 
 local M = {}
 
@@ -87,7 +88,10 @@ function M.newCar(r, truck)
       c.b = math.max(1.0, math.min(4, q[4]))
     end
   end
-  c.color = M.COLORS[math.floor(r() * #M.COLORS) + 1]
+  -- the paint: colour family at real-world rarity, a factory paint of the game inside it (paints.lua); the soft
+  -- body that stands in later is recoloured to it (real.bind). One draw, as the plain colour pick before.
+  c.paint = paints.pick(r())
+  c.color = paints.rgb(c.paint)
   return c
 end
 
