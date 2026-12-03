@@ -104,6 +104,7 @@ def normalise(props, parts):
         dir_factor=_num(_get(p, 'dir_factor')),
         k_factor=_num(_get(p, 'k_factor')),
         truck_pct=round(100 * ((su or 0) + (comb or 0)) / aadt, 1) if aadt and (su or comb) else None,
+        semi_pct=round(100 * comb / aadt, 1) if aadt and comb else None,
         state=FIPS_TO_STATE.get(int(st)) if st else None,
     )
 

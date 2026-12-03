@@ -319,6 +319,7 @@ local function dataTab(S, main)
         info.dirLanes and (' (' .. info.dirLanes .. ' this way)') or '', tostring(cw.cells.lanes[ci])))
     end
     if info.truckPct then row('trucks', string.format('%.1f %%', info.truckPct)) end
+    if info.semiPct then row('semis', string.format('%.1f %%', info.semiPct)) end
     row('score', string.format('resolution %d + profile %d + age %d = %d', usdata.RES_POINTS[info.res] or 0,
       usdata.PROF_POINTS[pk] or 0, usdata.agePoints(info.year, nowYear), info.score or 0))
     endTable()

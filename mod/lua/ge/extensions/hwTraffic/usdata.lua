@@ -288,7 +288,11 @@ function M.demand(spec, profiles)
   local tier = M.TIER[info.res] or 4
   local prof = info.profile or (info.prof and profiles[info.prof] and profiles[info.prof].profile) or nil
   local src = { dirAadt = info.dirAadt, profile = prof }
+  -- share of articulated trucks (the pool's semi) where the data has it: DfT/WebTRIS artic, HPMS combination units
+  local semi = tonumber(info.semiPct)
+  local truckShare = semi and math.max(0, math.min(0.4, semi / 100)) or nil
   return { tier = tier, setting = info.urban == false and 'rural' or 'urban', tiers = { [tostring(tier)] = src },
+    truckShare = truckShare,
     provenance = string.format('%s: %s (%s), grade %s', M.RES_LABEL[info.res] or info.res, info.src or '?',
       info.profSrc or 'built-in profile', info.grade or '?') }
 end

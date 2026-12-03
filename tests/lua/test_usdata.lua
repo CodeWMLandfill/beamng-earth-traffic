@@ -157,4 +157,17 @@ function S.main_loads_us_data_on_fake_engine()
   rawset(_G, 'beamngEarth_api', nil)
 end
 
+-- the road's semi share (DfT / WebTRIS / BASt / HPMS combination trucks) goes into the demand and the micro sim
+function S.semi_share_from_data()
+  local usdata = require('hwTraffic/usdata')
+  local micro = require('hwTraffic/micro')
+  local data = { runs = { { 0, 5000, 0 } }, infos = { { res = 'aadt', dirAadt = 40000, semiPct = 12.5, prof = 'x' } } }
+  local d = usdata.demand({ data = data }, {})
+  T.near(d.truckShare, 0.125, 1e-9, 'semi share from the data')
+  T.eq(micro.new({ spec = { demand = d } }, 1).truckShare, d.truckShare, 'micro sim takes it')
+  T.eq(micro.new({ spec = { demand = { tier = 4 } } }, 1).truckShare, nil, 'no data: config truckShare is used')
+  data.infos[1].semiPct = 80
+  T.eq(usdata.demand({ data = data }, {}).truckShare, 0.4, 'capped at 40 %')
+end
+
 return S

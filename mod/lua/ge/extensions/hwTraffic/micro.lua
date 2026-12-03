@@ -17,7 +17,9 @@ function M.new(cw, seed)
   return { cw = cw, cars = {}, by = {}, t = 0, r = cars.rng(seed or 7), blocks = {}, slow = {},
     sA = nil, sB = nil, wa = nil, wb = nil, ghost = {}, decided = {},
     stats = { lc = 0, inserted = 0, rampIn = 0, exited = 0, leftWindow = 0, spawned = 0, returned = 0,
-      capped = 0, insertFail = 0, forcedMerge = 0 } }
+      capped = 0, insertFail = 0, forcedMerge = 0 },
+    -- semi share from the road's data (usdata demand), else config.v.truckShare
+    truckShare = cw and cw.spec and cw.spec.demand and cw.spec.demand.truckShare or nil }
 end
 
 -- ------------------------------------------------------------------ geometry helpers
@@ -318,7 +320,7 @@ end
 
 -- place a new car at s in lane if the equilibrium gap allows; returns the car or nil
 local function tryInsert(ms, lane, s, vIns, bunched, by, car)
-  local d = car or cars.newCar(ms.r, ms.r() < config.v.truckShare)
+  local d = car or cars.newCar(ms.r, ms.r() < (ms.truckShare or config.v.truckShare))
   vIns = min(vIns or 25, v0At(ms, { s = s, v0f = d.v0f, lane = lane }) * 0.95)
   local arr = by[lane]
   local lead, foll = neigh(arr, s, nil)
