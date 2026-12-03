@@ -56,8 +56,8 @@ window's **Data** tab shows the source and quality grade of the road you are on.
 Press **ESC**: the pause menu has a **Traffic** tab (0.6, BeamNG 0.40.6 or newer). Its three pages are
 **Traffic** (the on/off switch, status, and the pool of real cars by kind with a *Respawn pool* button),
 **Performance** (detail preset, automatic trimming to a frame-rate target, number of real cars, pool size, how far
-moving distant cars are drawn) and **Debug** (debug window, world overlays, car matching switches and swap
-statistics). Every change is saved at once.
+moving distant cars are drawn) and **Debug** (debug mode with the debug window, the traffic map and world overlays,
+car matching switches and swap statistics; with debug mode off none of the debug tools run at all). Every change is saved at once.
 
 Turning the mod on spawns the mod's own pool of real cars (17 by default, 11 to 40 on the Performance page: every kind the mod draws, a semi with its
 trailer included) once you are on a highway; turning it off deletes them and gives the game's own traffic back.
@@ -78,7 +78,8 @@ delete it in the game's Mods screen.
    the road around you.
 
 The window can be closed and reopened with the console (`~`, GE Lua): `hwTraffic_main.toggleUI()`. You can bind a
-key to **hwTraffic: show / hide the debug window** in Options > Controls.
+key to **hwTraffic: show / hide the debug window** in Options > Controls, and one to **hwTraffic: show / hide the
+traffic map** (`hwTraffic_main.toggleMap()`: a top-down map of everything simulated round you).
 
 ## Testing on a stock map (no BeamNG.Earth)
 

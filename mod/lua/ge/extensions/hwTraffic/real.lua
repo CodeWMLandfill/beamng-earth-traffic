@@ -35,6 +35,11 @@ local function now() return world.now() end
 
 local function recordSwap(rec)
   rec.t = rec.t or now()
+  -- where it happened, for the debug map (a swap is rare: one position read)
+  if not rec.x and rec.vid then
+    local veh = world.getObj(rec.vid)
+    if veh then local p = veh:getPosition(); rec.x, rec.y = p.x, p.y end
+  end
   M.swaps[#M.swaps + 1] = rec
   if #M.swaps > 50 then table.remove(M.swaps, 1) end
   diag.event('swap', rec)

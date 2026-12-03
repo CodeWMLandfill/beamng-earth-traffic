@@ -711,11 +711,14 @@ local function stepPuppets(cam, dt)
   fade.update(dt)
 end
 
+-- the debug modules (window, map, overlays) are loaded the first time debug mode is on, never for normal play
 local overlays, debugui, probes
 local function lazy()
+  probes = probes or require('hwTraffic/probes')
+end
+local function lazyDebug()
   overlays = overlays or require('hwTraffic/overlays')
   debugui = debugui or require('hwTraffic/debugui')
-  probes = probes or require('hwTraffic/probes')
 end
 
 local function update(dtReal, dtSim)
@@ -806,7 +809,8 @@ local function update(dtReal, dtSim)
     puppets.update({}, poseOf, cam, S.night, S.frame, cwOf)
     nearmodels.update({}, poseOf, cam, S.night, S.frame, cwOf)
   end
-  recorder.update(S.W, S.T, dtSim, { frameMs = S.frameMs, ours = diag.frame.ours })
+  -- the recorder (last 10 min for a bug replay) is a debug tool: it keeps nothing while debug mode is off
+  if tg.debugMode then recorder.update(S.W, S.T, dtSim, { frameMs = S.frameMs, ours = diag.frame.ours }) end
   return cam
 end
 
@@ -920,9 +924,14 @@ function M.onUpdate(dtReal, dtSim, dtRaw)
   end
   local cam = update(dtReal or 0, dtSim or 0)
   diag.run('probes', probes.update, dtSim or 0, S)
+  -- debug mode off: not one debug call, table or require (owner: players don't pay for debugging)
   if config.t.debugMode then
+    lazyDebug()
     if config.t.showOverlays then diag.run('debug', overlays.draw, S, cam) end
     if config.t.showUI then diag.run('debug', debugui.draw, S, M) end
+    if config.t.showMap then diag.run('debug', debugui.drawMapWindow, S) end
+    local lu = package.loaded['hwTraffic/lineup']
+    if lu and lu.count() > 0 then lu.update(cam) end
   end
   diag.endFrame(S.frameMs, dtReal or 0)
   config.autoUpdate(t, S.frameMs, dtReal or 0)
@@ -980,7 +989,8 @@ local function teardown()
   pcall(nearmodels.reset)
   pcall(nearbuild.reset)
   pcall(fade.reset)
-  pcall(function() require('hwTraffic/lineup').clear() end)
+  local lu = package.loaded['hwTraffic/lineup']
+  if lu then pcall(lu.clear) end
   world.flush()
 end
 
@@ -1061,6 +1071,7 @@ local UI_SETTINGS = {
   matchMaxCost = { 'v', 'matchMaxCost', 'num', 1, 8 },
   debugMode = { 't', 'debugMode', 'bool' },
   showUI = { 't', 'showUI', 'bool' },
+  showMap = { 't', 'showMap', 'bool' },
   showOverlays = { 't', 'showOverlays', 'bool' },
   matchCars = { 't', 'matchCars', 'bool' },
   nearTier = { 't', 'nearTier', 'bool' },
@@ -1156,6 +1167,15 @@ function M.toggleUI()
   local on = not (config.t.debugMode and config.t.showUI)
   config.t.debugMode, config.t.showUI = on or config.t.debugMode, on
 end
+-- the traffic map in a window of its own (debugmap.lua); turns debug mode on with it
+function M.toggleMap()
+  local on = not (config.t.debugMode and config.t.showMap)
+  config.t.debugMode, config.t.showMap = on or config.t.debugMode, on
+end
+-- tools that left the debug window in 0.9.3 (console only)
+function M.runProbe(id) lazy(); return probes.start(id) end
+function M.lineup(dist) return require('hwTraffic/lineup').show(dist) end
+function M.lineupClear() return require('hwTraffic/lineup').clear() end
 function M.status() return S.status end
 local function setTimeOfDay(h)
   pcall(function()
