@@ -1031,3 +1031,10 @@ SUITES['structures'] = {
     'steps': earth_start(**I90_BRIDGE) + [{'do': 'config', **_PLAYER}] + _WARM + structure_drive('i90bridge', 4)
     + earth_go_corridor(*I5_SHIPCANAL, hour=13.0) + [{'sleep': 10}] + structure_drive('i5stacked', 3),
 }
+# Bridge ramps (Aidan, 2026-12-03): I-405 through the I-90 interchange (flyover ramps and decks over I-405), from
+# south of it northbound or north of it southbound; the recorder's bounce check covers model cars on the ramps.
+I405_I90 = {'lat': 47.5745, 'lon': -122.1878, 's': 'here', 'cw': None, 'hour': 13.0, 'us': True}
+SUITES['bridge-ramps'] = {
+    'earth': True,
+    'steps': earth_start(**I405_I90) + [{'do': 'config', **_PLAYER}] + _WARM + structure_drive('ramps', 4),
+}
