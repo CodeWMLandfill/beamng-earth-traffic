@@ -831,7 +831,11 @@ function M.onBeamNGEarthRebased(info)
   S.usJob = nil   -- a soft load in progress has the old game coordinates: start again
   S.lastPos = nil
   S.jumpT = world.now()   -- a long teleport rebases: the new place fills at once
-  if S.cor then corridorLoad.replace(S.cor); S.cor.zCal = nil end
+  -- the lines are placed again from their latitude / longitude / height with the offset already measured, so a
+  -- calibrated corridor stays calibrated (harness beside-road 2026-12-03: zCal = nil here needed the player within
+  -- 25 m of a line to calibrate again; teleported 150 m beside the road, nothing was drawn at all, the owner's "near a
+  -- highway but not on it, I can't see any traffic"). It is checked again on the next calibration.
+  if S.cor then corridorLoad.replace(S.cor) end
   ground.reset()
   navgap.reset()
   S.groundSeed = {}
