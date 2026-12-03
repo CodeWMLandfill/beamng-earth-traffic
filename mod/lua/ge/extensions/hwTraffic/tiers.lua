@@ -307,7 +307,9 @@ function M.update(T, ctx)
           -- that had just arrived, which came straight back a second later: a soft body teleported in and out next
           -- to the player every second, into a stopped queue (21 crashes in one I-5 run). A soft body under
           -- bubbleKeep_s old is not displaced by a bubble car (unless that one is about to touch the player)
+          -- (only in slow traffic: at speed, a wrong-way player above all, the cars ahead must come first)
           local young = now - (r.realSince or -huge) < v.bubbleKeep_s and not overlapForced[c]
+            and pm and abs(pm.vs or 0) < v.bubbleKeepBelow_ms
           if not demoting[r] and not r.bubble and not (must and young) then
             local k
             if must then k = key(r) + (want[r] and 0 or 100)

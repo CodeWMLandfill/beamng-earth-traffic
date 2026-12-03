@@ -2,7 +2,7 @@
 -- change all of them. Values follow the v1 plan (Traffic mod v1: programming plan, 2026-12-01).
 local M = {}
 
-M.VERSION = '0.8.1-test+perf'
+M.VERSION = '0.8.1-test+overnight'
 M.seed = nil          -- fixed traffic seed (test harness); nil = from the clock
 M.GIT_SHA = nil       -- set by the test harness (tools/harness) to the installed commit
 
@@ -32,6 +32,7 @@ M.v = {
   hiddenDist_m = 30,              -- a swap farther than this counts as hidden
   incumbentBonus_s = 0.3,
   bubbleKeep_s = 3.0,             -- a soft body this new is not displaced by a bubble car (tiers.lua: in jams they
+  bubbleKeepBelow_ms = 8,         -- (bubbleKeep_s only while the player is slower than this: queues)
   displacedCool_s = 2.0,          -- churned every second); a displaced one waits this long before it may come back
   minResidency_s = 0.5,
   demoteAt_s = 6.0,               -- a real car may be demoted once its reach time passes this (v1: 6, 0.8.1: 9)
