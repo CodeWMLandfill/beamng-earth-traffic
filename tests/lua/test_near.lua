@@ -345,7 +345,8 @@ function S.z_lod0_runs_on_fake_engine()
   E.player.vel = vec3(0, 0, 0)
   for f = 1, 60 * 240 do step(60 * 150 + f) end
   local nS, sS = (real.stats.nearSwaps or 0) - n0, (real.stats.nearSame or 0) - s0
-  T.ok(nS > 40, 'swaps from LOD 0 with the player parked: ' .. nS)
+  -- 0.8.2: soft body from 4.5 s (was 7 s), so fewer swaps happen in the same 4 min (36 in the run that set this)
+  T.ok(nS > 10, 'swaps from LOD 0 with the player parked: ' .. nS)
   T.ok(sS >= nS * 0.7, string.format('parked: the exact model %d of %d', sS, nS))
   print(string.format('      parked 4 min: %d swaps from LOD 0, %d the exact model; %d re-picks out of view', nS, sS,
     nearmodels.stats.relooks))

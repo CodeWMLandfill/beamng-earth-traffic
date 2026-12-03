@@ -115,6 +115,27 @@ function M.update(dtReal)
   line.pup = pp and pp.stats and pp.stats.shown
   line.imp = imp and imp.stats and imp.stats.drawn
   line.moves, line.reloads = st and st.stats.moves, st and st.stats.reloads
+  -- soft-body crashes: damage of each of our bound cars (map.objects[vid].damage), new damage since last second
+  local real = P('real')
+  local mo = rawget(_G, 'map') and map.objects
+  if real and mo then
+    M.dmg = M.dmg or {}
+    local hits, bound = {}, 0
+    for _, e in ipairs(real.pool) do
+      local o = mo[e.vid]
+      if e.state == 'bound' then bound = bound + 1 end
+      if o and o.damage then
+        local prev = M.dmg[e.vid]
+        if e.state == 'bound' and prev and o.damage - prev > 50 then
+          hits[#hits + 1] = { vid = e.vid, dmg = math.floor(o.damage - prev), car = e.car and e.car.id, lane = e.car and e.car.lane,
+            v = e.car and math.floor(e.car.v * 3.6) }
+        end
+        M.dmg[e.vid] = o.damage
+      end
+    end
+    line.bound = bound
+    if #hits > 0 then line.crash = hits end
+  end
   local g = P('ground')
   if g then local n, e = g.summary(); line.gEst = n > 0 and math.floor(e / n * 100) or nil end
   M.file:write(enc(line), '\n')

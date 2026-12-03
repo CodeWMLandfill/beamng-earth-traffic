@@ -78,7 +78,14 @@ def stock_start(level=LEVEL_WCUSA):
     ]
 
 
-def earth_start(lat=47.6075, lon=-122.1880, s='here', cw=None, hour=None):
+# all-US data runs (us=True): the corridor the game had loaded before the teleport (the start spot's road) must not
+# count as the corridor here (audit-i90 2026-12-03 audited Kirkland): it is unloaded after the teleport, and the mod's
+# own autoLoad then tries the road under the player every 3 s until Earth has loaded the ground and finds it
+US_LOAD = [{'do': 'lua', 'code': "if hwTraffic_main then hwTraffic_main.unloadCorridor() end return true", 'timeout': 10},
+           {'sleep': 5}]
+
+
+def earth_start(lat=47.6075, lon=-122.1880, s='here', cw=None, hour=None, us=False):
     """BeamNG.Earth: go to lat, lon, let the mod load the corridor, park the player on its shoulder at s.
 
     hour: the game clock is set before the corridor loads, because the traffic model takes its clock (and the
@@ -97,7 +104,7 @@ def earth_start(lat=47.6075, lon=-122.1880, s='here', cw=None, hour=None):
         # the all-US data if installed, else the mod loads the I-405 pack by itself (autoLoad). The Bellevue
         # point is beside the freeway, not on it (probe 2026-12-02: corridor loaded, onCorridor false), so
         # snap onto the corridor's shoulder before waiting for ready
-        {'do': 'loadUS', 'may_fail': True},
+    ] + (US_LOAD if us else [{'do': 'loadUS', 'may_fail': True}]) + [
         {'wait': 'corridor', 'timeout': 300},
     ] + clock + [
         park,
@@ -317,7 +324,7 @@ SUITES['perf-drive'] = {
 }
 # with the all-US data (Aidan's WA pack) the corridor is built from the road under the player and has its own
 # carriageway ids and s (not the I-405 pack's 'SB' / 21800): park at the player's own spot
-I405_BUSY_US = {'lat': 47.6499, 'lon': -122.1872, 's': 'here', 'cw': None, 'hour': 17.0}
+I405_BUSY_US = {'lat': 47.6499, 'lon': -122.1872, 's': 'here', 'cw': None, 'hour': 17.0, 'us': True}
 
 SUITES['perf-i405'] = {
     'earth': True,
@@ -405,7 +412,8 @@ SUITES['perf-probe'] = {
 # player is moved 1.5 km on along the corridor (a chunk move, new Earth tiles) and the next spot is audited.
 _AUDIT = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'audit_check.lua'), encoding='utf-8').read()
 _PLAYER = {'preset': 'Medium', 't': {'debugMode': False, 'nearTier': True}}   # debug off, as a player has it
-I90_VANTAGE = {'lat': 46.94, 'lon': -120.08, 's': 'here', 'cw': None, 'hour': 13.0}   # where Aidan drove I-90
+# where Aidan drove I-90 (his teleport 46.94, -120.08; the eastbound carriageway in the WA data is 80 m from it)
+I90_VANTAGE = {'lat': 46.940717, 'lon': -120.079877, 's': 'here', 'cw': None, 'hour': 13.0, 'us': True}
 
 
 def audit_spots(n=6, step_m=1500, tag='a'):
@@ -424,4 +432,32 @@ SUITES['audit-i90'] = {
 SUITES['audit-i405'] = {
     'earth': True,
     'steps': earth_start(**I405_BUSY_US) + [{'do': 'config', **_PLAYER}] + _WARM + audit_spots(5),
+}
+
+
+# Driving (Aidan, 2026-12-03: "find bugs while the player is moving"): the player drives itself along the corridor at
+# 105 km/h (mod_dev autopilot.lua: ai.driveUsingPath on game-road nodes on our carriageway, drive.jsonl every second:
+# corridor, lane, speed, cars per carriageway, drawn counts, moves / reloads, soft-body damage), frame times all the
+# way (perf.jsonl), a road audit every 2 minutes, and the LOD 0 wheels / semi hitch probe once before setting off.
+_WHEELS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'wheel_probe.lua'), encoding='utf-8').read()
+
+
+def drive_steps(minutes=8, audit_every_s=120, speed_kmh=105):
+    steps = [{'do': 'lua', 'code': _WHEELS, 'timeout': 30, 'save': 'wheels'},
+             {'do': 'freeze', 'on': False},
+             {'do': 'perf', 'on': True}, {'mark': 'drive'},
+             {'do': 'autopilot', 'on': True, 'speed_kmh': speed_kmh}]
+    for k in range(max(1, int(minutes * 60 // audit_every_s))):
+        steps += [{'sleep': audit_every_s}, {'do': 'lua', 'code': _AUDIT, 'timeout': 30, 'save': f'audit_d{k}'},
+                  {'do': 'screenshot', 'name': f'drive_{k}'}]
+    return steps + [{'do': 'autopilot', 'on': False}, {'mark': 'end'}, {'do': 'perf', 'on': False}]
+
+
+SUITES['drive-i90'] = {
+    'earth': True,
+    'steps': earth_start(**I90_VANTAGE) + [{'do': 'config', **_PLAYER}] + _WARM + drive_steps(),
+}
+SUITES['drive-i405'] = {
+    'earth': True,
+    'steps': earth_start(**I405_BUSY_US) + [{'do': 'config', **_PLAYER}] + _WARM + drive_steps(),
 }

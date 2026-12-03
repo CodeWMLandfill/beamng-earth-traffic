@@ -527,19 +527,37 @@ local function update(dtReal, dtSim)
     if config.t.nearTier then nearbuild.update(real.pool) end
     nearmodels.checkMaterials(real.pool)
   end)
-  if not tg.freezeTiers then diag.run('tiers', stepTiers, cam, now) end
-  diag.run('puppets', stepPuppets, cam, dtReal)
-  if tg.isolate == 'none' or tg.isolate == 'impostors' then
-    diag.run('impostors', impostors.update, S.W, cam, S.playerCw, S.night, S.puppetSet, S.W.t)
-  end
-  recorder.update(S.W, S.T, dtSim, { frameMs = S.frameMs, ours = diag.frame.ours })
-  -- elevation calibration for packs (every 10 s near the player)
-  if S.cor.source == 'pack' and S.playerVeh and now - S.calibT > 10 then
+  -- elevation calibration for packs (US data too): the line heights are moved onto the ground under the player.
+  -- 0.8.2 (owner: "floating cars in the sky"; harness audit 2026-12-03: after a teleport Earth holds the player in
+  -- the air while the ground loads, and every model car was drawn at the uncalibrated line height, metres to km off).
+  -- Until the first calibration lands (ground under the player's wheels) no model car is drawn and none goes soft
+  -- body; it is tried every second until then, and the first one takes the whole offset (later ones half).
+  local cal = S.cor.source ~= 'pack' or S.cor.zCal
+  if S.cor.source == 'pack' and S.playerVeh and now - S.calibT > (cal and 10 or 1) then
     S.calibT = now
     local p = S.playerVeh:getPosition()
     local off = corridorLoad.calibrateZ(S.cor, p.x, p.y, p.z)
-    if off and math.abs(off) > 0.05 then diag.log('I', 'corridor', 'elevation offset %.2f m', off) end
+    if off then
+      if not S.cor.zCal then diag.log('I', 'corridor', 'heights calibrated on the ground (%.1f m)', S.cor.zOffset or 0) end
+      S.cor.zCal = true
+      if math.abs(off) > 0.05 and cal then diag.log('I', 'corridor', 'elevation offset %.2f m', off) end
+    end
+    cal = S.cor.zCal
   end
+  S.waitGround = not cal or nil
+  if cal then
+    if not tg.freezeTiers then diag.run('tiers', stepTiers, cam, now) end
+    diag.run('puppets', stepPuppets, cam, dtReal)
+    if tg.isolate == 'none' or tg.isolate == 'impostors' then
+      diag.run('impostors', impostors.update, S.W, cam, S.playerCw, S.night, S.puppetSet, S.W.t)
+    end
+  else
+    -- nothing drawn while the heights are unknown (the model runs on)
+    S.puppetSet, S.nearSet, S.lod1Set = {}, {}, {}
+    puppets.update({}, poseOf, cam, S.night, S.frame, cwOf)
+    nearmodels.update({}, poseOf, cam, S.night, S.frame, cwOf)
+  end
+  recorder.update(S.W, S.T, dtSim, { frameMs = S.frameMs, ours = diag.frame.ours })
   return cam
 end
 
@@ -592,7 +610,7 @@ end
 function M.onVehicleResetted(vid) real.onVehicleResetted(vid); if probes then probes.onReset(vid) end end
 function M.onVehicleDestroyed(vid) real.vehicleDestroyed(vid) end
 function M.onBeamNGEarthRebased(info)
-  if S.cor then corridorLoad.replace(S.cor) end
+  if S.cor then corridorLoad.replace(S.cor); S.cor.zCal = nil end
   ground.reset()
   S.groundSeed = {}
   S.calibT = 0

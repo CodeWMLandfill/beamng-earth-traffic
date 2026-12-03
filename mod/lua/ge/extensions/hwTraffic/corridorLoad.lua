@@ -124,7 +124,8 @@ function M.calibrateZ(cor, x, y, z)
   end
   if not best or bestLat > 25 then return nil end
   local _, _, zl = geo.sample(best[1], best[2], 0)
-  local off = (g - zl) * 0.5                       -- half the error per call (every 10 s): no jumps
+  -- half the error per call (every 10 s): no jumps; the first call (nothing drawn yet) takes all of it
+  local off = (g - zl) * (cor.zCal and 0.5 or 1)
   if math.abs(off) > 0.1 then
     for _, id in ipairs(cor.order) do
       local l = cor.cways[id].line

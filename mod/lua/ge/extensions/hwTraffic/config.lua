@@ -16,8 +16,11 @@ M.modEnabled = true
 M.v = {
   -- real cars (tier 1)
   realSlots = 10,
-  promoteHorizonFree_s = 7.0,     -- promote this early while slots are free (v1: 5)
-  promoteHorizonBusy_s = 4.0,     -- ... and this early when more than busyCount cars are close (v1: 3)
+  -- 0.8.2 (owner: "be more picky about what cars are loaded near the player"): LOD 0 is the soft body's own
+  -- look now, so a car goes soft body later (7 -> 4.5 s, busy 4 -> 3 s) and back sooner (9 -> 6 s): fewer
+  -- soft bodies running physics at once (~0.2 ms each), the pool stays 24 for the variety
+  promoteHorizonFree_s = 4.5,     -- promote this early while slots are free (v1: 5, 0.8.1: 7)
+  promoteHorizonBusy_s = 3.0,     -- ... and this early when more than busyCount cars are close (v1: 3, 0.8.1: 4)
   busyCount = 7,
   forceAt_s = 2.0,                -- swap anyway (even in view) at this reach time (v1: 1)
   -- safety bubble round the player: a model car in the player's lane or the next one, closer than
@@ -29,14 +32,15 @@ M.v = {
   hiddenDist_m = 30,              -- a swap farther than this counts as hidden
   incumbentBonus_s = 0.3,
   minResidency_s = 0.5,
-  demoteAt_s = 9.0,               -- a real car may be demoted once its reach time passes this (v1: 6)
+  demoteAt_s = 6.0,               -- a real car may be demoted once its reach time passes this (v1: 6, 0.8.1: 9)
   behindWeight = 0.5,             -- reach-time weight for cars behind (plan: x2 on reach time)
   vMargin_ms = 4.0,
   contactGap_m = 12.0,
   laneChange_s = 3.0,
   candidateRange_m = 600,
   maxPromotionsPerFrame = 1,
-  standby = 2,                    -- real vehicles kept active + reset out of sight, ready for an instant swap
+  standby = 2,                    -- real vehicles kept active + reset out of sight, ready for an instant swap (1 tried in
+                                  -- 0.8.2: the exact LOD 0 model fell from 92 % to 61 % of swaps, kept 2)
   -- which real vehicle stands in for which model car (match.lua, 0.6). Cost = body (0 same variant, 1 same type,
   -- 3 near, 4-8 other types, never for a semi and anything else) + size + paint; above matchMaxCost the swap waits
   matchMaxCost = 4.0,
