@@ -78,7 +78,7 @@ function M.start()
   M.lastT = -1e9
   diag.log('I', 'fleet', 'spawning our pool: %d vehicles', #M.queue)
   -- the factory paints of every pool model: model cars born from now on wear one of them (paints.lua)
-  local names = {}
+  local names = { 'simple_traffic' }   -- the game's traffic models: the widest factory set
   for _, k in ipairs(config.POOL) do for _, m in ipairs(k.models or {}) do names[#names + 1] = m end end
   local n = paints.loadFromGame(names)
   diag.log('I', 'fleet', 'paints: %d factory paints from %d models (%d of %d colour families from the game)', n,

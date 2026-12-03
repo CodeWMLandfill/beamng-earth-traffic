@@ -60,14 +60,17 @@ function S.load_from_game_reads_model_paints()
   local keep = rawget(_G, 'core_vehicles')
   rawset(_G, 'core_vehicles', { getModel = function(name)
     if name == 'bastion' then
-      return { model = { paints = { ['Sterling Silver'] = { baseColor = { 0.7, 0.71, 0.72, 1 }, metallic = 0.9 } } },
-        configs = { base = { paints = { Crimson = { baseColor = { 0.5, 0.03, 0.03, 1 } } } } } }
+      return { model = { paints = { ['Sterling Silver'] = { baseColor = { 0.7, 0.71, 0.72, 1.2 }, metallic = 0.9 } } },
+        configs = { base = { paints = { Crimson = { baseColor = { 0.5, 0.03, 0.03, 1.2 } } } },
+          gambler = { paints = {}, defaultPaint = { name = 'Opal Green', baseColor = { 0.22, 0.37, 0.33, 1.2 } } } } }
     end
     return {}
   end })
   local n = paints.loadFromGame({ 'bastion', 'nosuchcar' })
   rawset(_G, 'core_vehicles', keep)
-  T.eq(n, 2, 'model and config paints')
+  T.eq(n, 3, 'model paints, config paints and a config default paint')
+  T.eq(paints.byFamily.green[1].name, 'Opal Green', 'a config default paint')
+  T.eq(paints.forGame(paints.byFamily.green[1]).baseColor[4], 1.2, 'the game\'s 4th value kept')
   T.eq(paints.stats.models, 1, 'one model had paints')
   T.eq(paints.byFamily.silver[1].name, 'Sterling Silver', 'silver from the game')
   T.eq(paints.byFamily.red[1].model, 'bastion', 'red from a config')

@@ -12,9 +12,12 @@
 --     https://www.autobodynews.com/news/what-axaltas-2025-color-data-reveals-about-refinish-complexity
 -- Orange counts as yellow/gold; purple and pink have no share in either source and are never drawn.
 --
--- Game paints (UNVERIFIED key names, all pcall'd): core_vehicles.getModel(name).model.paints, a table
--- name -> { baseColor = {r, g, b, a}, metallic, roughness, clearcoat, clearcoatRoughness } (also accepted per
--- config). A family with no game paint uses the FALLBACK paints below (our own values, not the game's).
+-- Game paints (read on 0.40.6, West Coast USA, 2026-12-02 paint_dump probe): core_vehicles.getModel(name) gives
+-- model.paints keyed by paint name, each { id, name, class = 'factory' | 'custom', baseColor = {r, g, b, 1.2},
+-- metallic, roughness, clearcoat, clearcoatRoughness }, model.defaultPaint (one paint), and per config
+-- configs[c].paints (often empty) and configs[c].defaultPaint. simple_traffic (the traffic models) has 149.
+-- The live recolour (core_vehicle_manager.liveUpdateVehicleColors) measured ~0.004 ms per call, no frame cost.
+-- A family with no game paint uses the FALLBACK paints below (our own values, not the game's).
 -- Pure Lua apart from loadFromGame.
 local M = {}
 
@@ -31,7 +34,7 @@ M.FAMILIES = {
 }
 
 local function P(name, r, g, b, metallic, roughness)
-  return { name = name, baseColor = { r, g, b, 1 }, metallic = metallic, roughness = roughness, clearcoat = 1,
+  return { name = name, baseColor = { r, g, b, 1.2 }, metallic = metallic, roughness = roughness, clearcoat = 1,
     clearcoatRoughness = 0.05 }
 end
 -- used only for a family the game gave us no paint in (or outside the game)
@@ -183,7 +186,13 @@ function M.loadFromGame(models)
       if not m then return end
       local before = #list
       addAll(m.paints, name)
-      for _, c in pairs(md.configs or {}) do if type(c) == 'table' then addAll(c.paints, name) end end
+      if type(m.defaultPaint) == 'table' then addAll({ m.defaultPaint }, name) end
+      for _, c in pairs(md.configs or {}) do
+        if type(c) == 'table' then
+          addAll(c.paints, name)   -- often empty: then the config's defaultPaint
+          if type(c.defaultPaint) == 'table' then addAll({ c.defaultPaint }, name) end
+        end
+      end
       if #list > before then nModels = nModels + 1 end
     end)
   end
