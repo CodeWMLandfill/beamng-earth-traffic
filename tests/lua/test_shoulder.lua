@@ -27,7 +27,8 @@ local function queue(ms, cw, lane, s0, n)
   for k = 0, n - 1 do
     local c = cars.newPinned('real')     -- placed by hand like model cars: pinned only to keep the model off them
     c.pinned = nil
-    c.s, c.sPrev, c.v, c.lane, c.lat, c.latPrev, c.len = s0 + k * 7, s0 + k * 7, 0, lane, micro.laneLat(cw, lane, s0), micro.laneLat(cw, lane, s0), 4.6
+    c.s, c.sPrev, c.v, c.lane, c.lat, c.latPrev, c.len = s0 + k * 7, s0 + k * 7, 0, lane, micro.laneLat(cw, lane, s0),
+      micro.laneLat(cw, lane, s0), 4.6
     ms.cars[#ms.cars + 1] = c
     out[#out + 1] = c
   end
