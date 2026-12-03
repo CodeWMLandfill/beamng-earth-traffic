@@ -32,6 +32,7 @@ M.v = {
   hiddenDist_m = 30,              -- a swap farther than this counts as hidden
   incumbentBonus_s = 0.3,
   bubbleKeep_s = 3.0,             -- a soft body this new is not displaced by a bubble car (tiers.lua: in jams they
+  shoulderClear_m = 0.8,          -- a player on the shoulder: bubble only cars within this side gap (tiers.inBubble)
   bubbleKeepBelow_ms = 8,         -- (bubbleKeep_s only while the player is slower than this: queues)
   displacedCool_s = 2.0,          -- churned every second); a displaced one waits this long before it may come back
   minResidency_s = 0.5,

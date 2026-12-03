@@ -78,9 +78,11 @@ function M.sortLanes(ms)
   local by = ms.by
   for k in pairs(by) do by[k] = nil end
   for _, c in ipairs(ms.cars) do
-    local l = by[c.lane]
-    if not l then l = {}; by[c.lane] = l end
-    l[#l + 1] = c
+    if not c.shoulder then                         -- a car on the shoulder is in no lane (M.pin)
+      local l = by[c.lane]
+      if not l then l = {}; by[c.lane] = l end
+      l[#l + 1] = c
+    end
   end
   for _, l in pairs(by) do table.sort(l, function(a, b) return a.s < b.s end) end
   return by
@@ -672,10 +674,18 @@ function M.pin(ms, d, s, lat, vAlong, acc)
   -- hysteresis: keep the current lane until the car is 0.35 lane widths past the boundary (a car on a lane line
   -- flipped lanes every frame, and the cars around it re-planned each time)
   if d.lane and d.lane >= 0 and d.lane < n and lane ~= d.lane and math.abs(u - d.lane) < 0.85 then lane = d.lane end
-  if lane < 0 then lane = rampZone(ms.cw, s) and -1 or 0 end
+  -- 0.9.3 (owner: stutter driving fast on the shoulder beside stop-and-go traffic): a car past the outer line by more
+  -- than SHOULDER_U lane widths is on the shoulder, not in a lane. It was clamped into the edge lane as a car there:
+  -- the queue braked behind it, separate() pushed every car it passed along the lane, and the bubble took two lanes
+  -- of it (about 10 soft-body swaps a second). A shoulder car is now kept out of the lanes (sortLanes): nobody follows
+  -- it, nothing is pushed, and the bubble takes only cars it really comes near (tiers.inBubble).
+  local off = lane < 0 and not rampZone(ms.cw, s)
+  d.shoulder = (off and u < -0.5 - M.SHOULDER_U) or (lane >= n and u > n - 0.5 + M.SHOULDER_U) or nil
+  if lane < 0 then lane = off and 0 or -1 end
   if lane >= n then lane = n - 1 end
   d.lane = lane
 end
+M.SHOULDER_U = 0.3
 
 -- add / remove a pinned car (player or real) to this carriageway's model
 function M.addPinned(ms, d)

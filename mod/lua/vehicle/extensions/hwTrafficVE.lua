@@ -159,8 +159,43 @@ end
 
 -- couple(on): hitch (true) or unhitch (false) a semi's trailer (our own pool, fleet.lua). UNVERIFIED function names,
 -- each tried if it exists; what ran goes back to GE (hwTraffic_main.onCouple) for the swap log.
+-- 0.9.3 (owner, again: "Semis still aren't attached"): the game's auto coupling catches only within the coupler's
+-- own radius (us_semi fifth wheel: couplerRadius 0.1 m) and only on a vehicle with an active coupler, so a trailer
+-- set down a few cm off never latched. Now every coupler node of this vehicle (fifth wheel / kingpin tags) is asked to
+-- attach with a 1.5 m catch radius, and again for a few seconds (M.updateGFX), on the tractor and on the trailer.
+M.CATCH_M = 1.5
+local catchT = 0
+local function attachWide()
+  local nodes = v and v.data and v.data.nodes
+  local n = 0
+  if type(nodes) ~= 'table' then return 0 end
+  for _, nd in pairs(nodes) do
+    if type(nd) == 'table' and nd.cid and type(nd.couplerTag) == 'string' and nd.couplerTag:lower():find('fifth')
+      and not nd.couplerWeld then
+      local ok = pcall(obj.attachCoupler, obj, nd.cid, nd.couplerTag, nd.couplerStrength or 1000000, M.CATCH_M,
+        nd.couplerLockRadius or 0.025, nd.couplerLatchSpeed or 0.3, nd.couplerTargets or 0)
+      if ok then n = n + 1 end
+    end
+  end
+  return n
+end
+
+function M.updateGFX(dt)
+  if catchT > 0 then
+    catchT = catchT - dt
+    if math.floor((catchT + dt) / 0.5) ~= math.floor(catchT / 0.5) then attachWide() end
+  end
+end
+
 function M.couple(on)
   local did = {}
+  if on then
+    local n = attachWide()
+    catchT = 4
+    did[#did + 1] = 'attachCoupler x' .. n .. ' (' .. M.CATCH_M .. ' m)'
+  else
+    catchT = 0
+  end
   local bs = rawget(_G, 'beamstate')
   local names = on and { 'activateAutoCoupling' } or { 'disableAutoCoupling', 'detachCouplers' }
   for _, n in ipairs(names) do

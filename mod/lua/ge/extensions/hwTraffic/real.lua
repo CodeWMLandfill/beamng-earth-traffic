@@ -322,10 +322,16 @@ function M.onCouplerInfo(vid, along, up, kind, tag)
   if t and t.trailer then t.trailer.kingpin = { along = along, up = up, tag = tag } end
 end
 
+-- on the tractor and on the trailer (0.9.3: the trailer's kingpin is a coupler too, and only a vehicle with an active
+-- coupler auto-couples; the tractor alone often did nothing)
 local function couple(e, on)
   local veh = world.getObj(e.vid)
+  local tr = e.trailer and world.getObj(e.trailer.vid)
   if veh and e.trailer then
-    veh:queueLuaCommand(string.format('if hwTrafficVE and hwTrafficVE.couple then hwTrafficVE.couple(%s) end', on and 'true' or 'false'))
+    local cmd = string.format('extensions.load("hwTrafficVE"); if hwTrafficVE and hwTrafficVE.couple then hwTrafficVE.couple(%s) end',
+      on and 'true' or 'false')
+    veh:queueLuaCommand(cmd)
+    if tr then tr:queueLuaCommand(cmd) end
   end
 end
 

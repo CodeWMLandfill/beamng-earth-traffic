@@ -40,6 +40,7 @@ function M.playerMotion(p, pc, pm)
   pm = pm or {}
   pm.s = pc.s - pc.len / 2
   pm.len, pm.width, pm.lane = pc.len, pc.width or 1.9, pc.lane or 0
+  pm.shoulder = pc.shoulder
   pm.lat = p.lat or pc.lat or 0
   pm.vs = p.vs or pc.v or 0
   pm.vl = p.vl or 0
@@ -147,8 +148,13 @@ end
 function M.inBubble(c, pm)
   local v = config.v
   local near = abs((c.lane or 0) - (pm.lane or 0)) <= 1
+  -- on the shoulder (micro.pin): only a car the player is about to touch sideways, now or within a second
+  if pm.shoulder then
+    local clear = (c.width or 1.9) / 2 + pm.width / 2 + v.shoulderClear_m
+    near = c.lat and (abs(c.lat - pm.lat) < clear or (pm.lat1 and abs(c.lat - (pm.lat + pm.lat1)) < clear)) or false
+  end
   -- sliding or steering across lanes: the lanes the player will be in within a second count too
-  if not near and pm.lat1 and c.lat then near = abs(c.lat - (pm.lat + pm.lat1)) < 1.5 * v.laneWidth_m end
+  if not near and not pm.shoulder and pm.lat1 and c.lat then near = abs(c.lat - (pm.lat + pm.lat1)) < 1.5 * v.laneWidth_m end
   if not near then return false end
   local ds = (c.s - c.len / 2) - pm.s
   local gap = abs(ds) - (c.len + pm.len) / 2
