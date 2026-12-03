@@ -360,4 +360,16 @@ function S.stream_follows_the_player_on_fake_engine()
   rawset(_G, 'beamngEarth_api', nil)
 end
 
+
+-- HPMS ramp sections matched onto the mainline (WA build, I-405 2026-12-03) are taken out of the runs
+function S.ramp_sections_in_the_data_are_cleaned_out()
+  local usdata = setup()
+  local ch = { data = { infos = { { dirAadt = 84000 }, { dirAadt = 5600 }, { dirAadt = 90000 }, { dirAadt = 3000 } },
+    runs = { { 0, 1000, 0 }, { 1000, 2300, 1 }, { 2300, 3000, 2 }, { 3000, 9000, 3 } } } }
+  local r = usdata.cleanRuns(ch)
+  T.eq(r[2][3], 0, 'a ramp section between mainline sections takes its nearer neighbour')
+  T.eq(r[1][3], 0, 'mainline kept'); T.eq(r[3][3], 2, 'mainline kept')
+  T.eq(r[4][3], 3, 'a real drop with no mainline after it stays (the road ends or changes)')
+end
+
 return S

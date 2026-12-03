@@ -234,6 +234,56 @@ function M.infoAt(cw, s, nowYear)
   return M.infoFromDemand(cw, nowYear or tonumber(os.date('%Y')))
 end
 
+-- Data runs with ramp sections taken out. The WA build (2026-12-02) matched HPMS ramp and collector-distributor
+-- sections (route 405S101905i, 405R..., 405CD...) onto the mainline: 200-1400 m pieces of I-405 at 2-7 thousand
+-- vehicles a day between 84-90 thousand. A window starting on one fed its carriageway 400 veh/h at 17:00 (the
+-- I-405 drive 2026-12-03: southbound near empty), and the volume steps across them made 50 % on-ramps and 60 %
+-- off-ramps (northbound jammed solid). A run under OUTLIER x the largest volume within OUTLIER_M on both sides,
+-- with a run of at least 0.6 x that volume on each side, takes the data of its nearest such neighbour.
+M.OUTLIER, M.OUTLIER_M = 0.3, 2500
+function M.cleanRuns(ch)
+  local runs = ch.data and ch.data.runs
+  if not runs then return nil end
+  if ch.cleanRuns then return ch.cleanRuns end
+  local infos = ch.data.infos or {}
+  local function vol(r) local i = infos[r[3] + 1]; return i and i.dirAadt end
+  local out, fixed = {}, 0
+  for k, r in ipairs(runs) do
+    local v = vol(r)
+    local nr = r
+    if v then
+      local mid = (r[1] + r[2]) / 2
+      local top = 0
+      for j = math.max(1, k - 60), math.min(#runs, k + 60) do
+        local rj = runs[j]
+        if math.abs((rj[1] + rj[2]) / 2 - mid) < M.OUTLIER_M then top = math.max(top, vol(rj) or 0) end
+      end
+      if v < M.OUTLIER * top then
+        local before, after
+        for j = k - 1, math.max(1, k - 60), -1 do
+          local vj = vol(runs[j])
+          if mid - runs[j][2] > M.OUTLIER_M then break end
+          if vj and vj >= 0.6 * top then before = runs[j]; break end
+        end
+        for j = k + 1, math.min(#runs, k + 60) do
+          local vj = vol(runs[j])
+          if runs[j][1] - mid > M.OUTLIER_M then break end
+          if vj and vj >= 0.6 * top then after = runs[j]; break end
+        end
+        if before and after then
+          local near = (mid - before[2] <= after[1] - mid) and before or after
+          nr = { r[1], r[2], near[3] }
+          fixed = fixed + 1
+        end
+      end
+    end
+    out[k] = nr
+  end
+  ch.cleanRuns = out
+  ch.cleanFixed = fixed
+  return out
+end
+
 -- ------------------------------------------------------------------ a window of a chain as a pack carriageway
 -- Cuts [s0, s1] out of chain ch: points (with interpolated ends), per-segment lanes and speeds, the ramps and data
 -- runs inside (shifted to start at 0), and the demand at the upstream end.
@@ -268,7 +318,7 @@ function M.cut(ch, s0, s1, id, h)
     end
   end
   local data = { runs = {}, infos = ch.data and ch.data.infos or {} }
-  for _, r in ipairs(ch.data and ch.data.runs or {}) do
+  for _, r in ipairs(M.cleanRuns(ch) or {}) do
     if r[2] > s0 and r[1] < s1 then
       data.runs[#data.runs + 1] = { math.max(r[1], s0) - s0, math.min(r[2], s1) - s0, r[3] }
     end
