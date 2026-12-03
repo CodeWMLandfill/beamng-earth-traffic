@@ -15,7 +15,8 @@ For each 100 m of every motorway carriageway, the builder uses the best source i
 | 1 | hourly detector | a TMAS continuous count station, or a state detector (Caltrans PeMS, or any feed in the CSV format below) on that carriageway | that road's measured daily volume and hour-by-hour profile, over its HPMS section (up to 3 km each way) |
 | 2 | AADT + profile | FHWA HPMS: the section under the road (within 60 m, parallel) | its AADT (halved per direction unless it is a one-way section), shaped by the TMAS profile for its state, road class and area type (else the national one) |
 | 3 | AADT borrowed | no HPMS section under this stretch | the AADT of the nearest matched stretch of the same road (within 10 km), else of the nearest similar HPMS road nearby |
-| 4 | OSM default | nothing near | OSM lanes x 22,000 vehicles a day per lane, typical profile (what the mod does on any road today) |
+| 4 | flow model | nothing near | AADT and semi share predicted from lanes, route, population, places and the motorway network (docs/FLOW_MODEL.md; needs numpy scipy rasterio pyarrow), state TMAS profile for its urban/rural class |
+| 4 | OSM default | nothing near, no flow model | OSM lanes x 22,000 vehicles a day per lane, typical profile |
 
 On-ramp and off-ramp volumes follow the data too: where the daily volume steps up across an on-ramp, the ramp carries
 the increase; where it steps down at an off-ramp, the ramp takes the decrease.

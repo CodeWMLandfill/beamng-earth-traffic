@@ -31,7 +31,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from usdata import conflate, feeds, hpms, osm, tmas  # noqa: E402
+from usdata import conflate, feeds, flowmodel, hpms, osm, tmas  # noqa: E402
 from usdata.common import STATES, NetError  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -117,10 +117,16 @@ def build_state(st, a, groups, station_prof, station_loc, dets, built, now_year)
     out_dir = os.path.join(a.out, st)
     for old in glob.glob(os.path.join(out_dir, '*.json')):
         os.remove(old)
+    flow = None
+    if not a.no_flow_model and chains:
+        try:
+            flow = flowmodel.FlowModel(chains, a.cache)
+        except flowmodel.Unavailable as e:
+            print(f'  flow model not used ({e}); road with no data nearby gets the OSM default')
     entries, grade_km, t0 = [], {}, time.time()
     for k, c in enumerate(sorted(chains, key=lambda c: -c['length_m'])):
         c['fclass'] = 3 if a.trunk else 2
-        conflate.conflate_chain(c, sidx, groups, stations, detectors, st, now_year)
+        conflate.conflate_chain(c, sidx, groups, stations, detectors, st, now_year, flow)
         cid = f'{st}{k + 1:04d}'
         write_json(os.path.join(out_dir, cid + '.json'), chain_file(c, st, cid, built))
         entries.append(dict(id=cid, ref=c['ref'], name=c['name'], direction=c['direction'],
@@ -164,6 +170,8 @@ def main(argv=None):
                          'when FHWA\'s TMAS page is out of reach; gives state profiles, no station locations')
     ap.add_argument('--tmas-stations', action='append', help='TMAS station files / zips, for station locations')
     ap.add_argument('--detectors', action='append', help='detector CSV(s) (see tools/usdata/feeds.py)')
+    ap.add_argument('--no-flow-model', action='store_true', help='road with no data nearby gets lanes x a typical '
+                    'volume instead of the flow model (which needs numpy scipy rasterio pyarrow and the network)')
     ap.add_argument('--simplify', type=float, default=1.0, help='geometry simplification tolerance, m')
     ap.add_argument('--out', default=os.path.join(ROOT, 'mod', 'hwTraffic', 'us'))
     ap.add_argument('--cache', default=os.path.join(ROOT, 'dist', 'us_cache'))

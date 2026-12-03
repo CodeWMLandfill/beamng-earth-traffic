@@ -111,9 +111,9 @@ def _mode_filter(keys, w=2):
     return out
 
 
-def conflate_chain(chain, sidx, groups, stations, detectors, state, now_year):
+def conflate_chain(chain, sidx, groups, stations, detectors, state, now_year, flow=None):
     """Adds chain['data'] = {runs, infos}. stations / detectors: lists of dict(lat, lon, bearing|None, aadt_dir,
-    profile, src, date, year)."""
+    profile, src, date, year). flow: a flowmodel.FlowModel for road with no data nearby (else lanes x default)."""
     L = chain['length_m']
     n = max(2, int(math.ceil(L / STEP_M)) + 1)
     ss = [min(L, i * L / (n - 1)) for i in range(n)]
@@ -170,6 +170,7 @@ def conflate_chain(chain, sidx, groups, stations, detectors, state, now_year):
                 per[j] = idx
     # 3 transfer along the chain, then from nearby sections; 4 default
     matched = [i for i in range(n) if per[i] is not None and infos[per[i]]['res'] in ('aadt', 'detector')]
+    need = []
     for i in range(n):
         if per[i] is not None:
             continue
@@ -195,12 +196,8 @@ def conflate_chain(chain, sidx, groups, stations, detectors, state, now_year):
                 semiPct=sec.get('semi_pct'),
                 src=(sec['src'] + f", {d / 1000:.1f} km away (similar road)") if sec.get('src') else f"HPMS {sec['aadt_year'] or ''} route {sec['route'] or '?'}, {d / 1000:.1f} km away (similar road)"))
             continue
-        ln = lanes_at(i)
-        pkey, pkind, plabel = _profile_ref(groups, state, chain.get('fclass') or 1, True)
-        per[i] = add(('def', ln), lambda ln=ln, pkey=pkey, pkind=pkind, plabel=plabel: _info(
-            'default', 'default' if pkind == 'default' else pkind, None, now_year,
-            dirAadt=round(ln * DEFAULT_AADT_PER_LANE[True] * 0.5), prof=pkey, profSrc=plabel,
-            src=f'OSM default: {ln} lanes x {DEFAULT_AADT_PER_LANE[True]} veh/day per lane, halved per direction'))
+        need.append(i)
+    _fill_default(chain, need, per, pts, heads, lanes_at, add, groups, state, now_year, flow)
     # runs: boundaries half way between samples
     runs = []
     for i in range(n):
@@ -218,6 +215,71 @@ def conflate_chain(chain, sidx, groups, stations, detectors, state, now_year):
         km[g] = km.get(g, 0) + (s1 - s0) / 1000
     chain['gradeKm'] = {g: round(v, 1) for g, v in sorted(km.items())}
     return chain
+
+
+MODEL_STEP = 0.04   # predicted AADT is rounded to 4 % steps, so neighbouring samples share one info
+
+
+def _fill_default(chain, need, per, pts, heads, lanes_at, add, groups, state, now_year, flow):
+    """Tier 4: the flow model's prediction where it can run, else OSM lanes x a typical volume."""
+    if not need:
+        return
+    preds = None
+    if flow is not None:
+        from . import flowmodel
+        ref = chain.get('ref') or ''
+        road = []
+        for i in need:
+            r = flowmodel.road_features(lanes_at(i), (chain.get('fclass') or 2) <= 2, ref)
+            r['_ref'] = (ref or chain.get('name') or '').split(';')[0].strip()
+            road.append(r)
+        # heading in radians, east = 0, north = pi / 2 (compass bearings are clockwise from north)
+        preds = flow.predict([pts[i][1] for i in need], [pts[i][0] for i in need],
+                             [math.radians(90 - heads[i]) for i in need], road)
+        preds = _smooth(need, preds)
+    for j, i in enumerate(need):
+        ln = lanes_at(i)
+        if preds:
+            p = preds[j]
+            aadt = round(math.exp(round(math.log(p['aadt']) / MODEL_STEP) * MODEL_STEP), -1)
+            semi = round(100 * p['semi'])
+            pkey, pkind, plabel = _profile_ref(groups, state, chain.get('fclass') or 1, p['urban'])
+            per[i] = add(('model', aadt, semi, p['urban'], pkey), lambda aadt=aadt, semi=semi, u=p['urban'], pkey=pkey,
+                         pkind=pkind, plabel=plabel: _info(
+                'model', 'default' if pkind == 'default' else pkind, flowmodel_year(), now_year,
+                aadt=int(aadt), dirAadt=round(aadt * 0.5), urban=u, semiPct=semi, prof=pkey, profSrc=plabel,
+                src=f'flow model: predicted from lanes, route, population, places and the motorway network '
+                    f'(trained on HPMS 2024; typical error 30 %)'))
+            continue
+        pkey, pkind, plabel = _profile_ref(groups, state, 1, True)
+        per[i] = add(('def', ln), lambda ln=ln, pkey=pkey, pkind=pkind, plabel=plabel: _info(
+            'default', 'default' if pkind == 'default' else pkind, None, now_year,
+            dirAadt=round(ln * DEFAULT_AADT_PER_LANE[True] * 0.5), prof=pkey, profSrc=plabel,
+            src=f'OSM default: {ln} lanes x {DEFAULT_AADT_PER_LANE[True]} veh/day per lane, halved per direction'))
+
+
+SMOOTH_SAMPLES = 10   # +-1 km at STEP_M 100: the model's point estimates jitter with the local grid cells
+
+
+def _smooth(need, preds):
+    """Median of log AADT over +-SMOOTH_SAMPLES neighbours within each unbroken stretch of model samples, so the
+    volume steps at real changes (lanes, cities) and not every few hundred metres."""
+    out = [dict(p) for p in preds]
+    start = 0
+    for j in range(1, len(need) + 1):
+        if j == len(need) or need[j] != need[j - 1] + 1:
+            seg = range(start, j)
+            logs = [math.log(preds[k]['aadt']) for k in seg]
+            for n, k in enumerate(seg):
+                lo, hi = max(0, n - SMOOTH_SAMPLES), min(len(logs), n + SMOOTH_SAMPLES + 1)
+                w = sorted(logs[lo:hi])
+                out[k]['aadt'] = math.exp(w[len(w) // 2])
+            start = j
+    return out
+
+
+def flowmodel_year():
+    return 2024   # the year of the HPMS counts the model was trained on
 
 
 def _seg_i(chain, s):

@@ -159,7 +159,6 @@ function S.main_loads_us_data_on_fake_engine()
   rawset(_G, 'beamngEarth_api', nil)
 end
 
-<<<<<<< HEAD
 -- ------------------------------------------------------------------ 1 km chunks (stream.lua)
 local function localCor(pack)
   local corridor = require('hwTraffic/corridor')
@@ -375,7 +374,6 @@ function S.ramp_sections_in_the_data_are_cleaned_out()
   T.eq(r[2][3], 0, 'a ramp section between mainline sections takes its nearer neighbour')
   T.eq(r[1][3], 0, 'mainline kept'); T.eq(r[3][3], 2, 'mainline kept')
   T.eq(r[4][3], 3, 'a real drop with no mainline after it stays (the road ends or changes)')
-=======
 -- the road's semi share (DfT / WebTRIS / BASt / HPMS combination trucks) goes into the demand and the micro sim
 function S.semi_share_from_data()
   local usdata = require('hwTraffic/usdata')
@@ -387,7 +385,6 @@ function S.semi_share_from_data()
   T.eq(micro.new({ spec = { demand = { tier = 4 } } }, 1).truckShare, nil, 'no data: config truckShare is used')
   data.infos[1].semiPct = 80
   T.eq(usdata.demand({ data = data }, {}).truckShare, 0.4, 'capped at 40 %')
->>>>>>> origin/claude/project-thread-293vjv
 end
 
 return S

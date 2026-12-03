@@ -4,17 +4,18 @@
 -- Every chain carries data runs: [s0, s1, info], info = { res, src, year, dirAadt, grade, score, prof, ... }, so the
 -- debug window can say where the numbers on any metre of road come from and how good they are.
 -- Pure Lua: file reading is injected (M.init(reader)), so the offline tests run it too.
-local corridor = require('hwTraffic/corridor')
+local flowdefaults = require('hwTraffic/flowdefaults')
 
 local M = {}
 
 M.DIRS = { '/hwTraffic/us/', '/settings/hwTraffic/us/' }   -- later wins (the user folder overrides the mod)
-M.TIER = { detector = 1, aadt = 2, transfer = 3, default = 4 }
+M.TIER = { detector = 1, aadt = 2, transfer = 3, model = 3, default = 4 }
 M.RES_LABEL = { detector = 'hourly detector counts', aadt = 'AADT + typical profile',
-  transfer = 'AADT borrowed from a nearby road + profile', default = 'OSM default (lanes x typical volume)' }
+  transfer = 'AADT borrowed from a nearby road + profile', model = 'AADT predicted by the flow model + profile',
+  default = 'OSM default (lanes x typical volume)' }
 M.PROF_LABEL = { own = 'measured here', state = 'state TMAS group', national = 'national TMAS class', default = 'built-in typical' }
 -- mirror of tools/usdata/quality.py
-M.RES_POINTS = { detector = 50, aadt = 35, transfer = 20, default = 5 }
+M.RES_POINTS = { detector = 50, aadt = 35, transfer = 20, model = 15, default = 5 }
 M.PROF_POINTS = { own = 25, state = 20, national = 12, default = 5 }
 M.GRADE_COLOUR = { A = { 0.15, 0.85, 0.3 }, B = { 0.55, 0.9, 0.2 }, C = { 1, 0.85, 0.15 }, D = { 1, 0.5, 0.1 },
   E = { 0.95, 0.2, 0.2 } }
@@ -57,9 +58,9 @@ function M.infoFromDemand(cw, nowYear)
   local s, g = M.score(res, profKind, year, nowYear)
   local lanes = cw.cells and cw.cells.lanes[1] or 3
   local dirAadt = src.dirAadt or (src.aadt and src.aadt * (src.directionalSplit or 0.5))
-    or lanes * corridor.DEFAULT_AADT_PER_LANE[d.setting or 'urban'] * 0.5
+    or flowdefaults.twoWay(lanes, d.roadClass, d.setting) * 0.5
   return { res = res, profKind = profKind, year = year, score = s, grade = g, dirAadt = dirAadt,
-    src = d.provenance or (tier == 4 and 'OSM default: road graph lanes x typical volume' or ('data tier ' .. tier)),
+    src = d.provenance or (tier == 4 and 'no data: typical volume for its lanes (HPMS medians)' or ('data tier ' .. tier)),
     profSrc = profKind == 'default' and 'built-in typical profile' or nil, fromTier = true }
 end
 
@@ -334,7 +335,7 @@ end
 -- Demand for the macro model: the data at the upstream end (corridor.entryFlow reads tiers[tier]).
 function M.demand(spec, profiles)
   local info = M.infoAtData(spec.data, 0)
-  if not info then return { tier = 4, setting = 'urban', provenance = 'no data runs: OSM default' } end
+  if not info then return { tier = 4, provenance = 'no data runs: typical volume for its lanes' } end
   local tier = M.TIER[info.res] or 4
   local prof = info.profile or (info.prof and profiles[info.prof] and profiles[info.prof].profile) or nil
   local src = { dirAadt = info.dirAadt, profile = prof }

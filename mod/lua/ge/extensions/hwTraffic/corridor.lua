@@ -3,6 +3,7 @@
 -- pack (tools/build_corridor.py output, lat/lon) or, for testing on any map, from points in game coordinates.
 local geo = require('hwTraffic/geo')
 local config = require('hwTraffic/config')
+local flowdefaults = require('hwTraffic/flowdefaults')
 
 local M = {}
 
@@ -31,6 +32,8 @@ M.DEFAULT_AADT_PER_LANE = { urban = 40000, rural = 12500 }
 -- (TMAS, detectors) are already volume / AADT per day type and are used as they are.
 M.DAY_FACTOR = { weekday = 1.024, saturday = 0.988, sunday = 0.886 }
 local profSum = setmetatable({}, { __mode = 'k' })   -- profile table -> sum of its 24 shares
+-- Tier 4 in game now comes from flowdefaults (HPMS medians by lanes and setting) and worldflow on Earth;
+-- DEFAULT_AADT_PER_LANE is kept for packs and tools that still name it.
 
 local function clamp(x, a, b) if x < a then return a elseif x > b then return b end return x end
 
@@ -131,7 +134,7 @@ function M.entryFlow(cw, hour, dayType, forceTier)
   local aadt = src.aadt
   if not aadt then
     local lanes = cw.cells.lanes[1] or 3
-    aadt = lanes * M.DEFAULT_AADT_PER_LANE[d.setting or 'urban']
+    aadt = flowdefaults.twoWay(lanes, d.roadClass, d.setting)
   end
   -- AADT counts both directions on many sources; packs store one-direction AADT (dirAadt) when they know it
   local daily = src.dirAadt or aadt * (src.directionalSplit or 0.5)

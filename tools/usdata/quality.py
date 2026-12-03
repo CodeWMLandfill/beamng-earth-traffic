@@ -1,15 +1,17 @@
 """Data-quality score (0-100) and grade (A-E) for one piece of road. The game's debug window shows both, with the
 parts they come from. Keep in step with grade() in mod/lua/ge/extensions/hwTraffic/usdata.lua.
 
-  resolution  how the daily volume is known       hourly detector 50, AADT 35, AADT borrowed nearby 20, default 5
+  resolution  how the daily volume is known       hourly detector 50, AADT 35, AADT borrowed nearby 20,
+                                                    flow model 15, default 5
   profile     where the hour-by-hour shape is from  own detector 25, state TMAS group 20, national TMAS 12, default 5
   age         years between the data and the build  0-2: 25, 3-5: 15, 6-10: 8, older or unknown: 3
   grade       A >= 85, B >= 70, C >= 55, D >= 35, else E
 """
-RES_POINTS = {'detector': 50, 'aadt': 35, 'transfer': 20, 'default': 5}
+RES_POINTS = {'detector': 50, 'aadt': 35, 'transfer': 20, 'model': 15, 'default': 5}
 PROF_POINTS = {'own': 25, 'state': 20, 'national': 12, 'default': 5}
 RES_LABEL = {'detector': 'hourly detector counts', 'aadt': 'AADT + typical profile',
-             'transfer': 'AADT borrowed from a nearby road + profile', 'default': 'OSM default (lanes x typical volume)'}
+             'transfer': 'AADT borrowed from a nearby road + profile',
+             'model': 'AADT predicted by the flow model + profile', 'default': 'OSM default (lanes x typical volume)'}
 
 
 def age_points(year, now_year):
