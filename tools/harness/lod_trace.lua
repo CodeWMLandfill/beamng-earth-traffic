@@ -14,7 +14,7 @@
 --   double   two solid looks (no fade) at once for longer than DOUBLE_S
 --   flap     the look changed back within FLAP_S (A -> B -> A)
 local R = 450
-local DOUBLE_S = 0.15
+local DOUBLE_S = 0.8          -- a ghost stays solid under the look fading in for fade_s (0.5 s) by design
 local FLAP_S = 1.0
 local P = function(n) return package.loaded['hwTraffic/' .. n] end
 local fade, micro, near, pup = P('fade'), P('micro'), P('nearmodels'), P('puppets')
@@ -54,12 +54,37 @@ local function ghostsOf(levels)
   return g
 end
 
+local finish, measure
 local function keepWorst(ev)
   local w = T.worst[ev.kind] or {}
   T.worst[ev.kind] = w
   w[#w + 1] = ev
   table.sort(w, function(a, b) return (a.sev or 0) > (b.sev or 0) end)
-  if #w > 8 then w[#w] = nil end
+  if #w > 12 then w[#w] = nil end
+end
+
+-- per pair: count, how many moved more than 0.5 m / 2 m (offset against the model car), the largest
+T.jumps = {}
+finish = function(ev)
+  keepWorst(ev)
+  local j = T.jumps[ev.pair] or { n = 0, over05 = 0, over2 = 0, yaw10 = 0, max = 0 }
+  T.jumps[ev.pair] = j
+  j.n = j.n + 1
+  if ev.jump_m then
+    if ev.jump_m > 0.5 then j.over05 = j.over05 + 1 end
+    if ev.jump_m > 2 then j.over2 = j.over2 + 1 end
+    if (ev.yaw_deg or 0) > 10 then j.yaw10 = j.yaw10 + 1 end
+    if ev.jump_m > j.max then j.max = ev.jump_m end
+  end
+end
+measure = function(ev, p, st)
+  local j = math.sqrt((st.ox - p.ox) ^ 2 + (st.oy - p.oy) ^ 2)
+  ev.jump_m = math.floor(j * 100) / 100
+  ev.z_m = math.floor((st.oz - p.oz) * 100) / 100
+  local dy_ = math.abs((st.yaw - p.yaw + math.pi) % (2 * math.pi) - math.pi)
+  ev.yaw_deg = math.floor(math.deg(dy_) * 10) / 10
+  ev.sev = j + math.abs(ev.z_m) + dy_ * 5
+  finish(ev)
 end
 
 local lastClock = os.clock()
@@ -94,6 +119,11 @@ local function sample()
               st.myaw = mdx and math.atan2(mdx, mdy) or nil
             end
             local p = T.last[c]
+            if p and p.pend and k == p.k then
+              if st.ox and math.sqrt(st.ox ^ 2 + st.oy ^ 2) <= 50 then measure(p.pend.ev, p.pend, st)
+              elseif now - p.pend.t < 1.0 then st.pend = p.pend
+              else p.pend.ev.arrive = 'not within 1 s'; finish(p.pend.ev) end
+            end
             if p then
               if p.k ~= k then
                 T.n.change = T.n.change + 1
@@ -102,15 +132,17 @@ local function sample()
                 local ev = { kind = 'change', pair = key, t = now - T.t0, id = c.id, d = math.floor(d), v = math.floor((c.v or 0) * 3.6),
                   frameMs = math.floor(frameMs * 10) / 10, ghosts = st.g, alpha = a and math.floor(a * 100) / 100 }
                 if p.ox and st.ox then
-                  local j = math.sqrt((st.ox - p.ox) ^ 2 + (st.oy - p.oy) ^ 2)
-                  ev.jump_m = math.floor(j * 100) / 100
-                  ev.z_m = math.floor((st.oz - p.oz) * 100) / 100
-                  local dy_ = math.abs((st.yaw - p.yaw + math.pi) % (2 * math.pi) - math.pi)
-                  ev.yaw_deg = math.floor(math.deg(dy_) * 10) / 10
-                  ev.sev = j + math.abs(ev.z_m) + dy_ * 5
+                  -- a soft body read in the frame it is teleported from the parked pool still reports the pool
+                  -- spot (km away): measured once it has arrived (within TELE_S), like checkers._physical
+                  if k == 'R' and math.sqrt(st.ox ^ 2 + st.oy ^ 2) > 50 then
+                    st.pend = { ox = p.ox, oy = p.oy, oz = p.oz, yaw = p.yaw, ev = ev, t = now }
+                  else
+                    measure(ev, p, st)
+                  end
+                elseif not st.pend then
+                  finish(ev)
                 end
                 if frameMs > T.maxFrameAtChange then T.maxFrameAtChange = frameMs end
-                keepWorst(ev)
                 -- flap: back to what it was within FLAP_S
                 if p.prevK == k and p.changedT and now - p.changedT < FLAP_S then
                   T.n.flap = T.n.flap + 1
@@ -157,7 +189,7 @@ end
 
 rawset(_G, '__hwtLodSummary', function()
   local T_ = rawget(_G, '__hwtLod')
-  return { n = T_.n, pairs = T_.pairs, worst = T_.worst, err = T_.err, maxFrameAtChange = math.floor(T_.maxFrameAtChange),
+  return { n = T_.n, pairs = T_.pairs, jumps = T_.jumps, worst = T_.worst, err = T_.err, maxFrameAtChange = math.floor(T_.maxFrameAtChange),
     secs = math.floor(os.clock() - T_.t0) }
 end)
 return { installed = true }
