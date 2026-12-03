@@ -155,6 +155,10 @@ function M.release(car)
   if it then hide(it); M.byCar[car] = nil end
 end
 
+-- lamp colours (shared, never changed: world.drawSphere copies them; 0.8.1 made a table per lamp per frame)
+local LAMP_BRAKE, LAMP_TAIL, LAMP_AMBER, LAMP_HEAD = { 1, 0.05, 0.02, 1 }, { 0.6, 0.02, 0.02, 0.9 }, { 1, 0.55, 0.0, 1 },
+  { 1, 0.95, 0.8, 1 }
+
 -- Lamps drawn with the debug drawer (puppets and LOD 0 models): brake (decelerating > 1 m/s2), indicators while
 -- changing lane, head and tail lights at night. x, y, z = centre on the ground, dx, dy = direction of travel.
 function M.drawLights(car, x, y, z, dx, dy, len, width, tailZ, headZ, night, frameT)
@@ -164,20 +168,20 @@ function M.drawLights(car, x, y, z, dx, dy, len, width, tailZ, headZ, night, fra
   local h = z + tailZ + 0.06
   local braking = (car.acc or 0) < -1.0
   if braking or night then
-    local c = braking and { 1, 0.05, 0.02, 1 } or { 0.6, 0.02, 0.02, 0.9 }
+    local c = braking and LAMP_BRAKE or LAMP_TAIL
     world.drawSphere(bx + rx * half, by + ry * half, h, 0.09, c)
     world.drawSphere(bx - rx * half, by - ry * half, h, 0.09, c)
   end
   if car.lcT and ((frameT or 0) % 40) < 20 then
     local side = car.lcDir or 1
     local fx2, fy2 = x + dx * back, y + dy * back
-    local amber = { 1, 0.55, 0.0, 1 }
+    local amber = LAMP_AMBER
     world.drawSphere(bx + rx * half * side * 1.1, by + ry * half * side * 1.1, h, 0.08, amber)
     world.drawSphere(fx2 + rx * half * side * 1.1, fy2 + ry * half * side * 1.1, z + headZ + 0.06, 0.08, amber)
   end
   if night then
     local fx2, fy2 = x + dx * back, y + dy * back
-    local wc = { 1, 0.95, 0.8, 1 }
+    local wc = LAMP_HEAD
     world.drawSphere(fx2 + rx * half, fy2 + ry * half, z + headZ + 0.06, 0.1, wc)
     world.drawSphere(fx2 - rx * half, fy2 - ry * half, z + headZ + 0.06, 0.1, wc)
   end
