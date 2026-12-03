@@ -8,6 +8,7 @@ local function setup()
   local E = require('engine_stub')
   local config = require('hwTraffic/config')
   config.t.autoLoad = false
+  config.t.worldTraffic = false     -- the takeover path (E.spawnTraffic); test_worldtraffic covers the game traffic
   local main = require('hwTraffic/main')
   main.onExtensionLoaded()
   E.player = E.newVehicle(vec3(1.8, 0, 0.5), vec3(0, 1, 0), 27)
