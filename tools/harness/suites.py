@@ -955,3 +955,18 @@ SUITES['world-traffic'] = {
     'earth': True,
     'steps': earth_start(**I405_BUSY_US) + [{'do': 'config', **_PLAYER}] + _WARM + world_steps(),
 }
+
+
+# Stall at midday (long-i405 2026-12-03: the queue round the player stood for 18 minutes at 12:30, not a pause). The
+# same start, drive 2 min, then the stall probe every 15 s for 4 min (cars ahead per lane, blocks, macro cells).
+_STALL = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'stall_probe.lua'), encoding='utf-8').read()
+SUITES['stall-i405'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=12.5)) + [{'do': 'config', **_PLAYER}] + _WARM + [
+        {'do': 'lua', 'code': _STALL, 'timeout': 30, 'save': 'stall_start'},
+        {'do': 'freeze', 'on': False}, {'do': 'perf', 'on': True}, {'mark': 'drive'},
+        {'do': 'autopilot', 'on': True, 'speed_kmh': 105, 'launch': True}]
+    + [s for k in range(24) for s in ({'sleep': 15}, {'do': 'lua', 'code': _STALL, 'timeout': 30, 'save': f'stall_{k:02d}'},
+                                       {'do': 'lua', 'code': _HOP, 'timeout': 30, 'save': f'hop_stall_{k:02d}'})]
+    + [{'do': 'autopilot', 'on': False}, {'mark': 'end'}, {'do': 'perf', 'on': False}],
+}
