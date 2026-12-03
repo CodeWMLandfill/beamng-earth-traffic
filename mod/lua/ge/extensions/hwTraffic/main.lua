@@ -26,6 +26,7 @@ local fleet = require('hwTraffic/fleet')
 local pausetab = require('hwTraffic/pausetab')
 local stream = require('hwTraffic/stream')
 local navgap = require('hwTraffic/navgap')
+local worldtraffic = require('hwTraffic/worldtraffic')
 
 local M = {}
 M.dependencies = { 'ui_imgui' }
@@ -510,6 +511,31 @@ local function stepGround(now)
   end
 end
 
+-- ------------------------------------------------------------------ the game's traffic off the highways
+-- worldtraffic.lua: on with config.t.worldTraffic and our own pool (without it the mod takes the game's cars over)
+local function worldOn() return config.t.worldTraffic and config.t.ownPool end
+local function stepWorld(now)
+  if not worldOn() then
+    if worldtraffic.state ~= 'idle' then worldtraffic.stop(S.W) end
+    return
+  end
+  if now - (S.worldT or -1) < 0.2 then return end
+  S.worldT = now
+  local T = S.T
+  local nReal = 0
+  for _ in pairs(T.real) do nReal = nReal + 1 end
+  local pv = world.playerVehicle()
+  worldtraffic.update({
+    W = S.W, cor = S.W and S.cor or nil, onHighway = S.onCorridor,
+    ourNeed = S.onCorridor and math.max(nReal, T.nWant or 0) or nReal,
+    ownVid = function(id) return real.byVid[id] ~= nil or real.byTrailer[id] ~= nil end,
+    playerVid = pv and pv:getID() or nil,
+    cam = world.camera(),
+    -- start once a level and the player's car are there (on Earth: once the world is ready)
+    canStart = pv ~= nil and (world.earth() == nil or world.earthReady()),
+  })
+end
+
 -- ------------------------------------------------------------------ the frame
 local function stepTiers(cam, now)
   local T = S.T
@@ -521,6 +547,13 @@ local function stepTiers(cam, now)
       dy = S.playerDy, onCorridor = true, lat = S.playerMotion.lat, vs = S.playerMotion.vs, vl = S.playerMotion.vl,
       omega = S.playerMotion.omega, omegaT = S.playerMotion.omegaT, headSign = S.playerMotion.headSign } or nil }
   if not real.taken then ctx.freeSlots = 0 end
+  -- the physics budget shared with the game's traffic off the highways (worldtraffic.lua)
+  if worldOn() then
+    local nReal = 0
+    for _ in pairs(T.real) do nReal = nReal + 1 end
+    ctx.slotCap = worldtraffic.ourCap(config.v, worldtraffic.active)
+    ctx.freeSlots = math.min(ctx.freeSlots, math.max(0, ctx.slotCap - nReal))
+  end
   tiers.update(T, ctx)
   for _, c in ipairs(T.demote) do
     if c.vid then fade.vehicleDone(c.vid); real.unbind(c) end
@@ -762,7 +795,8 @@ function M.onUpdate(dtReal, dtSim, dtRaw)
   tryAutoLoad()
   diag.run('usdata', followUS, t)
   if S.W and config.t.ownPool then diag.run('fleet', fleet.update, t) end
-  if S.W and config.t.autoTakeover and not real.gameTaken and S.onCorridor then
+  diag.run('worldtraffic', stepWorld, t)
+  if S.W and config.t.autoTakeover and not worldOn() and not real.gameTaken and S.onCorridor then
     local gt = rawget(_G, 'gameplay_traffic')
     if gt and gt.getTrafficList and #(gt.getTrafficList() or {}) > 0 then real.takeover() end
   end
@@ -807,6 +841,7 @@ function M.onAiReport(vid, tag, mode) if probes then probes.onAiReport(vid, tag,
 
 local function teardown()
   pcall(capture.cancel)
+  pcall(worldtraffic.stop, S.W)
   pcall(M.releaseTraffic)
   pcall(fleet.reset)
   pcall(puppets.clear)
@@ -900,6 +935,9 @@ local UI_SETTINGS = {
   nearRange_m = { 'v', 'nearRange_m', 'num', 60, 300 },
   ownPool = { 't', 'ownPool', 'bool' },
   autoTakeover = { 't', 'autoTakeover', 'bool' },
+  worldTraffic = { 't', 'worldTraffic', 'bool' },
+  worldMax = { 'v', 'worldMax', 'int', 0, 10 },
+  worldNearHighway = { 'v', 'worldNearHighway', 'int', 0, 10 },
 }
 function M.uiState()
   local kinds = {}
@@ -946,6 +984,7 @@ function M.uiState()
     match = { matched = st.matched, sameBody = st.sameBody, noMatch = st.noMatch, forcedMismatch = st.forcedMismatch,
       avgCost = st.matched > 0 and st.matchCost / st.matched or 0, couple = st.couple },
     pauseTab = pausetab.lastErr,
+    world = worldtraffic.summary(),
   }
 end
 

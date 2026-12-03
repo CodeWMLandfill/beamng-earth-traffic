@@ -151,6 +151,7 @@ end
 --   lists = { [cwId] = { cars = {...} } },         -- micro states
 --   posOf = function(car, cwId) -> x, y, z, dx, dy  -- render pose
 --   freeSlots = number of real vehicles the engine can bind now (incl. standby)
+--   slotCap = at most this many real cars (the physics budget shared with the game's traffic; nil = realSlots)
 -- }
 -- The safety bubble: a model car in the player's lane or the next one, within bubbleAhead_m / bubbleBehind_m plus
 -- the closing speed x bubbleTime_s (bumper to bumper). Such a car must be real, or the player can hit a puppet.
@@ -257,6 +258,8 @@ function M.update(T, ctx)
   table.sort(cands, function(a, b) return key(a) < key(b) end)
   local want = {}
   local nWant = 0
+  -- ctx.slotCap: the soft bodies the physics budget leaves us (the game's traffic shares it, worldtraffic.lua)
+  local slotCap = math.min(v.realSlots, ctx.slotCap or v.realSlots)
   -- a gap in the game's road graph just ahead (navgap.lua): the game AI cannot drive there, the model can
   local gapNear = ctx.gapNear or function() return nil end
   local blocked = {}
@@ -264,8 +267,9 @@ function M.update(T, ctx)
     if gapNear(c, v.gapAhead_m) then blocked[c] = true end
   end
   for _, c in ipairs(cands) do
-    if (c.bubble or key(c) < T.horizon) and nWant < v.realSlots and not blocked[c] then nWant = nWant + 1; want[c] = nWant end
+    if (c.bubble or key(c) < T.horizon) and nWant < slotCap and not blocked[c] then nWant = nWant + 1; want[c] = nWant end
   end
+  T.nWant = nWant
   -- 2) demotions: real cars no longer wanted (min residency, out of the bubble, and at a hidden moment unless far
   -- in reach time), or cars that left the carriageway
   local nReal = 0

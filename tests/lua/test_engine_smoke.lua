@@ -8,6 +8,7 @@ function S.main_runs_on_fake_engine()
   local config = require('hwTraffic/config')
   local diag = require('hwTraffic/diag')
   config.t.autoLoad = false
+  config.t.worldTraffic = false     -- this test takes the game's traffic over (test_worldtraffic: the other way)
   local main = require('hwTraffic/main')
   local real = require('hwTraffic/real')
   local puppets = require('hwTraffic/puppets')

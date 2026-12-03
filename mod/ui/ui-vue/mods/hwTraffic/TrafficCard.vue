@@ -15,6 +15,15 @@
         <p>{{ state.status }}</p>
         <p v-if="state.onCorridor">Around you: {{ state.cars.real || 0 }} LOD Soft Body, {{ state.cars.puppets || 0 }} LOD 1</p>
         <p class="hw-note">LOD Soft Body: physics cars. LOD 1: moving models. LOD 2: far cars and lights. LOD 3: simulated, not drawn.</p>
+        <BngCardHeading>Other roads</BngCardHeading>
+        <BngSwitch :modelValue="!!state.values.worldTraffic" @update:modelValue="v => set('worldTraffic', v)">
+          Game traffic off the highways {{ state.values.worldTraffic ? "on" : "off" }}
+        </BngSwitch>
+        <p class="hw-note">
+          The game's own traffic drives every road that is not a highway. Its cars that reach a highway are moved
+          elsewhere when you can't see them.
+        </p>
+        <p v-if="worldLine">{{ worldLine }}</p>
         <BngCardHeading>Traffic pool</BngCardHeading>
         <p>{{ poolLine }}</p>
         <table class="hw-table" v-if="state.pool.kinds.length">
@@ -41,6 +50,14 @@ import { useTraffic, KIND_LABEL } from "./useTraffic.js"
 
 const { state, loaded, set } = useTraffic()
 const label = n => KIND_LABEL[n] || n
+const worldLine = computed(() => {
+  const w = state.value && state.value.world
+  if (!w || !state.value.values.worldTraffic) return ""
+  if (w.state === "failed") return `Could not start the game traffic${w.err ? `: ${w.err}` : ""}.`
+  if (w.state === "starting") return "Starting the game traffic..."
+  if (w.state !== "on") return "Starts once you are in a level."
+  return `${w.active} of ${w.total} game traffic cars active` + (w.target != null ? ` (share ${w.target})` : "") + "."
+})
 const poolLine = computed(() => {
   const p = state.value && state.value.pool
   if (!p) return ""

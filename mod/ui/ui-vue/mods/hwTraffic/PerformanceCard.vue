@@ -33,7 +33,15 @@
       <BngSlider :min="1" :max="10" :step="1" :modelValue="v.realSlots" @update:modelValue="x => (last['realSlots'] = x)" @change="x => set('realSlots', num(x, 'realSlots'))" />
       <label>Cars kept ready for an instant swap: {{ v.standby }}</label>
       <BngSlider :min="0" :max="4" :step="1" :modelValue="v.standby" @update:modelValue="x => (last['standby'] = x)" @change="x => set('standby', num(x, 'standby'))" />
-      <label>Pool size: {{ v.poolSize }} vehicles</label>
+      <label>Game traffic cars on other roads: {{ v.worldMax }}</label>
+      <BngSlider :min="0" :max="10" :step="1" :modelValue="v.worldMax" @update:modelValue="x => (last['worldMax'] = x)" @change="x => set('worldMax', num(x, 'worldMax'))" />
+      <label>... while you are on a highway: {{ v.worldNearHighway }}</label>
+      <BngSlider :min="0" :max="10" :step="1" :modelValue="v.worldNearHighway" @update:modelValue="x => (last['worldNearHighway'] = x)"
+        @change="x => set('worldNearHighway', num(x, 'worldNearHighway'))" />
+      <p class="hw-note">
+        Highway soft bodies and the game's traffic share 10 physics cars. On a highway the highway traffic comes first.
+      </p>
+
       <BngSlider :min="11" :max="40" :step="1" :modelValue="v.poolSize" @update:modelValue="x => (last['poolSize'] = x)"
         @change="x => set('poolSize', num(x, 'poolSize'))" />
       <p class="hw-note">
