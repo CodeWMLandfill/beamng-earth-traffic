@@ -369,7 +369,11 @@ def ai_moves(tele):
         moving = [l for l in s if l.get('state') == 'parked' and tele.ready(l['t'])
                   and AI_MOVE_MS < (l.get('speed') or 0) <= MAX_PHYSICAL_MS]
         for a, b in zip(moving, moving[1:]):
-            if vid not in seen and b['t'] - a['t'] <= 2.5:
+            # 2026-12-03 (i405-reload): a switched-off car keeps reporting its last velocity (21 m/s for 15 s at one
+            # spot); only a car whose position changes is moving
+            moved = (a.get('x') is None or b.get('x') is None
+                     or math.hypot(b['x'] - a['x'], (b.get('y') or 0) - (a.get('y') or 0)) > 1.0)
+            if vid not in seen and b['t'] - a['t'] <= 2.5 and moved:
                 seen.add(vid)
                 events.append({'t': a['t'], 'vid': vid, 'speed': b['speed'], 'model': a.get('model'),
                                'severity': b['speed']})

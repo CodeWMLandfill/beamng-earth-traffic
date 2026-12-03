@@ -209,8 +209,14 @@ class Checkers(unittest.TestCase):
                                {'k': 'pk', 't': 6.0, 'vid': 4, 'state': 'parked', 'speed': 0.0},
                                # placing a pool car: one non-physical reading, then still
                                {'k': 'pk', 't': 5.0, 'vid': 5, 'state': 'parked', 'speed': 102200.0},
-                               {'k': 'pk', 't': 6.0, 'vid': 5, 'state': 'parked', 'speed': 0.0}]
-        self.assertEqual(checkers.run_all(lines)['metrics']['parked_cars_moving']['value'], 1)
+                               {'k': 'pk', 't': 6.0, 'vid': 5, 'state': 'parked', 'speed': 0.0},
+                               # switched off: the last velocity stays, the car does not move (i405-reload 2026-12-03)
+                               {'k': 'pk', 't': 5.0, 'vid': 6, 'state': 'parked', 'speed': 21.4, 'x': 10, 'y': 5},
+                               {'k': 'pk', 't': 6.0, 'vid': 6, 'state': 'parked', 'speed': 21.4, 'x': 10, 'y': 5},
+                               # moving: counted
+                               {'k': 'pk', 't': 5.0, 'vid': 7, 'state': 'parked', 'speed': 9.0, 'x': 10, 'y': 5},
+                               {'k': 'pk', 't': 6.0, 'vid': 7, 'state': 'parked', 'speed': 9.0, 'x': 19, 'y': 5}]
+        self.assertEqual(checkers.run_all(lines)['metrics']['parked_cars_moving']['value'], 2)
 
     def test_validity(self):
         v = checkers.run_all(hb_lines(0, 100, fps=15))['validity']
