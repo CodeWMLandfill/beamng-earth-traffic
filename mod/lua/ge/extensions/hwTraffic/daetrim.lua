@@ -100,9 +100,19 @@ local function numbers(s)
 end
 
 -- start and end of <tag ...> ... </tag> (no nesting of the same tag) from position i
+-- 2026-12-03 (profiled on a 31 MB game model): a pattern find for '<tag[%s>/]' took 85 ms over the file; a plain find
+-- of '<tag' and a look at the next character takes well under 1 ms
 local function block(xml, tag, i)
-  local s, e = xml:find('<' .. tag .. '[%s>/]', i)
-  if not s then return nil end
+  local open = '<' .. tag
+  local s = i
+  while true do
+    s = xml:find(open, s, true)
+    if not s then return nil end
+    local c = xml:sub(s + #open, s + #open)
+    if c == '>' or c == '/' or c == ' ' or c == '\t' or c == '\n' or c == '\r' then break end
+    s = s + 1
+  end
+  local e = s + #open
   local close = xml:find('</' .. tag .. '>', e, true)
   if not close then return nil end
   return s, close + #tag + 2
@@ -225,11 +235,35 @@ local function fileMatrix(ix)
 end
 
 -- Prefix every id and every local reference (#id) inside a copied geometry, so two files' ids cannot clash.
-local function prefixIds(text, p)
-  text = text:gsub('(%sid%s*=%s*")', '%1' .. p)
-  text = text:gsub('(%ssource%s*=%s*"#)', '%1' .. p)
-  return text
+-- 2026-12-03 (profiled): the two gsubs with a pattern led by %s took 650 ms on one 31 MB model (54 ms on its biggest
+-- geometry). The game's files write ' id="' and ' source="#' with one space; those are prefixed with plain finds. A
+-- geometry spelt any other way (tab, newline, spaces round '=') takes the old patterns.
+local function insertAfter(text, needle, add)
+  local out, i = {}, 1
+  while true do
+    local _, e = text:find(needle, i, true)
+    if not e then break end
+    out[#out + 1] = text:sub(i, e)
+    out[#out + 1] = add
+    i = e + 1
+  end
+  if i == 1 then return text end
+  out[#out + 1] = text:sub(i)
+  return table.concat(out)
 end
+
+local ODD = { '\tid', '\nid', '\rid', 'id =', 'id= ', '\tsource', '\nsource', '\rsource', 'source =', 'source= ' }
+local function prefixIds(text, p)
+  for _, o in ipairs(ODD) do
+    if text:find(o, 1, true) then
+      text = text:gsub('(%sid%s*=%s*")', '%1' .. p)
+      text = text:gsub('(%ssource%s*=%s*"#)', '%1' .. p)
+      return text
+    end
+  end
+  return insertAfter(insertAfter(text, ' id="', p), ' source="#', p)
+end
+M.prefixIds = prefixIds
 
 -- The final matrix of a part: flexbody placement x file units x the node's own transform.
 function M.partMatrix(ix, nd, flex)
