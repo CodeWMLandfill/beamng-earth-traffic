@@ -469,6 +469,19 @@ function M.prime(veh, speed)
     tg.swapBrakeRelease and 'true' or 'false'))
 end
 
+-- The road's heading with its pitch at a car of length len centred at (x, y) on height g: the ground (short rays round
+-- g) at both ends. Returns the unit direction and the height under the middle from the two ends (nil without both).
+function M.roadDir(cw, x, y, g, dx, dy, len)
+  local h = (len or 4.6) / 2
+  local zf = ground.probe(x + dx * h, y + dy * h, g, 1.5, 1.5)
+  local zb = ground.probe(x - dx * h, y - dy * h, g, 1.5, 1.5)
+  if zf and zb then
+    local k = (zf - zb) / (2 * h)
+    if math.abs(k) < 0.15 then return vec3(dx, dy, k):normalized(), (zf + zb) / 2 end
+  end
+  return vec3(dx, dy, 0):normalized(), nil
+end
+
 function M.finishBind(e)
   local car, cw = e.pendingCar, e.cw
   e.pendingCar = nil
@@ -503,7 +516,9 @@ function M.finishBind(e)
   local zp = cw and ground.at(cw, car.s - car.len / 2)
   local g = zp and (ground.probe(x, y, zp, 1.5, 1.5) or zp) or world.groundZ(x, y, z + 2) or z
   -- the height the model car was just drawn at (puppets.lua, ground.carZ), so the swap does not jump
-  if car.zSmooth and car.zSmoothT and now() - car.zSmoothT < 0.5 and math.abs(car.zSmooth - g) < 1.5 and not withTrailer then
+  -- (never lower than the road under it: on a grade an older smoothed height put the axles under the road)
+  if car.zSmooth and car.zSmoothT and now() - car.zSmoothT < 0.5 and math.abs(car.zSmooth - g) < 1.5 and not withTrailer
+    and car.zSmooth >= g then
     g = car.zSmooth
   end
   -- clear space: never teleport into another real car or the player
@@ -521,7 +536,10 @@ function M.finishBind(e)
     return false, 'blocked'
   end
   e.aiOff = nil
-  local dir = vec3(dx, dy, 0):normalized()
+  -- 0.9.3 (owner: "Soft body spawn ins up hill often spawn in the ground", I-40): set down pitched to the road (the
+  -- ground at both ends of the car), not level: level on a 6 % grade buried the uphill axle ~15 cm
+  local dir, zMid = M.roadDir(cw, x, y, g, dx, dy, withTrailer and e.tractorLen or car.len)
+  if zMid then g = math.max(g, zMid) end
   local speed = car.v
   local ok, err = pcall(M.teleVel, veh, vec3(x, y, g), dir, speed, M.clearOf(e, veh))
   if ok and withTrailer then
@@ -543,7 +561,8 @@ function M.finishBind(e)
         local zk = g + M.clearOf(e, veh) + fw.up - kp.up + M.HITCH_LIFT_M
         if math.abs(zk - (zr + clr)) < 1.0 then zr, clr = zk, 0 end
       end
-      ok, err = pcall(M.teleVel, tr, vec3(rx, ry, zr), vec3(rdx, rdy, 0):normalized(), speed, clr)
+      local rdir = M.roadDir(cw, rx, ry, zr, rdx, rdy, e.trailer.len)
+      ok, err = pcall(M.teleVel, tr, vec3(rx, ry, zr), rdir, speed, clr)
       couple(e, true)
     end
   end

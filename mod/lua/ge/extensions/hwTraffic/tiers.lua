@@ -40,7 +40,7 @@ function M.playerMotion(p, pc, pm)
   pm = pm or {}
   pm.s = pc.s - pc.len / 2
   pm.len, pm.width, pm.lane = pc.len, pc.width or 1.9, pc.lane or 0
-  pm.shoulder = pc.shoulder
+  pm.shoulder, pm.offRoad = pc.shoulder, pc.offRoad
   pm.lat = p.lat or pc.lat or 0
   pm.vs = p.vs or pc.v or 0
   pm.vl = p.vl or 0
@@ -149,6 +149,7 @@ function M.inBubble(c, pm)
   local v = config.v
   local near = abs((c.lane or 0) - (pm.lane or 0)) <= 1
   -- on the shoulder (micro.pin): only a car the player is about to touch sideways, now or within a second
+  if pm.offRoad then return false end      -- beside the road or crossing over it (main.locatePlayer): no soft bodies
   if pm.shoulder then
     local clear = (c.width or 1.9) / 2 + pm.width / 2 + v.shoulderClear_m
     near = c.lat and (abs(c.lat - pm.lat) < clear or (pm.lat1 and abs(c.lat - (pm.lat + pm.lat1)) < clear)) or false

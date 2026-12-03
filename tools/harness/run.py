@@ -407,7 +407,9 @@ def run_suite(cfg, suite_name, asked=False, attach=False, keep_game=False, basel
         r.mb = Mailbox(hdir, run_id)
         hb = r.mb.wait_heartbeat(timeout=60)
         meta.update({'version': hb.get('version'), 'harness_sha': hb.get('sha')})
-        if hb.get('sha') and hb.get('sha') != meta['sha']:
+        if skip_install:      # a batch: the code is what the first suite installed
+            meta['sha'] = hb.get('sha') or meta['sha']
+        if hb.get('sha') and hb.get('sha') != meta['sha'] and not skip_install:
             raise HarnessError(f'the game runs {hb.get("sha")}, not the installed {meta["sha"]} (stale code)')
         for i, st in enumerate(suite['steps']):
             r.step(i, st)

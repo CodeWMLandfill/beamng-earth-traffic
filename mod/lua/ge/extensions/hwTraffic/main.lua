@@ -335,6 +335,7 @@ local function locatePlayer()
   end
   local v = config.v
   local cur, curS, curLat, curHalf
+  local near, nearS, nearLat
   for _, id in ipairs(S.cor.order) do
     local cw = S.cor.cways[id]
     local hint = (id == S.playerCw and S.player and S.player.s - S.player.len / 2) or nil
@@ -347,6 +348,7 @@ local function locatePlayer()
       local mine = id == S.playerCw
       if mine then cur, curS, curLat, curHalf = id, s, lat, half end
       local score = math.abs(lat) - (mine and v.stickLat_m or 0)
+      if not nearLat or math.abs(lat) < math.abs(nearLat) then near, nearS, nearLat = id, s, lat end
       if math.abs(lat) < half and (mine or along > 0.3) and (not bestScore or score < bestScore) then
         best, bestScore, bestS, bestLat = id, score, s, lat
       end
@@ -357,6 +359,16 @@ local function locatePlayer()
     S.onCorridorT = now
   elseif cur and now - (S.onCorridorT or -math.huge) < v.offCorridorGrace_s and math.abs(curLat) < curHalf + 15 then
     best, bestS, bestLat = cur, curS, curLat                   -- briefly off the lanes (spin, shoulder): keep it
+  end
+  -- 0.9.3 (owner: "When I'm getting on an on ramp, or near a highway but not on it, I can't see any traffic", and
+  -- traffic popping in while driving in an area): beside the road within besideRange_m (a ramp, a frontage road, the
+  -- shoulder of lanes the data lacks) the player stays with the nearest carriageway, outside its lanes (micro.pin
+  -- shoulder: in no lane, no bubble unless something is right beside him). The traffic keeps being drawn near him and
+  -- the corridor is not thrown away and reloaded 8 s later.
+  S.beside = nil
+  if not best and near and math.abs(nearLat) < v.besideRange_m then
+    best, bestS, bestLat = near, nearS, nearLat
+    S.beside = true
   end
   if not best then
     S.onCorridor = false
@@ -378,6 +390,7 @@ local function locatePlayer()
   local _, _, _, dx2, dy2 = geo.sample(cw.line, bestS + 20, 0)
   local kappa = motion.wrap(math.atan2(dy2, dx2) - math.atan2(dy, dx)) / 20
   local vs, vl, om, omT = motion.roadFrame(S.motion, dx, dy, kappa)
+  S.player.offRoad = S.beside   -- beside the road (or crossing over it): in no lane, whatever the offset (micro.pin)
   micro.pin(S.W.mic[best], S.player, bestS + S.player.len / 2, bestLat, vs, 0)
   S.onCorridor = true
   S.playerX, S.playerY, S.playerDx, S.playerDy = c.x, c.y, dir.x, dir.y

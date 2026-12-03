@@ -680,7 +680,7 @@ function M.pin(ms, d, s, lat, vAlong, acc)
   -- of it (about 10 soft-body swaps a second). A shoulder car is now kept out of the lanes (sortLanes): nobody follows
   -- it, nothing is pushed, and the bubble takes only cars it really comes near (tiers.inBubble).
   local off = lane < 0 and not rampZone(ms.cw, s)
-  d.shoulder = (off and u < -0.5 - M.SHOULDER_U) or (lane >= n and u > n - 0.5 + M.SHOULDER_U) or nil
+  d.shoulder = d.offRoad or (off and u < -0.5 - M.SHOULDER_U) or (lane >= n and u > n - 0.5 + M.SHOULDER_U) or nil
   if lane < 0 then lane = off and 0 or -1 end
   if lane >= n then lane = n - 1 end
   d.lane = lane
