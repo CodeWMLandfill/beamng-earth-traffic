@@ -817,3 +817,86 @@ def first_load_steps(old=False):
 
 SUITES['first-load'] = {'earth': True, 'steps': first_load_steps()}
 SUITES['first-load-old'] = {'earth': True, 'steps': first_load_steps(old=True)}
+
+
+# Owner 2026-12-03 approved bug classes for the afternoon hunt: the player and the game doing awkward things in the
+# middle of a drive. After each event, hop samples (hop_probe.lua: drawn counts, pool states, Lua errors per module,
+# heap). A bug shows as errors > 0, a pool state stuck ('lost', fewer bound than before for good), soft 0 / lod0 0
+# for the rest of the drive, a heap that keeps growing, or stale cars (> 5 km).
+_CHAOS = {
+    'reset': "local v = be:getPlayerVehicle(0); v:queueLuaCommand('obj:requestReset(RESET_PHYSICS)'); return true",
+    'pause_on': "simTimeAuthority.pause(true); return true",
+    'pause_off': "simTimeAuthority.pause(false); return true",
+    'slow_on': "simTimeAuthority.set(0.25); return true",
+    'slow_off': "simTimeAuthority.set(1); return true",
+    # a 1.5 s stall in GE Lua (a hitch as from a big load)
+    'hitch': "local t = os.clock(); while os.clock() - t < 1.5 do end; return true",
+    # the game's own traffic spawned while ours runs (the mod's takeover adopts them into our pool: expected). The
+    # step records the counts; the cars are deleted by id afterwards, which also exercises real.vehicleDestroyed
+    'game_traffic': "rawset(_G, '__hwtObjs0', be:getObjectCount()); if gameplay_traffic and gameplay_traffic.setupTraffic "
+                    "then gameplay_traffic.setupTraffic(4) return { objs = be:getObjectCount() } end return false",
+    'game_traffic_off': "local real = package.loaded['hwTraffic/real']; local n, gt = 0, {}; "
+                        "if gameplay_traffic and gameplay_traffic.getTrafficList then "
+                        "for _, id in ipairs(gameplay_traffic.getTrafficList() or {}) do gt[id] = true end end "
+                        "local fleet = package.loaded['hwTraffic/fleet']; local ours = {}; "
+                        "for _, it in ipairs(fleet and fleet.items or {}) do if it.vid then ours[it.vid] = true end "
+                        "if it.trailerVid then ours[it.trailerVid] = true end end "
+                        "for _, e in ipairs(real and real.pool or {}) do if not ours[e.vid] then gt[e.vid] = true end end "
+                        "local me = be:getPlayerVehicleID(0); for id in pairs(gt) do local o = be:getObjectByID(id); "
+                        "if o and id ~= me then o:delete(); n = n + 1 end end "
+                        "return { deleted = n, objs0 = rawget(_G, '__hwtObjs0'), objs = be:getObjectCount() }",
+    # switch to another car beside the road and back (the old one held by its brakes meanwhile)
+    'switch': "local p = be:getPlayerVehicle(0); local pos, d = p:getPosition(), p:getDirectionVector(); "
+              "rawset(_G, '__hwtOld', p:getId()); local side = vec3(d.y, -d.x, 0):normalized() * 6; "
+              "local v = core_vehicles.spawnNewVehicle('pickup', { pos = pos + side + vec3(0, 0, 0.5), "
+              "rot = quatFromDir(vec3(d.x, d.y, 0)), autoEnterVehicle = true }); "
+              "rawset(_G, '__hwtNew', v and v:getId()); return rawget(_G, '__hwtNew') or false",
+    'switch_back': "local o = be:getObjectByID(rawget(_G, '__hwtOld') or -1); if o then be:enterVehicle(0, o) end; "
+                   "local n = be:getObjectByID(rawget(_G, '__hwtNew') or -1); if n then n:delete() end; return o ~= nil",
+    # free camera 2 km up the road, then back to the camera it was
+    'freecam': "rawset(_G, '__hwtCam', core_camera.getActiveCamName(0)); core_camera.setByName(0, 'free'); "
+               "local p = be:getPlayerVehicle(0):getPosition(); "
+               "core_camera.setPosition(0, p + vec3(1400, 1400, 60)); return rawget(_G, '__hwtCam') or true",
+    'freecam_off': "core_camera.setByName(0, rawget(_G, '__hwtCam') or 'orbit'); return true",
+    # autopilot.stop only lets go of the inputs: hold the car where it is (and let go again before driving on)
+    'park': "be:getPlayerVehicle(0):queueLuaCommand(\"input.event('brake', 1, 2) input.event('parkingbrake', 1, 2)\"); "
+            "return true",
+    'unpark': "be:getPlayerVehicle(0):queueLuaCommand(\"input.event('brake', 0, 2) input.event('parkingbrake', 0, 2)\"); "
+              "return true",
+}
+
+
+def chaos(event, tag, n=5, every=3, code=None):
+    # a sample at once (a hitch or a reset shows in the first second), then n every `every` s
+    return [{'mark': tag}, {'do': 'lua', 'code': code or _CHAOS[event], 'timeout': 30, 'save': f'ev_{tag}'},
+            {'do': 'lua', 'code': _HOP, 'timeout': 30, 'save': f'hop_{tag}_now'}] + hop_samples(tag, n, every)
+
+
+def chaos_steps():
+    steps = [{'do': 'lua', 'code': _HOP, 'timeout': 30, 'save': 'hop_base'},
+             {'do': 'freeze', 'on': False}, {'do': 'perf', 'on': True}, {'mark': 'drive'},
+             {'do': 'autopilot', 'on': True, 'speed_kmh': 105, 'launch': True},
+             {'sleep': 20}]
+    steps += hop_samples('drive', 3, 5)
+    steps += chaos('reset', 'reset')
+    steps += chaos('pause_on', 'pause', n=3) + chaos('pause_off', 'unpause')
+    steps += chaos('slow_on', 'slow', n=4, every=6) + chaos('slow_off', 'fast')
+    steps += chaos('hitch', 'hitch', n=3)
+    steps += chaos('game_traffic', 'gametraffic', n=6, every=5) + chaos('game_traffic_off', 'gametraffic_off', n=3)
+    # the shoulder: the autopilot follows the car ahead in a lane and would never reach 230
+    steps += [{'do': 'autopilot', 'on': True, 'speed_kmh': 230, 'launch': False, 'shoulder': 'right'}]
+    steps += hop_samples('fast230', 8, 5)
+    steps += [{'do': 'autopilot', 'on': True, 'speed_kmh': 105, 'launch': False}] + hop_samples('back105', 4, 5)
+    steps += [{'do': 'autopilot', 'on': False}] + chaos('park', 'parked_in_lane', n=6, every=5)
+    steps += chaos('switch', 'switch', n=5, every=4) + chaos('switch_back', 'switch_back', n=5, every=4)
+    steps += chaos('freecam', 'freecam', n=5) + chaos('freecam_off', 'freecam_off', n=4)
+    steps += [{'do': 'lua', 'code': _CHAOS['unpark'], 'timeout': 30},
+              {'do': 'autopilot', 'on': True, 'speed_kmh': 105, 'launch': False}] + hop_samples('end', 6, 5)
+    return steps + [{'do': 'autopilot', 'on': False}, {'mark': 'end'}, {'do': 'perf', 'on': False}]
+
+
+# last in a batch: a step that fails half way can leave the game paused, slowed or in the free camera
+SUITES['chaos-i405'] = {
+    'earth': True,
+    'steps': earth_start(**I405_BUSY_US) + [{'do': 'config', **_PLAYER}] + _WARM + chaos_steps(),
+}

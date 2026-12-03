@@ -43,4 +43,26 @@ for _, e in ipairs(real and real.pool or {}) do
 end
 out.soft, out.semis, out.couple = soft, semis, real and real.stats.couple
 out.coupled, out.decoupled, out.wrecks = real and real.stats.coupled, real and real.stats.decoupled, real and real.stats.wrecks
+-- chaos suite (2026-12-03): errors caught by diag.run per module, pool states, Lua heap
+local diag = P('diag')
+local errs, perMod = 0, {}
+for name, t in pairs(diag and diag.timers or {}) do
+  if (t.errors or 0) > 0 then errs = errs + t.errors; perMod[name] = t.errors end
+end
+out.errors, out.errMods = errs, perMod
+local st = {}
+for _, e in ipairs(real and real.pool or {}) do st[e.state] = (st[e.state] or 0) + 1 end
+out.pool, out.taken = st, real and real.taken
+out.kb = math.floor(collectgarbage('count'))
+out.objs = (P('puppets') and P('puppets').stats.objects or 0) + (near and near.stats.objects or 0)
+local vel = pv:getVelocity()
+out.kmh = math.floor(math.sqrt(vel.x ^ 2 + vel.y ^ 2) * 3.6 + 0.5)
+out.player = pv:getId()
+local sta = rawget(_G, 'simTimeAuthority')
+out.paused = sta and sta.getPause and sta.getPause() or nil
+out.timeScale = be.getSimulationTimeScale and be:getSimulationTimeScale() or nil
+out.frameMs = S.frameMs and math.floor(S.frameMs) or nil
+out.vehicles = be:getObjectCount()
+local gt = rawget(_G, 'gameplay_traffic')
+out.gameTraffic = gt and gt.getTrafficList and #(gt.getTrafficList() or {}) or nil
 return out
