@@ -6,6 +6,7 @@
 -- { pos, rot, autoEnterVehicle = false }), be:enterVehicle(0, veh) if the spawn took the player out of their car.
 local config = require('hwTraffic/config')
 local diag = require('hwTraffic/diag')
+local paints = require('hwTraffic/paints')
 local world = require('hwTraffic/world')
 local real = require('hwTraffic/real')
 
@@ -76,6 +77,12 @@ function M.start()
   M.state = 'spawning'
   M.lastT = -1e9
   diag.log('I', 'fleet', 'spawning our pool: %d vehicles', #M.queue)
+  -- the factory paints of every pool model: model cars born from now on wear one of them (paints.lua)
+  local names = {}
+  for _, k in ipairs(config.POOL) do for _, m in ipairs(k.models or {}) do names[#names + 1] = m end end
+  local n = paints.loadFromGame(names)
+  diag.log('I', 'fleet', 'paints: %d factory paints from %d models (%d of %d colour families from the game)', n,
+    paints.stats.models, paints.stats.familiesFromGame, #paints.FAMILIES)
 end
 
 -- out of sight: 1.5 km to the side of the player, 500 m up, spread out (each is parked by real.adopt at once)

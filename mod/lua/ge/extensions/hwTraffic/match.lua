@@ -118,7 +118,8 @@ function M.cost(c, e)
     k = k + v.matchLenWeight * abs((c.len or cv.len) - (e.len or ev.len))
       + v.matchHeightWeight * abs(cv.height - (e.height or ev.height))
   end
-  k = k + v.matchColourWeight * colourDist(c.color, e.color)
+  -- paint only counts when the soft body cannot be recoloured to the puppet's paint
+  if not config.t.recolourSoftBody then k = k + v.matchColourWeight * colourDist(c.color, e.color) end
   if e.lastCar == c.id then k = k - v.matchRepeatBonus end    -- the same stand-in as last time
   return k
 end

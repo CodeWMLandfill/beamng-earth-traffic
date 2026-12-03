@@ -70,8 +70,16 @@ end
 
 function S.paint_breaks_ties()
   local match = require('hwTraffic/match')
+  local config = require('hwTraffic/config')
   local red, white = entry('sedan', 'standby', { color = { 0.5, 0.06, 0.06 } }), entry('sedan', 'standby', { color = { 0.92, 0.92, 0.92 } })
+  local keep = config.t.recolourSoftBody
+  config.t.recolourSoftBody = false
   T.eq(match.best(car('sedan', { color = { 0.9, 0.9, 0.9 } }), { red, white }), white, 'white car for a white car')
+  -- with recolouring on, paint does not count: the soft body is repainted to the car's paint at the swap
+  config.t.recolourSoftBody = true
+  T.eq(match.cost(car('sedan', { color = { 0.9, 0.9, 0.9 } }), red), match.cost(car('sedan', { color = { 0.9, 0.9, 0.9 } }), white),
+    'recolouring on: paint costs nothing')
+  config.t.recolourSoftBody = keep
 end
 
 -- the swap itself: real.bind picks by look, the model car takes the real car's look, a semi lands with its trailer
