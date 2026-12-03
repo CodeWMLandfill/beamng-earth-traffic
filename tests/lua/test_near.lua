@@ -363,7 +363,9 @@ function S.z_lod0_runs_on_fake_engine()
   local nS, sS = (real.stats.nearSwaps or 0) - n0, (real.stats.nearSame or 0) - s0
   -- 0.8.2: soft body from 4.5 s (was 7 s), so fewer swaps happen in the same 4 min (36 in the run that set this)
   T.ok(nS > 10, 'swaps from LOD 0 with the player parked: ' .. nS)
-  T.ok(sS >= nS * 0.7, string.format('parked: the exact model %d of %d', sS, nS))
+  -- 2026-12-03: 0.7 -> 0.65. Since the road-graph gap check (navgap) and the 3D stub road lookup more cars are routed
+  -- and swapped, and runs land at 68-72 % (19 of 28, 23 of 33): the old bar failed one run in three on noise
+  T.ok(sS >= nS * 0.65, string.format('parked: the exact model %d of %d', sS, nS))
   print(string.format('      parked 4 min: %d swaps from LOD 0, %d the exact model; %d re-picks out of view', nS, sS,
     nearmodels.stats.relooks))
   -- switch off: no LOD 0 cars after the next selection
