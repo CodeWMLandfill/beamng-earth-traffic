@@ -122,13 +122,20 @@ local function launch(veh, S1, v)
     end
   end
   if not best then return nil, 'no gap' end
+  -- at the speed of the car ahead in that lane, not the drive speed (load-i405 2026-12-03: launched at 105 km/h into
+  -- a 37 m gap of a jam, into the car ahead within a second)
+  local ahead
+  for _, c in ipairs(cars) do
+    if c.lane == best.lane and c.s > best.s and (not ahead or c.s < ahead.s) then ahead = c end
+  end
+  if ahead and ahead.s - best.s < 300 then v = math.min(v, math.max(0, ahead.v or 0)) end
   local x, y, z, dx, dy = geo.sample(cw.line, best.s, micro.laneLat(cw, best.lane, best.s))
   local zr = ground.at(cw, best.s) or ground.near(cw, best.s) or z
   local ok, err = pcall(real.teleVel, veh, vec3(x, y, zr), vec3(dx, dy, 0):normalized(), v, 0.6)
   if not ok then return nil, tostring(err) end
   pcall(real.prime, veh, v)                       -- a gear for the speed, as a swapped-in car gets
   M.lane = best.lane
-  return { lane = best.lane, s = math.floor(best.s), gap = math.floor(best.gap) }
+  return { lane = best.lane, s = math.floor(best.s), gap = math.floor(best.gap), v = math.floor(v * 3.6) }
 end
 
 function M.start(path, openAny, speed_kmh, doLaunch)
