@@ -374,6 +374,8 @@ function S.ramp_sections_in_the_data_are_cleaned_out()
   T.eq(r[2][3], 0, 'a ramp section between mainline sections takes its nearer neighbour')
   T.eq(r[1][3], 0, 'mainline kept'); T.eq(r[3][3], 2, 'mainline kept')
   T.eq(r[4][3], 3, 'a real drop with no mainline after it stays (the road ends or changes)')
+end
+
 -- the road's semi share (DfT / WebTRIS / BASt / HPMS combination trucks) goes into the demand and the micro sim
 function S.semi_share_from_data()
   local usdata = require('hwTraffic/usdata')
