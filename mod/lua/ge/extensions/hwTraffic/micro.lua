@@ -450,8 +450,14 @@ local function spawnCell(ms, st, i, by, env)
     local nl = floor(perLane + (l < spawnN - floor(perLane) * lanes and 1 or 0))
     for k = 1, nl do
       local s = s0 + (k - 0.5 + (ms.r() - 0.5) * 0.6) * c.len / max(nl, 1)
-      local d = tryInsert(ms, l, s, vCell, true, by)
-      if d then placed = placed + 1 end
+      -- after the first load (main.lua, env.noSpawnNear): nothing appears near the camera; the car stays a ghost
+      -- in its cell and the traffic around drives into the gap (owner 2026-12-03: "it should ease in")
+      if env and env.noSpawnNear and env.noSpawnNear(cw, s) then
+        ms.stats.eased = (ms.stats.eased or 0) + 1
+      else
+        local d = tryInsert(ms, l, s, vCell, true, by)
+        if d then placed = placed + 1 end
+      end
     end
   end
   -- cars over the cap, cars that did not fit and the fractional rest stay as ghosts (conservation)

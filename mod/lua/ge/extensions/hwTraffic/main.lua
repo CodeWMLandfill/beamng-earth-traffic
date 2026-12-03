@@ -73,6 +73,11 @@ local function startModel(cor, W, wm)
   S.player = cars.newPinned('player', 4.6)
   S.streamJob = nil
   S.playerCw = nil
+  -- a load while the player drives on in the same area (S.easeNext: off the corridor, a failed move) eases in at
+  -- once; any other load (the first, a teleport) fills the windows at once and eases in from 3 s after the model
+  -- first runs (update)
+  S.easeAfter = S.easeNext and world.now() or nil
+  S.easeNext = nil
   recorder.clear()
   local km = 0
   for _, id in ipairs(cor.order) do km = km + cor.cways[id].line.length / 1000 end
@@ -152,10 +157,11 @@ local function stepUSSoft()
   if not ok or err then
     S.usWhy = tostring(err)
     diag.log('W', 'corridor', 'soft load failed: %s', tostring(err))
+    S.easeNext = nil
     return
   end
   S.usWhy = job.err
-  if not job.cor then return end
+  if not job.cor then S.easeNext = nil; return end
   if S.W then M.unloadCorridor() end
   startModel(job.cor, job.W, job.wm)
   diag.log('I', 'corridor', 'soft load: %.0f ms over %d frames (%.1f s)', job.ms, job.frames, world.now() - job.t0)
@@ -220,6 +226,7 @@ local function followUS(now)
       if not ok then
         diag.log('W', 'corridor', 'could not move the corridor on (%s): reloading it', tostring(why))
         stream.stats.reloads = stream.stats.reloads + 1
+        S.easeNext = true
         M.loadUSSoft()
       end
       return
@@ -235,6 +242,7 @@ local function followUS(now)
     local cw = S.cor.cways[S.playerCw]
     local spec = cw.spec and cw.spec.chain
     if cw.line.length - S.player.s < v.usFollowMargin_m and spec and spec.s1 < spec.length - 200 and spec.id == S.cor.us.chain then
+      S.easeNext = true
       M.loadUSSoft()
     end
   else
@@ -242,7 +250,11 @@ local function followUS(now)
     if now - (S.usFollowT or 0) < 2 then return end
     S.usFollowT = now
     S.usOffT = S.usOffT or now
-    if now - S.usOffT > 8 then S.usOffT = now; M.loadUSSoft() end
+    if now - S.usOffT > 8 then
+      S.usOffT = now
+      S.easeNext = now - (S.jumpT or -math.huge) > 30    -- drove off (a teleport loads the new place at once)
+      M.loadUSSoft()
+    end
   end
 end
 
@@ -424,6 +436,21 @@ local function windowCentres(cam)
     local x, y, z = geo.sample(cw2.line, s, 0)
     local inView, d = tiers.view(cam, x, y, z + 1)
     return not (inView and d < 150)
+  end
+  -- owner 2026-12-03: "Traffic data often pops in while I'm driving in an area still. If it's not the initial load,
+  -- it should ease in, no direct spawn ins near the player". A window that opens later (a reload, the other
+  -- carriageway coming within range) leaves the cars near the camera as ghosts (micro.spawnCell). Not in the first
+  -- 3 s of a load, nor for 8 s after a teleport (S.jumpT): those fill at once.
+  local now = world.now()
+  if now >= (S.easeAfter or math.huge) and now - (S.jumpT or -math.huge) > 8 then
+    local v = config.v
+    env.noSpawnNear = function(cw2, s)
+      local x, y, z = geo.sample(cw2.line, s, 0)
+      local inView, d = tiers.view(cam, x, y, z + 1)
+      return d < v.easeNear_m or (inView and d < v.easeView_m)
+    end
+  else
+    env.noSpawnNear = nil
   end
 end
 
@@ -624,10 +651,24 @@ local function update(dtReal, dtSim)
   S.night = world.isNight(model.hour(S.W))
   real.setNight(S.night)
   diag.run('player', locatePlayer)
+  -- a teleport (the player moved much further than his speed allows): the windows may fill at once (windowCentres)
+  local pv = S.playerVeh
+  if pv then
+    local p = pv:getPosition()
+    local lp = S.lastPos
+    if lp then
+      local vel = pv:getVelocity()
+      local sp = math.sqrt(vel.x * vel.x + vel.y * vel.y)
+      local d = math.sqrt((p.x - lp.x) ^ 2 + (p.y - lp.y) ^ 2)
+      if d > 30 + sp * math.max(dtReal or 0, dtSim or 0) * 3 then S.jumpT = now end
+    end
+    S.lastPos = { x = p.x, y = p.y }
+  end
   windowCentres(cam)
   diag.run('ground', stepGround, now)
   if dtSim > 0 and tg.enabled then
     diag.run('model', model.update, S.W, dtSim, env)
+    S.easeAfter = S.easeAfter or now + 3
     scenarios.update(S.W)
   end
   if capture.running() then diag.run('capture', capture.update, S) end
@@ -734,6 +775,7 @@ function M.onVehicleResetted(vid) real.onVehicleResetted(vid); if probes then pr
 function M.onVehicleDestroyed(vid) real.vehicleDestroyed(vid) end
 function M.onBeamNGEarthRebased(info)
   S.usJob = nil   -- a soft load in progress has the old game coordinates: start again
+  S.lastPos = nil -- (not a teleport)
   if S.cor then corridorLoad.replace(S.cor); S.cor.zCal = nil end
   ground.reset()
   navgap.reset()
