@@ -856,7 +856,28 @@ function M.updateBound(e, ms, by, steerNow)
       e.check = nil
       M.stats.wrecks = (M.stats.wrecks or 0) + 1
       diag.log('I', 'real', 'car %d is a wreck (damage %.0f): kept as a soft body until the player leaves', e.vid, dmg)
-      diag.event('wreck', { vid = e.vid, damage = dmg, x = c.x, y = c.y, v = car.v })
+      -- 2026-12-04 overnight runs: wrecks 17-38 m from the player, cause unknown. What it hit: the nearest physics
+      -- vehicle now (another soft body or the player), its gap and closing speed, and this car's lane state
+      local hit, hd, hv = nil, 1e9, 0
+      local function near(id, veh2)
+        if not veh2 then return end
+        local c2 = world.vehCentre(veh2)
+        local d = math.sqrt((c2.x - c.x) ^ 2 + (c2.y - c.y) ^ 2)
+        if d < hd then
+          local v2 = veh2:getVelocity()
+          hit, hd = id, d
+          hv = math.sqrt((v2.x - vel.x) ^ 2 + (v2.y - vel.y) ^ 2)
+        end
+      end
+      for _, o2 in ipairs(M.pool) do
+        if o2 ~= e and o2.state == 'bound' then near(o2.vid, world.getObj(o2.vid)) end
+      end
+      local pv = world.playerVehicle()
+      if pv then near('player', pv) end
+      local s0, lat0 = geo.project(cw.line, c.x, c.y, car.s - car.len / 2, 120)
+      diag.event('wreck', { vid = e.vid, damage = dmg, x = c.x, y = c.y, v = car.v, hit = hit, hitD = hd, hitDv = hv,
+        lane = car.lane, lcT = car.lcT, lat = lat0 and (lat0 - lanefix.at(cw, s0)), laneLat = s0 and car.lane and
+        micro.laneLat(cw, math.max(0, car.lane), s0), s = s0, sinceBind = now() - (e.since or 0) })
     end
   end
   local s, lat = geo.project(cw.line, c.x, c.y, car.s - car.len / 2, 120)
