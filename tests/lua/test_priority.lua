@@ -536,16 +536,17 @@ function S.no_soft_body_given_up_for_a_car_that_gives_way()
   restore()
 end
 
--- Contrarian on the round 8 code #1: a car 0.9 m ahead of his bumper is refused a forced bind (1.0 m spacing) but was
--- not "inside" (the 0.4 m overlap pad): a soft body was given up for a bind that failed
-function S.car_just_ahead_of_his_bumper_takes_no_soft_body()
+-- Contrarian on the round 8 code #1: a car 0.9 m ahead of his bumper was refused a forced bind (1.0 m spacing) and a
+-- soft body was given up for nothing. Since round 12 the stand-in is slid clear of him (real.bindPose): the bind
+-- works, the soft body given up is reused for it
+function S.car_just_ahead_of_his_bumper_is_swapped_in()
   local W, Tt, player, real, x, now, restore = setup(20)
   local ms = W.mic.test
   for k, c in ipairs(real) do place(ms, c, 1700 - k * 10, 1, 20) end
   place(ms, x, 2000 + 0.9 + 4.6, 1, 18)
   frame(Tt, W, player, 2000, 20, now, 0, 5)
-  T.eq(#Tt.demote, 0, 'no soft body given up for a bind that will be refused')
-  T.ok(x.gaveWay, 'it gives way')
+  T.ok(not tiers.insideHim(x, Tt.ctx), 'its bind is not refused (the stand-in slides 0.15 m on)')
+  T.eq(#Tt.demote, 1, 'a soft body given up for it')
   restore()
 end
 

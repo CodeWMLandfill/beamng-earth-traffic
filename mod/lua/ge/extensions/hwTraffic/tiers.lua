@@ -165,7 +165,7 @@ function M.insideHim(c, ctx)
   if not okR then return false end
   local ms = ctx.lists and ctx.lists[c.cwId]
   if not (real and real.bindPose and ms and ms.cw) then return false end
-  local x, y, dx, dy = real.bindPose(c, ms.cw)
+  local x, y, dx, dy = real.bindPose(c, ms.cw, { x = p.x, y = p.y, len = pc.len, width = pc.width })
   if not x then return false end
   return real.blockedByPlayer(x, y, dx, dy, c.len, c.width or 1.9, config.v.forcedSpacing_m, p.x, p.y, p.dx, p.dy,
     pc.len, pc.width) and true or false
@@ -312,14 +312,19 @@ function M.worldReach(c, ctx, cwId, noSteer)
     local pc = p.car
     local plen, pw = pc and pc.len or 4.6, pc and pc.width or 1.9
     local cl, cw = c.len or 4.6, c.width or 1.9
-    local HA = plen / 2 + cl / 2 * ca + cw / 2 * sa + v.contactPad_m
+    -- (without steering: the bodies themselves along too; a stopped car 0.5 m ahead of him stopped is not about to be
+    -- driven through: contrarian on the round 11 code #1)
+    local giveWayMode = noSteer == true                 -- 'handBack': no steering margin, the pads along kept
+    local HA = plen / 2 + cl / 2 * ca + cw / 2 * sa + (giveWayMode and 0 or v.contactPad_m)
     -- (without steering, the give-way / hand-back reach: the bodies themselves across, no pad: a car pacing him 0.28 m
     -- clear in the next lane is not about to be driven through, contrarian on the round 9 code #1)
     local HB = pw / 2 + cl / 2 * sa + cw / 2 * ca + (noSteer and 0 or v.contactPadSide_m)
     -- behind him he can only brake back onto a car while he is moving forward and it is moving on (onto a stopped one,
     -- or from a standstill, he would have to reverse: contrarian on the round 4 code #6)
     local pf = (p.wvx or 0) * ux + (p.wvy or 0) * uy
-    local ea, xa = axis(qa, wa, HA, 0, (qa >= 0 or (c.v or 0) > 1 and pf > 1) and v.pullAway_ms2 or 0)
+    -- (without steering, a car ahead: he pulls away onto it only once he is moving)
+    local ea, xa = axis(qa, wa, HA, 0, ((qa >= 0 and (not giveWayMode or pf > 0.5)) or (c.v or 0) > 1 and pf > 1)
+      and v.pullAway_ms2 or 0)
     local eb, xb = axis(qb, wb, HB, noSteer and 0 or v.steerMargin_ms, 0)
     local e = max(ea, eb)
     if e < huge and e <= min(xa, xb) then r = e end
@@ -349,7 +354,9 @@ function M.handBackOk(T, c)
       c.latPrev, c.pinned, c.latDt = c.lat - (target - c.lat) / 1.5 * dtl, nil, nil
     end
   end
-  local r = M.worldReach(c, ctx, c.cwId, true)
+  -- (handed back only when he could not reach it soon even pulling away: no hand-back / promotion ping-pong with a car
+  -- against him in a jam)
+  local r = M.worldReach(c, ctx, c.cwId, 'handBack')
   c.latPrev, c.pinned, c.latDt = saved[1], saved[2], saved[3]
   return r > config.v.giveWayClear_s
 end
@@ -380,7 +387,8 @@ function M.update(T, ctx)
       -- (without the steering margin: a car pacing him in the next lane is not about to be driven through, contrarian
       -- on the round 2 code #2)
       if c.gaveWay and (c.tier == 'real' or c.removed or not p
-        or M.worldReach(c, ctx, c.cwId, true) > v.giveWayClear_s and not M.touchingHim(c, ctx)) then
+        or M.worldReach(c, ctx, c.cwId, c.handedBackHidden and 'handBack' or true) > v.giveWayClear_s
+        and not M.touchingHim(c, ctx)) then
         c.gaveWay, c.handedBackHidden = nil, nil
       end
     end

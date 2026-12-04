@@ -456,12 +456,27 @@ function M.blockedByPlayer(x, y, dx, dy, len, width, spacing, px, py, pdx, pdy, 
   return false
 end
 
--- Where a bind sets the car down: its lane centre at its latest s, on the game's lanes (the pose real.bind uses)
-function M.bindPose(car, cw)
+-- Where a bind sets the car down: its lane centre at its latest s, on the game's lanes (the pose real.bind uses).
+-- A forced bind (pl: the player's centre x, y, len, width) right ahead of or behind him in his lane is slid away from
+-- him along the road, up to FORCED_SLIDE_M, to keep the forced spacing: stopped 0.8-1.0 m behind a model car in a jam it
+-- could never be bound, only hidden (contrarian on the round 11 code #1)
+M.FORCED_SLIDE_M = 1.0
+function M.bindPose(car, cw, pl)
   if not (cw and cw.line) then return nil end
   local sC = car.s - car.len / 2
   local lat = car.lane == -1 and car.lat or micro.laneLat(cw, math.max(0, car.lane or 0), sC)
   local x, y, _, dx, dy = geo.sample(cw.line, sC, lanefix.map(cw, sC, lat))
+  if pl and x then
+    local v = config.v
+    local rx, ry = pl.x - x, pl.y - y
+    local along, across = rx * dx + ry * dy, -rx * dy + ry * dx
+    local need = (car.len + pl.len) / 2 + v.forcedSpacing_m + 0.05
+    local side = ((car.width or 1.9) + math.max(2.0, pl.width or 2.0)) / 2 + v.forcedSideGap_m
+    if math.abs(across) < side and math.abs(along) < need and need - math.abs(along) <= M.FORCED_SLIDE_M then
+      sC = sC + (along > 0 and -1 or 1) * (need - math.abs(along))
+      x, y, _, dx, dy = geo.sample(cw.line, sC, lanefix.map(cw, sC, lat))
+    end
+  end
   return x, y, dx, dy, lat
 end
 
@@ -575,7 +590,13 @@ function M.finishBind(e)
   -- land on the lane centre, heading along the road (a car caught mid lane change landed diagonally between lanes)
   if cw and cw.line then
     local lat
-    x, y, dx, dy, lat = M.bindPose(car, cw)
+    local pl
+    local pv = car.promoteForced and world.playerVehicle()
+    if pv then
+      local pc = world.vehCentre(pv)
+      pl = { x = pc.x, y = pc.y, len = world.vehLength(pv), width = world.vehWidth(pv) }
+    end
+    x, y, dx, dy, lat = M.bindPose(car, cw, pl)
     car.lat, car.latPrev, car.lcT = lat, lat, nil
   end
   -- road height from the profile, refined by a short ray (never a long ray that can land on an overpass)

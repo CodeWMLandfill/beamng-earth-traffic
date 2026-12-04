@@ -629,8 +629,14 @@ real.onBound = function(car, e)
   tiers.onPromoted(S.T, car, world.now())
   -- when it is demoted again, LOD 0 shows the pool car it was, not the look it had before
   car.near = nearmodels.lookOf(e) or car.near
-  -- the soft body fades in while the model car it replaces fades out where it is (fade.lua)
-  fade.vehicleIn(e.vid)
+  -- the soft body fades in while the model car it replaces fades out where it is (fade.lua); one that gave way (its
+  -- model already hidden, him about to reach it) is shown at once: nothing was visible, then a see-through car
+  -- for 0.5 s in front of him (contrarian on the round 11 code #2)
+  if car.gaveWay then
+    car.gaveWay, car.handedBackHidden = nil, nil
+  else
+    fade.vehicleIn(e.vid)
+  end
   puppets.release(car)
   nearmodels.release(car)
   S.puppetSet[car], S.nearSet[car], S.lod1Set[car], S.farSet[car] = nil, nil, nil, nil
