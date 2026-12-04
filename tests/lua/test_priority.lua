@@ -488,18 +488,19 @@ function S.displacer_far_behind_is_still_reused()
   restore()
 end
 
--- Contrarian on the round 5 code #2: a car overlapping him with a free slot was queued and then given way in the same
--- frame (hidden, then bound a frame later: a blink on every overlap promotion)
-function S.overlapping_car_with_a_free_slot_is_promoted_not_hidden()
+-- Contrarian on the round 6 code #1 (reverting round 5 #2): a car overlapping him can never be bound (its spot is
+-- inside him: real.blockedAt), and queued for a free slot it stayed drawn inside him until the bind was refused (1+
+-- frames, up to 1 s for a parked stand-in). It gives way in the same frame and is not queued while it overlaps him.
+function S.overlapping_car_gives_way_at_once_and_is_not_bound_into_him()
   local W, Tt, player, real, x, now, restore = setup(20)
   local ms = W.mic.test
   for k, c in ipairs(real) do place(ms, c, 1700 - k * 10, 1, 20) end
   place(ms, x, 2001, 1, 0)                  -- overlapping his box
   frame(Tt, W, player, 2000, 20, now, 1, 5)
-  local queued
-  for _, c in ipairs(Tt.promote) do if c == x then queued = true end end
-  T.ok(queued, 'queued for the free slot')
-  T.ok(not x.gaveWay, 'not hidden as well')
+  T.ok(x.gaveWay, 'hidden in the same frame')
+  for _, c in ipairs(Tt.promote) do T.ok(c ~= x, 'not queued') end
+  frame(Tt, W, player, 2000.3, 20, now + 0.016, 1, 5)
+  for _, c in ipairs(Tt.promote) do T.ok(c ~= x, 'not queued the next frame while it overlaps him') end
   restore()
 end
 

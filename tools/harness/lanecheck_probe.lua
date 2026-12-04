@@ -40,13 +40,15 @@ if MODE == 'sample' then
     local ux, uy = ex / l, ey / l
     if math.abs(ux * dx + uy * dy) <= 0.95 then return nil, 'crossing' end
     local fwd = ux * dx + uy * dy > 0
-    local t = math.max(0, math.min(1, ((x - pa.x) * ux + (y - pa.y) * uy) / l))
+    local tRaw = ((x - pa.x) * ux + (y - pa.y) * uy) / l
+    local t = math.max(0, math.min(1, tRaw))
     local r = ra + (rb - ra) * t
     local off = (x - (pa.x + ex * t)) * uy - (y - (pa.y + ey * t)) * ux
     -- the closest edge ends far from the car: the game's graph is not loaded there yet (Earth streams it round the
     -- player; diag-ut-edges 2026-12-04: I-80's own edges appeared there once he drove near), not a lane error
     local gx, gy = x - (pa.x + ex * t), y - (pa.y + ey * t)
-    if gx * gx + gy * gy > (r + 10) ^ 2 then return nil, 'unloaded' end
+    -- (only past the edge's end: a car beside a loaded edge, however far, is an error: contrarian on the round 6 #4)
+    if (tRaw < 0 or tRaw > 1) and gx * gx + gy * gy > (r + 10) ^ 2 then return nil, 'unloaded' end
     local lanes = e.lanes or ''
     local N = #lanes
     local best

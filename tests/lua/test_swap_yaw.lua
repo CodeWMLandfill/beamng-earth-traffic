@@ -153,13 +153,35 @@ function S.stalled_car_in_view_is_not_hidden()
   world.camera = function() return { x = 0, y = 0, z = 1, fx = 1, fy = 0, fz = 0, cosHalfFov = 0.5 } end
   local car = {}
   real.canHandBack = function() return 'hide' end
-  T.eq(real.stallMode(car, { x = 6, y = 0, z = 1 }, 1000), 'keep', 'in view 6 m ahead: kept')
+  T.eq(real.stallMode(car, { x = 6, y = 0, z = 1 }, 60), 'keep', 'in view 6 m ahead: kept')
   T.eq(real.stallMode(car, { x = -60, y = 0, z = 1 }, 1000), 'hide', 'behind the camera: hidden')
+  -- contrarian on the round 6 code #2: a car against him is nearly always in view: kept for good, the stall again
+  T.eq(real.stallMode(car, { x = 6, y = 0, z = 1 }, 10000), 'hide', 'in view but stalled for good: hidden in the end')
   real.canHandBack = function() return 'show' end
   T.eq(real.stallMode(car, { x = 6, y = 0, z = 1 }, 1000), 'show', 'he is clear: handed back as usual')
   real.canHandBack = nil
   T.eq(real.stallMode(car, { x = 6, y = 0, z = 1 }, 1000), 'show', 'no hook: handed back')
   world.camera = saved
+end
+
+-- contrarian on the round 6 code #6: the keep timer was not reset when the car came back to the road heading by itself
+function S.keep_timer_resets_when_the_car_straightens()
+  local _, _, real, ms, veh, e = setup()
+  local by = require('hwTraffic/micro').sortLanes(ms)
+  local world = require('hwTraffic/world')
+  local cam = world.camera
+  world.camera = function() return { x = 0, y = 5000, z = 1, fx = 0, fy = 1, fz = 0, cosHalfFov = 0.5 } end
+  real.canHandBack = function() return 'keep' end
+  veh.dir = vec3(0, 1, 0)
+  e.check.frames, e.check.t0 = 4, world.now() - 1.2
+  real.updateBound(e, ms, by, false)
+  T.ok(e.check and e.check.keptSince, 'kept: the timer runs')
+  veh.dir = vec3(1, 0, 0)
+  e.check.frames, e.check.t0 = 4, world.now() - 1.2
+  real.updateBound(e, ms, by, false)
+  T.ok(not (e.check and e.check.keptSince), 'back on the road heading: timer reset')
+  real.canHandBack, world.camera = nil, cam
+  real.stats.swapYaw = nil
 end
 
 return S

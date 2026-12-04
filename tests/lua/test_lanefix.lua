@@ -282,27 +282,38 @@ end
 -- on the right continues at the game's lane width.
 function S.one_lane_fewer_in_the_game_still_maps_our_lanes()
   local cw = ourCw(4)
-  withStubs(graph({ { x = 1.0, r = 5.4, lanes = '+++', oneWay = true, north = true } }), function()
+  withStubs(graph({ { x = -1.8, r = 5.4, lanes = '+++', oneWay = true, north = true } }), function()
     settle(cw, 500)
-    T.near(drawnX(cw, 3, 500), -2.6, 0.05, "our left lane on the game's left lane")
-    T.near(drawnX(cw, 1, 500), 4.6, 0.05, "our third lane on the game's right lane")
-    T.near(drawnX(cw, 0, 500), 8.2, 0.05, 'the extra lane one game lane further right')
+    T.near(drawnX(cw, 3, 500), -5.4, 0.05, "our left lane on the game's left lane")
+    T.near(drawnX(cw, 1, 500), 1.8, 0.05, "our third lane on the game's right lane")
+    T.near(drawnX(cw, 0, 500), 5.4, 0.05, 'the extra lane one game lane further right')
   end)
 end
 
 -- ... but the main road is preferred to a one-lane ramp edge beside it, and a one-lane edge alone is never our road
 function S.full_road_preferred_to_a_short_one()
   local cw = ourCw(4)
-  withStubs(graph({ { x = 1.0, r = 5.4, lanes = '+++', oneWay = true, north = true },
+  withStubs(graph({ { x = -1.8, r = 5.4, lanes = '+++', oneWay = true, north = true },
                     { x = 6.5, r = 2.4, lanes = '+', oneWay = true, north = true } }), function()
     settle(cw, 500)
-    T.near(drawnX(cw, 3, 500), -2.6, 0.05, 'on the main road, not the ramp')
+    T.near(drawnX(cw, 3, 500), -5.4, 0.05, 'on the main road, not the ramp')
   end)
   local cw3 = ourCw(3)
   withStubs(graph({ { x = 1.0, r = 2.4, lanes = '+', oneWay = true, north = true } }), function()
     settle(cw3, 500)
     T.near(drawnX(cw3, 1, 500), 0.0, 0.05, 'a one-lane edge is not our three-lane road: unchanged')
   end)
+end
+
+-- contrarian on the round 6 code #3: the game's missing lane on the LEFT (an HOV lane split off): left-aligned put every
+-- car one lane right. The right-aligned position is offered too and wins where it fits our line clearly better.
+function S.one_lane_fewer_on_the_left_is_right_aligned()
+  local a = lanefix.fromEdge(0, 100, 0, 1, 4, 3.65, { x = 1.825, y = 0, z = 0 }, { x = 1.825, y = 200, z = 0 }, 5.475, 5.475,
+    '+++', true)
+  T.near(a, 0, 0.1, "our right three lanes on the game's three")
+  local a2 = lanefix.fromEdge(0, 100, 0, 1, 4, 3.65, { x = -1.825, y = 0, z = 0 }, { x = -1.825, y = 200, z = 0 }, 5.475,
+    5.475, '+++', true)
+  T.near(a2, 0, 0.1, 'the I-80 case (extra lane on the right) still left-aligned')
 end
 
 return S

@@ -554,7 +554,7 @@ function M.update(T, ctx)
     local wanted = want[c] or urgent
     -- (a soft body handed back hidden against him is not promoted again while it is hidden: contrarian on the round 4
     -- code #3, it came straight back stalled against him)
-    if wanted and c.tier ~= 'real' and not c.promoting and not (c.gaveWay and c.handedBackHidden) then
+    if wanted and c.tier ~= 'real' and not c.promoting and not (c.gaveWay and (c.handedBackHidden or overlapForced[c])) then
       -- a bind that failed because its spot was taken waits a moment before the next try (and takes no slot from
       -- another real car meanwhile): 0.8.1-test tried again every frame. A must car about to be reached tries again
       -- at once (forceRetry_s, box reach: contrarian review 2 #3, the lane reach < 3 s undid every cooldown)
@@ -670,9 +670,10 @@ function M.update(T, ctx)
       -- Decided on the reach without the steering margin, the same as the clearing above (contrarian on the round 3
       -- code #2: a car pacing him in the next lane gave way and came back every frame)
       local failing = c.bindFailAt and now - c.bindFailAt < 1.0
-      -- (not a car queued for a slot this frame because it overlaps him: its bind is refused while he is on its spot,
-      -- `failing` then; hiding it as well made every overlap promotion a blink, contrarian on the round 5 code #2)
-      if must and (not promotedNow or failing) and not c.gaveWay
+      -- A car overlapping him gives way at once even with a slot: its spot is inside him, the bind is always refused
+      -- (real.blockedAt) and until then it was drawn inside him (contrarian on the round 6 code #1); it is not queued
+      -- again while it overlaps him (below, the candidates)
+      if must and (not promotedNow or failing or overlapForced[c]) and not c.gaveWay
         and (overlapForced[c] or wr < v.giveWay_s and M.worldReach(c, ctx, c.cwId, true) < v.giveWay_s) then
         c.gaveWay, c.gaveWayAt = true, now
         -- a bind failing with him on its spot: not tried again while it is hidden (round 3 #7); only a car really

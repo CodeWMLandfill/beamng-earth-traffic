@@ -142,7 +142,12 @@ function M.fromEdge(x, y, dx, dy, n, w, pa, pb, ra, rb, lanes, oneWay)
   -- right fits our line clearly better (an HOV or left-exit lane on the left: contrarian review 2026-12-04)
   local bestA
   local all = {}
-  for k = 0, max(0, nE - nR) do
+  -- (a short edge: also our lanes one game lane further left, the game's missing lane being on the left, an HOV lane
+  -- split off: contrarian on the round 6 code #3)
+  local ks = { 0 }
+  for k = 1, nE - nR do ks[#ks + 1] = k end
+  if short then ks[#ks + 1] = -1 end
+  for _, k in ipairs(ks) do
     local left = c - r + (idx - 1 + k) * wE          -- left edge of the lanes ours sit on, m right of our line
     local a = left + n / 2 * w * b                    -- latGame = left + (lat + n w / 2) b
     if not bestA or abs(a) < abs(bestA) - M.ALIGN_PREF_M then bestA = a end

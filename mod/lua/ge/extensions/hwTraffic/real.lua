@@ -885,7 +885,8 @@ end
 -- he sees it, it would vanish in front of him (contrarian on the round 5 code #3)
 function M.stallMode(car, c, stalledFor)
   local mode = M.canHandBack and M.canHandBack(car, stalledFor) or 'show'
-  if mode == 'hide' and M.inView(c) then return 'keep' end
+  -- (in view only up to stallSeenForce_s: a car against him is nearly always in view, contrarian on the round 6 code #2)
+  if mode == 'hide' and M.inView(c) and stalledFor <= config.v.stallSeenForce_s then return 'keep' end
   return mode
 end
 
@@ -1020,6 +1021,7 @@ function M.updateBound(e, ms, by, steerNow)
     -- never handed back nor teleported while the player touches it or is about to (contrarian on the round 3 code
     -- #1: the rescue teleport ran instead, again and again): judged again a moment later
     -- (kept like that for at most stallForce_s, then handed back hidden: contrarian on the round 4 code #7)
+    if roadErr <= config.v.swapYawLimit_deg then ck.keptSince = nil end
     if roadErr > config.v.swapYawLimit_deg and settled and not seen and M.canHandBack then
       ck.keptSince = ck.keptSince or now()
       local mode = M.canHandBack(car, now() - ck.keptSince)
