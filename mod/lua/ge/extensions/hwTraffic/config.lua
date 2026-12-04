@@ -43,6 +43,7 @@ M.v = {
   -- to happen if a player is directly in bound"): any model car on ANY carriageway (oncoming too, the player beside the
   -- road or on the shoulder too) whose closest approach to the player, from both world velocities, comes within
   -- guardMiss_m inside guard_s, or that is within guardNear_m now, MUST be real (like the bubble)
+  guardDz_m = 3.5,                -- ... cars more than this above or below the player (another level) are not guarded
   guard_s = 4.0, guardMiss_m = 2.5, guardNear_m = 7.0, guardRange_m = 260,      -- (guard_s 3 until 0.9.3)
   realSpacing_m = 2.0,            -- a swap-in needs this much clear road ahead and behind (other vehicles, player)
   realSideGap_m = 0.6,            -- ... and this much beside it
@@ -60,7 +61,9 @@ M.v = {
   wreckKeep_m = 300,              -- a wreck stays a soft body until the player is this far away (tiers.update)
   wreckYield_m = 30,              -- ... but a car the player is about to hit takes its slot when it is farther than this
   bubbleKeepBelow_ms = 8,         -- (bubbleKeep_s only while the player is slower than this: queues)
-  displacedCool_s = 2.0,          -- churned every second); a displaced one waits this long before it may come back
+  farHold_s = 1.5,                -- ... and only after it has been that far this long (0.9.3: jam churn)
+  displacedCool_s = 4.0,          -- (2.0 until 0.9.3: displaced cars came back 2.4 s later in jams)
+           -- churned every second); a displaced one waits this long before it may come back
   minResidency_s = 0.5,
   displaceResidency_s = 3.0,      -- a soft body is displaced by a car that is not in the bubble only after this long (2026-12-04
                                   -- drive: two pickups beside the player traded the slot 5 times in 16 s, a snap each time)

@@ -268,7 +268,11 @@ function M.update(T, ctx)
         -- off the player's carriageway the bubble flag is the guard's alone: it lapses with its hold
         if cwId ~= p.cw then c.bubble = (c.bubbleUntil or -huge) > now or nil end
         if c ~= pc and not c.removed and (not c.pinned or c.tier == 'real') then
-          local x, y, _, dx, dy = ctx.posOf(c, cwId)
+          local x, y, cz, dx, dy = ctx.posOf(c, cwId)
+          -- 2026-12-04 I-5 run: the express lanes run under the mainline; the guard (plan view) swapped cars in on
+          -- the other level under the player, into the stopped queue there (21 soft-body crashes). Another level
+          -- (more than guardDz_m off the player's height) is not guarded
+          if x and p.z and cz and math.abs(cz - p.z) > v.guardDz_m then x = nil end
           if x then
             local rx, ry = x - p.x, y - p.y
             local d2 = rx * rx + ry * ry
@@ -373,7 +377,14 @@ function M.update(T, ctx)
           local x, y, z = ctx.posOf(c, p.cw)
           if x then local inView, d = view(ctx.cam, x, y, z + 0.8); hidden = (not inView) or d > v.hiddenDist_m end
         end
-        if hidden then T.demote[#T.demote + 1] = c; st.demFar = (st.demFar or 0) + 1; c.demWhy = 'far' end
+        -- 2026-12-04 jam runs: reach wobbles in a queue (11.7 s, then 3.5 s two seconds later): a car is sent back for
+        -- 'far' only once it has stayed far for farHold_s
+        c.farSince = c.farSince or now
+        if hidden and now - c.farSince >= v.farHold_s then
+          T.demote[#T.demote + 1] = c; st.demFar = (st.demFar or 0) + 1; c.demWhy = 'far'
+        end
+      else
+        c.farSince = nil
       end
     end
   end

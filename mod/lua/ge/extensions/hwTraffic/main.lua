@@ -432,6 +432,7 @@ local function locatePlayer()
   micro.passingShoulder(S.W.mic[best], S.player)
   S.onCorridor = true
   S.playerX, S.playerY, S.playerDx, S.playerDy = c.x, c.y, dir.x, dir.y
+  S.playerZ = c.z
   S.playerVx, S.playerVy = vel.x, vel.y
   local pmo = S.playerMotion
   pmo.lat, pmo.vs, pmo.vl, pmo.omega, pmo.omegaT = bestLat, vs, vl, om, omT
@@ -572,7 +573,7 @@ local function stepTiers(cam, now)
     player = S.onCorridor and { car = S.player, cw = S.playerCw, x = S.playerX, y = S.playerY, dx = S.playerDx,
       dy = S.playerDy, onCorridor = true, lat = S.playerMotion.lat, vs = S.playerMotion.vs, vl = S.playerMotion.vl,
       omega = S.playerMotion.omega, omegaT = S.playerMotion.omegaT, headSign = S.playerMotion.headSign,
-      wvx = S.playerVx, wvy = S.playerVy } or nil }
+      wvx = S.playerVx, wvy = S.playerVy, z = S.playerZ } or nil }
   if not real.taken then ctx.freeSlots = 0 end
   -- the physics budget shared with the game's traffic off the highways (worldtraffic.lua)
   if worldOn() then
