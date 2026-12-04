@@ -468,4 +468,39 @@ function S.hidden_hand_back_is_not_promoted_while_he_is_there()
   restore()
 end
 
+-- Contrarian on the round 5 code #1: "never the car that displaced this one" was a 6 s never-evict exemption: a soft
+-- body that displaced the car, now far behind, kept its slot while the car about to be hit gave way
+function S.displacer_far_behind_is_still_reused()
+  local W, Tt, player, real, x, now, restore = setup(20)
+  local ms = W.mic.test
+  local r = real[1]
+  r.wrecked = nil
+  place(ms, r, 1700, 1, 0)
+  -- the other four on top of him (touching: not evictable)
+  for k = 2, 5 do place(ms, real[k], 2000, 1, 20) end
+  place(ms, x, 2012, 1, 0)
+  x.displacedBy, x.displacedAt = r, now - 1
+  frame(Tt, W, player, 2000, 20, now, 0, 5)
+  local gone
+  for _, c in ipairs(Tt.demote) do if c == r then gone = true end end
+  T.ok(gone, 'the displacer 300 m behind is given up for the car 0.3 s ahead')
+  T.ok(not x.gaveWay, 'the car about to be hit does not give way while a soft body he is not touching is there')
+  restore()
+end
+
+-- Contrarian on the round 5 code #2: a car overlapping him with a free slot was queued and then given way in the same
+-- frame (hidden, then bound a frame later: a blink on every overlap promotion)
+function S.overlapping_car_with_a_free_slot_is_promoted_not_hidden()
+  local W, Tt, player, real, x, now, restore = setup(20)
+  local ms = W.mic.test
+  for k, c in ipairs(real) do place(ms, c, 1700 - k * 10, 1, 20) end
+  place(ms, x, 2001, 1, 0)                  -- overlapping his box
+  frame(Tt, W, player, 2000, 20, now, 1, 5)
+  local queued
+  for _, c in ipairs(Tt.promote) do if c == x then queued = true end end
+  T.ok(queued, 'queued for the free slot')
+  T.ok(not x.gaveWay, 'not hidden as well')
+  restore()
+end
+
 return S

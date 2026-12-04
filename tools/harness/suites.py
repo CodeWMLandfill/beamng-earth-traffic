@@ -1198,3 +1198,18 @@ SUITES['lanes-i5'] = {
     'earth': True,
     'steps': earth_start(**I5_DOWNTOWN_US) + [{'do': 'config', **_PLAYER}] + _WARM + lanecheck_steps(),
 }
+
+
+# Diagnostic (2026-12-04): the game's road graph round I-80 SLC where our lanes do not line up
+_EDGES = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'edges_probe.lua'), encoding='utf-8').read()
+SUITES['diag-ut-edges'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I80_SLC, s=4300, cw='B')) + [{'sleep': 60},
+        {'do': 'lua', 'code': _EDGES % ('B', 3950, 4650, 50), 'timeout': 60, 'save': 'edges_b'},
+        {'do': 'freeze', 'on': False}, {'do': 'autopilot', 'on': True, 'speed_kmh': 60, 'launch': True}, {'sleep': 15},
+        {'do': 'lua', 'code': _EDGES % ('B', 3950, 4650, 50), 'timeout': 60, 'save': 'edges_b_drive'},
+        {'do': 'autopilot', 'on': False},
+        {'do': 'teleport', 's': 5450, 'cw': 'A', 'shoulder': True}, {'sleep': 20},
+        {'do': 'lua', 'code': _EDGES % ('A', 5250, 5700, 25), 'timeout': 60, 'save': 'edges_a'},
+        {'do': 'lua', 'code': _EDGES % ('B', 5250, 5400, 25), 'timeout': 60, 'save': 'edges_b2'}],
+}

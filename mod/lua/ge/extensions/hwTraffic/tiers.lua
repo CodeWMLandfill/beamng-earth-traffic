@@ -600,8 +600,10 @@ function M.update(T, ctx)
               -- about to be hit (owner 2026-12-04: "I want it to swap a physics model in ... there are clearly more
               -- physics cars available that you haven't hit"): any soft body he is not touching, no margin
               -- (only one he reaches LATER than this car, and never the car that displaced this one a moment ago:
-              -- contrarian on the round 4 code #1, a nearer one was given up and took the slot straight back)
+              -- contrarian on the round 4 code #1, a nearer one was given up and took the slot straight back; only while
+              -- it is still about as near as this car: contrarian on the round 5 code #1, a 6 s never-evict otherwise)
               local back = c.displacedBy == r and now - (c.displacedAt or -huge) < v.displacedCool_s
+                and rk <= ck + v.evictMargin_s
               if rk > 0 and not back and (ck < v.giveWay_s and rk > ck or rk > ck + v.evictMargin_s * (young and 2 or 1)) then
                 k = rk
               end
@@ -668,7 +670,9 @@ function M.update(T, ctx)
       -- Decided on the reach without the steering margin, the same as the clearing above (contrarian on the round 3
       -- code #2: a car pacing him in the next lane gave way and came back every frame)
       local failing = c.bindFailAt and now - c.bindFailAt < 1.0
-      if must and (not promotedNow or failing or overlapForced[c]) and not c.gaveWay
+      -- (not a car queued for a slot this frame because it overlaps him: its bind is refused while he is on its spot,
+      -- `failing` then; hiding it as well made every overlap promotion a blink, contrarian on the round 5 code #2)
+      if must and (not promotedNow or failing) and not c.gaveWay
         and (overlapForced[c] or wr < v.giveWay_s and M.worldReach(c, ctx, c.cwId, true) < v.giveWay_s) then
         c.gaveWay, c.gaveWayAt = true, now
         -- a bind failing with him on its spot: not tried again while it is hidden (round 3 #7); only a car really

@@ -872,6 +872,23 @@ end
 
 -- per frame for bound cars: pin the model car to the vehicle, steer speed, refresh the route
 -- ms = micro state of the car's carriageway
+-- a point the player's camera sees (within RESCUE_SEEN_M, in front of it or within 8 m)
+function M.inView(c)
+  local cam = world.camera()
+  local ex, ey, ez = c.x - cam.x, c.y - cam.y, c.z - cam.z
+  local d = math.sqrt(ex * ex + ey * ey + ez * ez)
+  return d < M.RESCUE_SEEN_M and (cam.fx == nil or d < 8 or
+    (ex * cam.fx + ey * cam.fy + ez * (cam.fz or 0)) / d > (cam.cosHalfFov or 0.5) - 0.15)
+end
+
+-- a stalled soft body (vehicle centre c): 'show' (hand back), 'keep', or 'hide' (hand back hidden); never hidden while
+-- he sees it, it would vanish in front of him (contrarian on the round 5 code #3)
+function M.stallMode(car, c, stalledFor)
+  local mode = M.canHandBack and M.canHandBack(car, stalledFor) or 'show'
+  if mode == 'hide' and M.inView(c) then return 'keep' end
+  return mode
+end
+
 function M.updateBound(e, ms, by, steerNow)
   local car = e.car
   local veh = world.getObj(e.vid)
@@ -992,11 +1009,7 @@ function M.updateBound(e, ms, by, steerNow)
     local settled = ck.frames > 3 and now() - ck.t0 > 0.15 and (turned or now() - ck.t0 > 1.0)
     local seen = false
     if roadErr > config.v.swapYawLimit_deg and settled then
-      local cam = world.camera()
-      local ex, ey, ez = c.x - cam.x, c.y - cam.y, c.z - cam.z
-      local d = math.sqrt(ex * ex + ey * ey + ez * ez)
-      seen = d < M.RESCUE_SEEN_M and (cam.fx == nil or d < 8 or
-        (ex * cam.fx + ey * cam.fy + ez * (cam.fz or 0)) / d > (cam.cosHalfFov or 0.5) - 0.15)
+      seen = M.inView(c)
       if seen and (not ck.seenT or now() - ck.seenT > 1) then
         ck.seenT = now()
         M.stats.rescueSkipped = (M.stats.rescueSkipped or 0) + 1
@@ -1010,6 +1023,7 @@ function M.updateBound(e, ms, by, steerNow)
     if roadErr > config.v.swapYawLimit_deg and settled and not seen and M.canHandBack then
       ck.keptSince = ck.keptSince or now()
       local mode = M.canHandBack(car, now() - ck.keptSince)
+      if mode ~= 'keep' then ck.keptSince = nil end
       if mode == 'keep' then
         ck.t0 = now()
         return false
@@ -1039,7 +1053,7 @@ function M.updateBound(e, ms, by, steerNow)
       if okT then
         M.prime(veh, car.v)
         ck.dx, ck.dy, ck.t0, ck.settled, ck.frames = tdx, tdy, now(), nil, 0
-        ck.h0x, ck.h0y = nil, nil
+        ck.h0x, ck.h0y, ck.keptSince = nil, nil, nil
         e.routeKey = nil
         M.route(e, cw, true)
       end
@@ -1115,8 +1129,8 @@ function M.updateBound(e, ms, by, steerNow)
         e.routeKey = nil
         M.route(e, cw, true)
       elseif t - e.stallSince > M.STALL_GIVEUP_S and M.onSwapFailed
-        and (not M.canHandBack or M.canHandBack(car, t - e.stallSince) ~= 'keep') then
-        local hide = M.canHandBack and M.canHandBack(car, t - e.stallSince) == 'hide'
+        and M.stallMode(car, c, t - e.stallSince) ~= 'keep' then
+        local hide = M.stallMode(car, c, t - e.stallSince) == 'hide'
         M.stats.stalls = (M.stats.stalls or 0) + 1
         diag.log('W', 'real', 'car %d stood %.0f s with %.1f m/s asked: handed back to the model', e.vid,
           t - e.stallSince, target)
