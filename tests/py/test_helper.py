@@ -145,6 +145,12 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(self.h.handle({"op": "stats", "events": ev}), {"ok": True, "queued": True})
         self.assertFalse(self.h.handle({"op": "stats", "events": []})["ok"])
 
+    def test_clean_keeps_version_numbers(self):
+        self.assertEqual(H.clean("BeamNG.drive 0.40.6.0"), "BeamNG.drive 0.40.6.0")    # (the issue showed "?")
+        self.assertEqual(H.clean("v1.2.3.4 and 1.2.3.4.5"), "v1.2.3.4 and 1.2.3.4.5")
+        self.assertEqual(H.clean("from 192.168.1.20:80"), "from <ip>:80")
+        self.assertEqual(H.clean("10.0.0.1"), "<ip>")
+
     def test_tester_file_marks_every_send(self):
         ev = [{"event": "session_start", "session": RID}]
         self.h.handle({"op": "stats", "events": ev})

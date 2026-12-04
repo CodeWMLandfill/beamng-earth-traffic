@@ -206,7 +206,9 @@ _CLEAN = [
     (re.compile(r"([A-Za-z]:[\\/]+Users[\\/]+)[^\\/\s\"']+", re.I), r"\1<user>"),
     (re.compile(r"(/(?:home|Users)/)[^/\s\"']+"), r"\1<user>"),
     (re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"), "<email>"),
-    (re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"), "<ip>"),
+    # (an IPv4 address; not a version number: one starting with 0 such as BeamNG's 0.40.6.0, or right after a letter
+    # or dot, as scrub.lua does in the game)
+    (re.compile(r"(?<![\w.])(?!0\.)(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b(?!\.\d)"), "<ip>"),
     (re.compile(r"\b7656119\d{10}\b"), "<steamid>"),
 ]
 
@@ -381,6 +383,8 @@ class Helper:
 
     def send_report(self, msg):
         st, a = self.post("/v1/report", msg)
+        log.info("report %s: server %s, %s%s", str(msg.get("id", "?"))[:8], st or "unreachable", a.get("status") or a.get("error"),
+                 " #%s" % a["issue"] if a.get("issue") else "")
         if st == 200 and a.get("ok"):
             return "sent", a
         if st == 429:
@@ -408,6 +412,8 @@ class Helper:
             return {"ok": False, "error": "stats: 1 to %d events" % STATS_MAX}
         events = clean_tree(events)
         st, a = self.post("/v1/events", {"app": "traffic", "events": events})
+        log.info("stats: %d event(s) (%s), server %s", len(events),
+                 ", ".join(sorted({str(e.get("event")) for e in events if isinstance(e, dict)})), st or "unreachable")
         if st in (200, 204):
             return {"ok": True}
         if st == 0 or st >= 500:
@@ -484,7 +490,10 @@ class Handler(socketserver.StreamRequestHandler):
                     pass
 
         while True:
-            line = self.rfile.readline(LINE_MAX + 1)
+            try:
+                line = self.rfile.readline(LINE_MAX + 1)
+            except (ConnectionError, OSError):
+                return                   # (the game closed its side: normal when a level unloads or the game quits)
             if not line:
                 return
             if len(line) > LINE_MAX:
