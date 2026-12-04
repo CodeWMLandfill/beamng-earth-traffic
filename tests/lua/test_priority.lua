@@ -575,4 +575,22 @@ function S.wide_player_uses_his_width()
   restore()
 end
 
+-- Contrarian on the round 10 code #4: a soft body pushed 1.2 m off its lane toward the next one, beside him 0.1 m
+-- clear, was handed back: its model eases back to the lane centre (toward him) and was hidden 0.2 s later (a blink).
+-- Judged with the lateral speed the model is about to take.
+function S.hand_back_beside_him_judges_the_drift_back_to_its_lane()
+  local W, Tt, player, real, _, now, restore = setup(20)
+  local ms = W.mic.test
+  local r = real[3]
+  local l1, l2 = micro.laneLat(ms.cw, 1, 2000), micro.laneLat(ms.cw, 2, 2000)
+  local sgn = l2 > l1 and 1 or -1
+  -- in his lane (1), pushed beside him 0.1 m clear: its model would ease back to lane 1's centre, onto him
+  place(ms, r, 2000, 1, 20)
+  local lat = l1 + sgn * ((1.9 + 1.9) / 2 + 0.1)
+  r.lat, r.latPrev = lat, lat
+  frame(Tt, W, player, 2000, 20, now, 0, 5)
+  T.ok(not tiers.handBackOk(Tt, r), 'its model would ease back into his lane, onto him: not handed back')
+  restore()
+end
+
 return S

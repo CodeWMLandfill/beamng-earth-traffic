@@ -336,7 +336,22 @@ end
 function M.handBackOk(T, c)
   local ctx = T.ctx
   if not (ctx and ctx.player and ctx.player.x) then return true end
-  return M.worldReach(c, ctx, c.cwId, true) > config.v.giveWayClear_s
+  -- judged with the lateral speed its model is about to take, easing back to its lane centre (micro.step: 1/1.5 s of
+  -- the offset per s): handed back beside him, it drifted into him and was hidden 0.2 s later (contrarian on the round
+  -- 10 code #4)
+  local ms = ctx.lists and ctx.lists[c.cwId]
+  local saved = { c.latPrev, c.pinned, c.latDt }
+  if ms and ms.cw and c.lat and c.lane and c.lane >= 0 then
+    local micro = package.loaded['hwTraffic/micro'] or require('hwTraffic/micro')
+    local okL, target = pcall(micro.laneLat, ms.cw, c.lane, c.s - (c.len or 4.6) / 2)
+    if okL and target then
+      local dtl = 1 / (config.v.microHz or 5)
+      c.latPrev, c.pinned, c.latDt = c.lat - (target - c.lat) / 1.5 * dtl, nil, nil
+    end
+  end
+  local r = M.worldReach(c, ctx, c.cwId, true)
+  c.latPrev, c.pinned, c.latDt = saved[1], saved[2], saved[3]
+  return r > config.v.giveWayClear_s
 end
 
 -- 'show' (hand back as usual), 'keep' (wait), or 'hide': stalled for stallForce_s against him, it goes back to the
@@ -596,7 +611,9 @@ function M.update(T, ctx)
       -- a bind that failed because its spot was taken waits a moment before the next try (and takes no slot from
       -- another real car meanwhile): 0.8.1-test tried again every frame. A must car about to be reached tries again
       -- at once (forceRetry_s, box reach: contrarian review 2 #3, the lane reach < 3 s undid every cooldown)
-      local cooling = c.retryAt and now < c.retryAt and not overlapForced[c]
+      -- (a car whose bind is refused for him is never queued: it took the free slot every frame from the car he was
+      -- closing on, contrarian on the round 10 code #1)
+      local cooling = inside[c] or c.retryAt and now < c.retryAt and not overlapForced[c]
         and not (must and wr <= v.forceRetry_s)
       local x, y, z = 0, 0, 0
       if ctx.posOf then x, y, z = ctx.posOf(c, p.cw) end
@@ -738,6 +755,14 @@ function M.update(T, ctx)
       end
     elseif c.yieldTo and not wanted then
       c.yieldTo = nil
+    end
+    -- a car whose bind is pending (a parked stand-in: up to 1 s) is still drawn: hidden all the same if he drives
+    -- into it meanwhile (contrarian on the round 10 code #2: 45 frames drawn through him); the bind goes on
+    if c.promoting and c.tier ~= 'real' and not c.gaveWay and p and (touching[c] or M.touchingHim(c, ctx)
+      or M.worldReach(c, ctx, c.cwId) < v.giveWay_s and M.worldReach(c, ctx, c.cwId, true) < v.giveWay_s) then
+      c.gaveWay, c.gaveWayAt = true, now
+      st.gaveWay = (st.gaveWay or 0) + 1
+      diag.event('giveWay', { car = c.id, cw = c.cwId, nReal = T.nReal, binding = true })
     end
   end
   -- guard cars on another carriageway yield to the player's stand-in there, not to his model car (other s)
