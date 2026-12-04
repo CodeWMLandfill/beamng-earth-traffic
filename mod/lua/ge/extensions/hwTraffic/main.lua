@@ -644,7 +644,7 @@ real.onSwapFailed = function(car, _, why, hide)
   diag.event('tier', { car = car.id, to = 'puppet', why = why or 'swap yaw', s = car.s, hidden = hide or nil })
   if hide then
     -- handed back against the player (tiers.handBackMode): hidden until he is clear of it, never drawn inside him
-    car.gaveWay, car.gaveWayAt = true, world.now()
+    car.gaveWay, car.gaveWayAt, car.handedBackHidden = true, world.now(), true
     S.T.stats.gaveWay = (S.T.stats.gaveWay or 0) + 1
     diag.event('giveWay', { car = car.id, cw = car.cwId, why = why })
     return

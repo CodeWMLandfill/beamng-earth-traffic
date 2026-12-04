@@ -1006,9 +1006,18 @@ function M.updateBound(e, ms, by, steerNow)
     end
     -- never handed back nor teleported while the player touches it or is about to (contrarian on the round 3 code
     -- #1: the rescue teleport ran instead, again and again): judged again a moment later
-    if roadErr > config.v.swapYawLimit_deg and settled and not seen and M.canHandBack and M.canHandBack(car) == 'keep' then
-      ck.t0 = now()
-      return false
+    -- (kept like that for at most stallForce_s, then handed back hidden: contrarian on the round 4 code #7)
+    if roadErr > config.v.swapYawLimit_deg and settled and not seen and M.canHandBack then
+      ck.keptSince = ck.keptSince or now()
+      local mode = M.canHandBack(car, now() - ck.keptSince)
+      if mode == 'keep' then
+        ck.t0 = now()
+        return false
+      elseif mode == 'hide' then
+        e.check = nil
+        if M.onSwapFailed then M.onSwapFailed(car, e, 'swap yaw', true) end
+        return true
+      end
     end
     if roadErr > config.v.swapYawLimit_deg and settled and not seen then
       ck.rescues = (ck.rescues or 0) + 1
@@ -1107,11 +1116,11 @@ function M.updateBound(e, ms, by, steerNow)
         M.route(e, cw, true)
       elseif t - e.stallSince > M.STALL_GIVEUP_S and M.onSwapFailed
         and (not M.canHandBack or M.canHandBack(car, t - e.stallSince) ~= 'keep') then
+        local hide = M.canHandBack and M.canHandBack(car, t - e.stallSince) == 'hide'
         M.stats.stalls = (M.stats.stalls or 0) + 1
         diag.log('W', 'real', 'car %d stood %.0f s with %.1f m/s asked: handed back to the model', e.vid,
           t - e.stallSince, target)
         diag.event('stall', { vid = e.vid, car = car.id, s = s, lane = car.lane, ask = target, dur = t - e.stallSince })
-        local hide = M.canHandBack and M.canHandBack(car, t - e.stallSince) == 'hide'
         e.stallSince, e.stallReplanned = nil, nil
         M.onSwapFailed(car, e, 'stalled', hide)
         return true

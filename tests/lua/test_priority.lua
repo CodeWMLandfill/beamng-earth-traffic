@@ -375,4 +375,97 @@ function S.car_about_to_be_hit_takes_any_soft_body_not_touching_him()
   restore()
 end
 
+-- Contrarian on the round 4 code #1: the no-margin eviction could give up a soft body he reaches SOONER than the car
+-- (a model drawn 0.1 s from him), which then took the slot back next frame. Only a soft body he reaches later.
+function S.no_margin_eviction_never_takes_a_nearer_soft_body()
+  local W, Tt, player, real, x, now, restore = setup(20)
+  local ms = W.mic.test
+  place(ms, x, 2012, 1, 0)                           -- about 0.35 s
+  for k, c in ipairs(real) do place(ms, c, 2008 + k * 0.3, k % 2 == 0 and 0 or 2, 0) end   -- all nearer, beside
+  local lat1 = micro.laneLat(ms.cw, 1, 2000)
+  for _, c in ipairs(real) do c.lat, c.latPrev = lat1 + (c.lane == 0 and 2.45 or -2.45), lat1 + (c.lane == 0 and 2.45 or -2.45) end
+  frame(Tt, W, player, 2000, 20, now, 0, 5)
+  local wc = { now = now + 1e-6, player = { car = player, x = 2000 - 2.3, y = lat1, dx = 1, dy = 0, wvx = 20, wvy = 0 },
+    posOf = function(c) return micro.pose(ms, c, 1) end }
+  local ck = tiers.worldReach(x, wc)
+  for _, c in ipairs(Tt.demote) do
+    T.ok(tiers.worldReach(c, wc) > ck, 'only a soft body he reaches later than the car is given up')
+  end
+  restore()
+end
+
+-- ... and the car it displaced does not take the slot straight back (ping-pong)
+function S.displaced_car_does_not_take_its_slot_back()
+  local W, Tt, player, real, x, now, restore = setup(20)
+  local ms = W.mic.test
+  for k, c in ipairs(real) do place(ms, c, 1800 - k * 10, 1, 20) end
+  place(ms, x, 2012, 1, 0)
+  local y = real[1]
+  place(ms, y, 2013, 2, 0)
+  frame(Tt, W, player, 2000, 20, now, 0, 5)
+  local gone
+  for _, c in ipairs(Tt.demote) do gone = c end
+  T.ok(gone ~= nil, 'one given up')
+  if gone then
+    tiers.onDemoted(Tt, gone, now)
+    frame(Tt, W, player, 2000.3, 20, now + 0.016, 1, 5)
+    tiers.onPromoted(Tt, x, now + 0.016)
+    frame(Tt, W, player, 2000.6, 20, now + 0.032, 0, 5)
+    for _, c in ipairs(Tt.demote) do T.ok(c ~= x, 'the car that took its slot is not displaced back by it') end
+  end
+  restore()
+end
+
+-- #4: the per-frame caps let a third car about to be hit give way while soft bodies he is not touching were there
+function S.no_per_frame_cap_for_cars_about_to_be_hit()
+  local W, Tt, player, real, x, now, restore = setup(30)
+  local ms = W.mic.test
+  for k, c in ipairs(real) do place(ms, c, 1700 - k * 10, 1, 20) end
+  local xs = { x }
+  for k = 1, 4 do local c = cars.newCar(ms.r, false); xs[#xs + 1] = c; c.tier = 'near'; ms.cars[#ms.cars + 1] = c end
+  local lat1 = micro.laneLat(ms.cw, 1, 2000)
+  place(ms, xs[1], 2012, 1, 0); place(ms, xs[2], 2011, 1, 0); place(ms, xs[3], 2010, 1, 0)
+  place(ms, xs[4], 2011.5, 1, 0); place(ms, xs[5], 2010.5, 1, 0)
+  -- a pile of five stopped right across his path (offset a little each), all about 0.2 s away
+  for k, c in ipairs(xs) do c.lat, c.latPrev = lat1 + (k - 3) * 0.4, lat1 + (k - 3) * 0.4 end
+  frame(Tt, W, player, 2000, 30, now, 0, 5)
+  for _, c in ipairs(xs) do T.ok(not c.gaveWay, 'no car about to be hit gives way while soft bodies are free to go') end
+  T.ok(#Tt.demote >= 5, 'a soft body for each of them: ' .. #Tt.demote)
+  restore()
+end
+
+-- #5: the slot freed for a car about to be hit goes to that car, not to another candidate that sorts first
+function S.freed_slot_goes_to_the_car_it_was_freed_for()
+  local W, Tt, player, real, x, now, restore = setup(20)
+  local ms = W.mic.test
+  for k, c in ipairs(real) do place(ms, c, 1800 - k * 10, 1, 20) end
+  place(ms, x, 2012, 1, 0)
+  frame(Tt, W, player, 2000, 20, now, 0, 5)
+  local gone = Tt.demote[1]
+  T.ok(gone, 'one given up')
+  if gone then tiers.onDemoted(Tt, gone, now) end
+  -- another bubble car turns up, ranked first, one free slot
+  local y = cars.newCar(ms.r, false)
+  y.tier = 'near'; ms.cars[#ms.cars + 1] = y
+  place(ms, y, 2025, 0, 18)
+  y.pref = 0.01
+  frame(Tt, W, player, 2000.3, 20, now + 0.016, 1, 5)
+  local got = false
+  for _, c in ipairs(Tt.promote) do if c == x then got = true end; T.ok(c ~= y or got, 'not the other one first') end
+  T.ok(got, 'the slot goes to the car it was freed for')
+  restore()
+end
+
+-- #3: a soft body handed back hidden against him is not promoted again at once (it was, every frame)
+function S.hidden_hand_back_is_not_promoted_while_he_is_there()
+  local W, Tt, player, real, x, now, restore = setup(0)
+  local ms = W.mic.test
+  for k, c in ipairs(real) do place(ms, c, 1800 - k * 10, 1, 20) end
+  place(ms, x, 2004.8, 1, 0)
+  x.gaveWay, x.gaveWayAt, x.handedBackHidden = true, now, true
+  frame(Tt, W, player, 2000, 0, now + 0.016, 1, 5)
+  for _, c in ipairs(Tt.promote) do T.ok(c ~= x, 'not promoted against him') end
+  restore()
+end
+
 return S

@@ -25,7 +25,7 @@ function M.new()
   return { real = {}, nReal = 0, puppets = {}, nPuppets = 0, promote = {}, demote = {}, lastPuppetT = -1,
     stats = { promotions = 0, demotions = 0, forced = 0, overlaps = 0, yields = 0, misses = 0, deferred = 0, bubble = 0,
       bubbleWait = 0, blocked = 0 },
-    horizon = config.v.promoteHorizonFree_s, busy = false, candidates = {} }
+    horizon = config.v.promoteHorizonFree_s, busy = false, candidates = {}, reserved = {} }
 end
 
 -- The player's motion on its carriageway (pm), rebuilt every frame from ctx.player:
@@ -284,9 +284,10 @@ function M.worldReach(c, ctx, cwId, noSteer)
     local cl, cw = c.len or 4.6, c.width or 1.9
     local HA = plen / 2 + cl / 2 * ca + cw / 2 * sa + v.contactPad_m
     local HB = pw / 2 + cl / 2 * sa + cw / 2 * ca + v.contactPadSide_m
-    -- behind him he can only brake back onto a car that is itself moving on (onto a stopped one he would have to
-    -- reverse)
-    local ea, xa = axis(qa, wa, HA, 0, (qa >= 0 or (c.v or 0) > 1) and v.pullAway_ms2 or 0)
+    -- behind him he can only brake back onto a car while he is moving forward and it is moving on (onto a stopped one,
+    -- or from a standstill, he would have to reverse: contrarian on the round 4 code #6)
+    local pf = (p.wvx or 0) * ux + (p.wvy or 0) * uy
+    local ea, xa = axis(qa, wa, HA, 0, (qa >= 0 or (c.v or 0) > 1 and pf > 1) and v.pullAway_ms2 or 0)
     local eb, xb = axis(qb, wb, HB, noSteer and 0 or v.steerMargin_ms, 0)
     local e = max(ea, eb)
     if e < huge and e <= min(xa, xb) then r = e end
@@ -319,6 +320,7 @@ function M.update(T, ctx)
   local v, tg = config.v, config.t
   local now = ctx.now
   T.ctx = ctx
+  T.reserved = T.reserved or {}
   T.promote, T.demote = {}, {}
   local p = ctx.player
   local pc = p and p.car
@@ -331,8 +333,7 @@ function M.update(T, ctx)
       -- (without the steering margin: a car pacing him in the next lane is not about to be driven through, contrarian
       -- on the round 2 code #2)
       if c.gaveWay and (c.tier == 'real' or c.removed or not p or M.worldReach(c, ctx, c.cwId, true) > v.giveWayClear_s) then
-        c.gaveWay = nil
-        c.gaveWayEnded = now
+        c.gaveWay, c.handedBackHidden = nil, nil
       end
     end
   end
@@ -551,7 +552,9 @@ function M.update(T, ctx)
     local wr = urgent and M.worldReach(c, ctx, c.cwId) or huge
     local must = urgent and (overlapForced[c] or wr < v.mustReach_s)
     local wanted = want[c] or urgent
-    if wanted and c.tier ~= 'real' and not c.promoting then
+    -- (a soft body handed back hidden against him is not promoted again while it is hidden: contrarian on the round 4
+    -- code #3, it came straight back stalled against him)
+    if wanted and c.tier ~= 'real' and not c.promoting and not (c.gaveWay and c.handedBackHidden) then
       -- a bind that failed because its spot was taken waits a moment before the next try (and takes no slot from
       -- another real car meanwhile): 0.8.1-test tried again every frame. A must car about to be reached tries again
       -- at once (forceRetry_s, box reach: contrarian review 2 #3, the lane reach < 3 s undid every cooldown)
@@ -563,9 +566,19 @@ function M.update(T, ctx)
       if ctx.cam and x then inView, dist = view(ctx.cam, x, y, z + 0.8) end
       local hidden = (not inView) or dist > v.hiddenDist_m
       local forced = urgent or (c.reachT or huge) <= v.forceAt_s
-      local slot = freeSlots > 0
+      -- about to be hit (within giveWay_s): no per-frame cap on evictions or promotions (contrarian on the round 4
+      -- code #4: the third car in a frame gave way while soft bodies he was not touching were there)
+      local imminent = must and (overlapForced[c] or wr < v.giveWay_s)
+      -- a slot freed for another car about to be hit is kept for it (round 4 #5)
+      local reservedOthers = 0
+      for rc, untilT in pairs(T.reserved) do
+        if rc ~= c and untilT > now and rc.tier ~= 'real' and not rc.removed then reservedOthers = reservedOthers + 1
+        elseif untilT <= now or rc.tier == 'real' or rc.removed then T.reserved[rc] = nil end
+      end
+      local slot = freeSlots > reservedOthers
       c.promoteForced = forced and true or false    -- real.bind: any stand-in that is not 'never' will do
-      if not slot and not tg.noDemotions and not cooling and (not must or evicted < v.bubblePromotionsPerFrame) then
+      if not slot and not tg.noDemotions and not cooling
+        and (not must or imminent or evicted < v.bubblePromotionsPerFrame) then
         -- free one. Hard rule (owner 2026-12-04): the player never touches a model car, and the physics cap is never
         -- exceeded. Every soft body has a priority: how soon the player can reach it (the smaller of the lane reach
         -- and the world-space time to contact, this frame). A car that must be real takes the slot of the soft body
@@ -586,7 +599,12 @@ function M.update(T, ctx)
               local young = now - (r.realSince or -huge) < v.minResidency_s
               -- about to be hit (owner 2026-12-04: "I want it to swap a physics model in ... there are clearly more
               -- physics cars available that you haven't hit"): any soft body he is not touching, no margin
-              if rk > 0 and (ck < v.giveWay_s or rk > ck + v.evictMargin_s * (young and 2 or 1)) then k = rk end
+              -- (only one he reaches LATER than this car, and never the car that displaced this one a moment ago:
+              -- contrarian on the round 4 code #1, a nearer one was given up and took the slot straight back)
+              local back = c.displacedBy == r and now - (c.displacedAt or -huge) < v.displacedCool_s
+              if rk > 0 and not back and (ck < v.giveWay_s and rk > ck or rk > ck + v.evictMargin_s * (young and 2 or 1)) then
+                k = rk
+              end
             elseif not r.bubble and not keepWreck(r, p) and now - (r.realSince or now) >= v.displaceResidency_s then
               k = want[r] and (key(r) > key(c) + 1 and key(r) or -huge) or (key(r) + 100)
             end
@@ -599,21 +617,26 @@ function M.update(T, ctx)
           worst.demWhy = string.format('displaced by %s%s (reach %.1f s > %.1f s)', tostring(c.id), must and ' (must)' or '',
             must and wk or (worst.reachAt == now and worst.reachT or 99), must and ck or (c.reachT or 99))
           worst.retryAt = now + v.displacedCool_s        -- and it does not come straight back
+          worst.displacedBy, worst.displacedAt = c, now
           st.demDisplaced = (st.demDisplaced or 0) + 1
           if must then evicted = evicted + 1 end
           c.evictedFor = now               -- its slot comes free next frame: it does not give way meanwhile
+          if imminent then T.reserved[c] = now + 0.3 end
         end
       end
       if urgent and not slot then st.bubbleWait = st.bubbleWait + 1 end
       local promotedNow = c.evictedFor == now
+      local queued = false
       if tg.noPromotions then
         st.deferred = st.deferred + 0         -- promotions switched off: keep the reach information only
       elseif cooling then
         st.deferred = st.deferred + 1
-      elseif slot and urgent and promotedBubble < v.bubblePromotionsPerFrame then
+      elseif slot and urgent and (imminent or promotedBubble < v.bubblePromotionsPerFrame) then
         T.promote[#T.promote + 1] = c
         c.promoting = true
         promotedNow = true
+        queued = true
+        T.reserved[c] = nil
         promotedBubble = promotedBubble + 1
         freeSlots = freeSlots - 1
         st.bubble = st.bubble + 1
@@ -623,6 +646,7 @@ function M.update(T, ctx)
         T.promote[#T.promote + 1] = c
         c.promoting = true
         promotedNow = true
+        queued = true
         promoted = promoted + 1
         freeSlots = freeSlots - 1
         if forced and not hidden then st.forced = st.forced + 1 end
@@ -644,11 +668,12 @@ function M.update(T, ctx)
       -- Decided on the reach without the steering margin, the same as the clearing above (contrarian on the round 3
       -- code #2: a car pacing him in the next lane gave way and came back every frame)
       local failing = c.bindFailAt and now - c.bindFailAt < 1.0
-      if must and (not promotedNow or failing) and not c.gaveWay
+      if must and (not promotedNow or failing or overlapForced[c]) and not c.gaveWay
         and (overlapForced[c] or wr < v.giveWay_s and M.worldReach(c, ctx, c.cwId, true) < v.giveWay_s) then
         c.gaveWay, c.gaveWayAt = true, now
-        -- a bind failing with him on its spot: not tried again while it is hidden (round 3 #7)
-        if promotedNow then
+        -- a bind failing with him on its spot: not tried again while it is hidden (round 3 #7); only a car really
+        -- queued this frame gives its slot back (round 4 #2: one that only evicted never took one: the cap)
+        if queued then
           for k = #T.promote, 1, -1 do if T.promote[k] == c then table.remove(T.promote, k) end end
           c.promoting = nil
           freeSlots = freeSlots + 1
