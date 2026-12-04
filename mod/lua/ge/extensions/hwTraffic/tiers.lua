@@ -313,7 +313,9 @@ function M.worldReach(c, ctx, cwId, noSteer)
     local plen, pw = pc and pc.len or 4.6, pc and pc.width or 1.9
     local cl, cw = c.len or 4.6, c.width or 1.9
     local HA = plen / 2 + cl / 2 * ca + cw / 2 * sa + v.contactPad_m
-    local HB = pw / 2 + cl / 2 * sa + cw / 2 * ca + v.contactPadSide_m
+    -- (without steering, the give-way / hand-back reach: the bodies themselves across, no pad: a car pacing him 0.28 m
+    -- clear in the next lane is not about to be driven through, contrarian on the round 9 code #1)
+    local HB = pw / 2 + cl / 2 * sa + cw / 2 * ca + (noSteer and 0 or v.contactPadSide_m)
     -- behind him he can only brake back onto a car while he is moving forward and it is moving on (onto a stopped one,
     -- or from a standstill, he would have to reverse: contrarian on the round 4 code #6)
     local pf = (p.wvx or 0) * ux + (p.wvy or 0) * uy
@@ -363,8 +365,7 @@ function M.update(T, ctx)
       -- (without the steering margin: a car pacing him in the next lane is not about to be driven through, contrarian
       -- on the round 2 code #2)
       if c.gaveWay and (c.tier == 'real' or c.removed or not p
-        or M.worldReach(c, ctx, c.cwId, true) > v.giveWayClear_s and not M.insideHim(c, ctx)
-        and not M.touchingHim(c, ctx)) then
+        or M.worldReach(c, ctx, c.cwId, true) > v.giveWayClear_s and not M.touchingHim(c, ctx)) then
         c.gaveWay, c.handedBackHidden = nil, nil
       end
     end
@@ -590,7 +591,8 @@ function M.update(T, ctx)
     local wanted = want[c] or urgent
     -- (a soft body handed back hidden against him is not promoted again while it is hidden: contrarian on the round 4
     -- code #3, it came straight back stalled against him)
-    if wanted and c.tier ~= 'real' and not c.promoting and not (c.gaveWay and (c.handedBackHidden or inside[c])) then
+    if wanted and c.tier ~= 'real' and not c.promoting and not (c.gaveWay and (c.handedBackHidden or inside[c]
+      or c.bindFailAt and now - c.bindFailAt < 1.0)) then
       -- a bind that failed because its spot was taken waits a moment before the next try (and takes no slot from
       -- another real car meanwhile): 0.8.1-test tried again every frame. A must car about to be reached tries again
       -- at once (forceRetry_s, box reach: contrarian review 2 #3, the lane reach < 3 s undid every cooldown)
@@ -711,8 +713,11 @@ function M.update(T, ctx)
       -- A car overlapping him gives way at once even with a slot: its spot is inside him, the bind is always refused
       -- (real.blockedAt) and until then it was drawn inside him (contrarian on the round 6 code #1); it is not queued
       -- again while it overlaps him (below, the candidates)
+      -- Hidden only when he drives through it (touching) or is about to (reach without steering): a car whose bind is
+      -- refused ("inside", e.g. pacing him in the next lane while he drives near the line) stays drawn while nothing
+      -- touches it (contrarian on the round 9 code #1: hidden in plain sight)
       if must and (not promotedNow or failing or inside[c] or touching[c]) and not c.gaveWay
-        and (inside[c] or touching[c] or wr < v.giveWay_s and M.worldReach(c, ctx, c.cwId, true) < v.giveWay_s) then
+        and (touching[c] or wr < v.giveWay_s and M.worldReach(c, ctx, c.cwId, true) < v.giveWay_s) then
         c.gaveWay, c.gaveWayAt = true, now
         -- a bind failing with him on its spot: not tried again while it is hidden (round 3 #7); only a car really
         -- queued this frame gives its slot back (round 4 #2: one that only evicted never took one: the cap); one drawn
