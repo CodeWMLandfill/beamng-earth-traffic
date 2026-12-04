@@ -558,6 +558,12 @@ function M.finishBind(e)
   -- the body's middle on the model car's middle, not the refnode (0.9.3: soft-body swap-ins moved 0.5-2 m)
   -- (not a semi with its trailer: the hitch is measured from the tractor's refnode)
   if not withTrailer then x, y = M.refCentre(e, veh, x, y, dx, dy) end
+  -- lead (config.v.swapLead_s): measured in game, the body showed up ahead of the model car by its speed x ~0.15 s
+  local lead = (config.v.swapLead_s or 0) * (speed or 0)
+  if lead ~= 0 and not withTrailer then
+    local n = math.sqrt(dx * dx + dy * dy)
+    if n > 1e-6 then x, y = x + dx / n * lead, y + dy / n * lead end
+  end
   local ok, err = pcall(M.teleVel, veh, vec3(x, y, g), dir, speed, M.clearOf(e, veh))
   if ok and withTrailer then
     -- the trailer behind it, on the same lane at the same speed, then hitched (UNVERIFIED: hwTrafficVE.couple)
