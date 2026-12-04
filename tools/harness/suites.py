@@ -1089,3 +1089,15 @@ SUITES['drive-ut-i215'] = {
     'earth': True,
     'steps': earth_start(**I215_EAST) + [{'do': 'config', **_PLAYER}] + _WARM + drive_steps(minutes=5),
 }
+
+# Overnight 2026-12-04: long-i405 (12:30) stood still 20 minutes behind a queue that never moved. The same start,
+# with tools/harness/stall_probe.lua (each soft body's lane, speed asked, IDM acceleration, leader) every 30 s.
+_STALL = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'stall_probe.lua'), encoding='utf-8').read()
+SUITES['stall-i405'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=12.5)) + [{'do': 'config', **_PLAYER}] + _WARM + [
+        {'do': 'freeze', 'on': False}, {'mark': 'drive'},
+        {'do': 'autopilot', 'on': True, 'speed_kmh': 105, 'launch': True}] +
+        [s for k in range(8) for s in ({'sleep': 30}, {'do': 'lua', 'code': _STALL, 'timeout': 30, 'save': f'stall_{k:02d}'})] +
+        [{'do': 'autopilot', 'on': False}, {'mark': 'end'}],
+}

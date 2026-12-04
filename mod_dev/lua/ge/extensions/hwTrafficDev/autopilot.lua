@@ -56,6 +56,19 @@ local function pursue(veh, S1, dt)
     if gapMin < want * 2 then vT = math.max(0, math.min(M.speed, (M.leadV or 0) + (gapMin - want) * 0.4)) end
   end
   M.gap = gapMin
+  -- overnight 2026-12-04 (long-i405): the test car stood 20 minutes behind a wreck in its lane. Held up nearly
+  -- stopped for 10 s: move one lane over (left if it can, else right)
+  if gapMin and gapMin < 15 and v < 1 then
+    M.heldT = (M.heldT or 0) + (dt or 0)
+    if M.heldT > 10 then
+      local micro2 = P('micro')
+      local n = math.max(1, math.floor(micro2.lanesSmooth(cw, S1.player.s) + 0.5))
+      M.lane = (M.lane + 1 < n) and M.lane + 1 or math.max(0, M.lane - 1)
+      M.heldT, M.laneMoves = 0, (M.laneMoves or 0) + 1
+    end
+  else
+    M.heldT = 0
+  end
   local err = vT - v
   integ = math.max(-5, math.min(5, integ + err * (dt or 0)))
   local u = 0.15 * err + 0.03 * integ

@@ -624,7 +624,7 @@ real.onBound = function(car, e)
   diag.event('tier', { car = car.id, to = 'real', reach = car.reachT, s = car.s })
 end
 -- a swapped-in car that kept slewing off the road (real.lua swap yaw guard): back to a puppet in its lane
-real.onSwapFailed = function(car)
+real.onSwapFailed = function(car, _, why)
   if car.vid then fade.vehicleDone(car.vid) end
   real.unbind(car)
   tiers.onDemoted(S.T, car, world.now())
@@ -632,7 +632,7 @@ real.onSwapFailed = function(car)
   car.fadeSkip = true
   S.puppetSet[car] = true
   S.lod1Set[car] = true           -- near the player: the lookalike (lod1MinDist_m)
-  diag.event('tier', { car = car.id, to = 'puppet', why = 'swap yaw', s = car.s })
+  diag.event('tier', { car = car.id, to = 'puppet', why = why or 'swap yaw', s = car.s })
 end
 -- a car blocked by a real one fails its bind every frame until the way clears (Aidan's log, 2026-12-02: 30 lines a
 -- second for the same car, each a synchronous write to beamng.log): one line per car per 5 s, with the count

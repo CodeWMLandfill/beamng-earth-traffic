@@ -684,6 +684,8 @@ end
 
 -- demote: the model car takes over from the vehicle's current state (already pinned), the vehicle parks
 M.LEAN_M = 0.6
+M.PULL_MS = 2.5
+M.STALL_REPLAN_S, M.STALL_GIVEUP_S = 6, 15
 M.REAL_T, M.REAL_S0_M = 1.3, 1.5
 M.STUCK_DEG = 60
 M.STUCK_S = 4
@@ -1023,6 +1025,9 @@ function M.updateBound(e, ms, by, steerNow)
     -- already negative when the gap is short), and a stopped car that should go gets its target again every 2 s.
     local horizon = (a > 0 and car.v < 3) and 3.0 or 1.0
     local target = math.max(0, math.min(v0, car.v + a * horizon))
+    -- stall-i405 2026-12-04: a queue head asked 0.9 m/s (a = 0.3) and the game AI never pulled away at it. From a
+    -- stop with room to go (a > 0.2) the limit is at least PULL_MS; the longer soft-body gap (REAL_S0_M) is the margin
+    if a > 0.2 and car.v < M.PULL_MS then target = math.max(target, math.min(v0, M.PULL_MS)) end
     local t = now()
     local stuck = target > 0.5 and math.abs(vAlong) < 0.3 and t - (e.lastSpeedT or -1e9) > 2
     -- 2026-12-04 drive: soft bodies looked ~14 km/h slower than the drawn cars. Every 5 s per car: the speed asked and
@@ -1035,6 +1040,28 @@ function M.updateBound(e, ms, by, steerNow)
       veh:queueLuaCommand(string.format('ai.setSpeedMode("limit"); ai.setSpeed(%.2f)', target))
       e.lastSpeed, e.lastSpeedT = target, t
       M.stats.speedCalls = M.stats.speedCalls + 1
+    end
+    -- overnight 2026-12-04 (long-i405, stall-i405): after a crash near the player, soft bodies with a clear lane
+    -- ahead (speed asked 3-6 m/s) stood still for 20 minutes, and every car behind them with them; being near the
+    -- stopped player, none was ever handed back. A car that should go but has not moved for STALL_REPLAN_S gets its
+    -- route planned afresh; still standing after STALL_GIVEUP_S it goes back to the model, which moves it
+    if target > 1 and math.abs(vAlong) < 0.3 then
+      e.stallSince = e.stallSince or t
+      if t - e.stallSince > M.STALL_REPLAN_S and not e.stallReplanned then
+        e.stallReplanned = true
+        e.routeKey = nil
+        M.route(e, cw, true)
+      elseif t - e.stallSince > M.STALL_GIVEUP_S and M.onSwapFailed then
+        M.stats.stalls = (M.stats.stalls or 0) + 1
+        diag.log('W', 'real', 'car %d stood %.0f s with %.1f m/s asked: handed back to the model', e.vid,
+          t - e.stallSince, target)
+        diag.event('stall', { vid = e.vid, car = car.id, s = s, lane = car.lane, ask = target, dur = t - e.stallSince })
+        e.stallSince, e.stallReplanned = nil, nil
+        M.onSwapFailed(car, e, 'stalled')
+        return true
+      end
+    else
+      e.stallSince, e.stallReplanned = nil, nil
     end
     M.route(e, cw, false)
   end
