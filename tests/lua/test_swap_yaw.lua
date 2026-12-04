@@ -95,7 +95,7 @@ end
 -- i405-reload 2026-12-03: the parked heading (149 deg) was still read up to 0.6 s after the teleport. A heading that
 -- has not moved from its first reading is not judged before 1 s; one that turns is.
 function S.stale_parked_heading_is_not_a_slew()
-  local E, config, real, ms, veh, e, car = setup()
+  local _, _, real, ms, veh, e = setup()
   local by = require('hwTraffic/micro').sortLanes(ms)
   local world = require('hwTraffic/world')
   veh.dir = vec3(-0.857, 0.515, 0)                        -- 149 deg off the road, the parked heading

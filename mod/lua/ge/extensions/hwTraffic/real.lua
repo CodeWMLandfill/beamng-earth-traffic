@@ -952,7 +952,8 @@ function M.updateBound(e, ms, by, steerNow)
     -- after the teleport. A stale reading stays exactly the parked one; a real slew turns. So it is judged once the
     -- heading has moved from its first reading (more than 2 deg), or after 1 s whatever it reads.
     if not ck.h0x then ck.h0x, ck.h0y = hdx, hdy end
-    local turned = (hdx * ck.h0x + hdy * ck.h0y) / math.max(1e-6, math.sqrt((hdx * hdx + hdy * hdy) * (ck.h0x * ck.h0x + ck.h0y * ck.h0y))) < math.cos(math.rad(2))
+    local hn0 = math.sqrt((hdx * hdx + hdy * hdy) * (ck.h0x * ck.h0x + ck.h0y * ck.h0y))
+    local turned = (hdx * ck.h0x + hdy * ck.h0y) / math.max(1e-6, hn0) < math.cos(math.rad(2))
     local settled = ck.frames > 3 and now() - ck.t0 > 0.15 and (turned or now() - ck.t0 > 1.0)
     local seen = false
     if roadErr > config.v.swapYawLimit_deg and settled then

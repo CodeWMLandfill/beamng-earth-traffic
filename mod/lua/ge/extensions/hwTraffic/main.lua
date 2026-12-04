@@ -787,8 +787,8 @@ local function update(dtReal, dtSim)
     nearmodels.checkMaterials(real.pool)
     if config.t.nearTier then
       -- a model file not loaded yet waits for a calm moment (nearmodels.loadPending: chaos-i405 400 ms hitches)
-      local pv, sp = world.playerVehicle(), nil
-      if pv then local vel = pv:getVelocity(); sp = math.sqrt(vel.x * vel.x + vel.y * vel.y + vel.z * vel.z) end
+      local pveh, sp = world.playerVehicle(), nil
+      if pveh then local vel = pveh:getVelocity(); sp = math.sqrt(vel.x * vel.x + vel.y * vel.y + vel.z * vel.z) end
       local sta = rawget(_G, 'simTimeAuthority')
       nearmodels.loadPending(sta and sta.getPause and sta.getPause() or false, sp, world.now())
     end

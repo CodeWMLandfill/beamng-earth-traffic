@@ -89,7 +89,7 @@ function S.lod2_range_adapts_to_traffic()
   config.t.viewCull = cull0
   print(string.format('      LOD 2 range: busy road %.1f km (%d cars), quiet road %.1f km (%d cars)', cityR / 1000, cityN,
     ruralR / 1000, ruralN))
-  T.ok(cityR < 8000 and cityN <= 600 and cityN > 500, 'busy road: range pulled in to fit the cap')
+  T.ok(cityR < 8000 and cityN <= 600 and cityN > 500, string.format('busy road: range pulled in to fit the cap (%.0f m, %d cars)', cityR, cityN))
   T.ok(ruralR > 9000 and ruralN > 0 and ruralN < 600, 'quiet road: range out to the max, under the cap')
   T.ok(cityR < ruralR, 'range shrinks with traffic')
 end

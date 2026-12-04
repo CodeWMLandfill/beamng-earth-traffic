@@ -306,7 +306,7 @@ function M.update(T, ctx)
               end
               if hit then
                 -- 2026-12-04 drive: the guard's actions were not logged. An event when a car first comes under it
-                if not ((c.guardUntil or -huge) > now) then
+                if (c.guardUntil or -huge) <= now then
                   st.guardNew = (st.guardNew or 0) + 1
                   diag.event('guard', { car = c.id, cw = cwId, own = cwId == p.cw, tier = c.tier, d = sqrt(d2), tca = tca,
                     v = c.v, near = sqrt(d2) < nearM + size or nil })
