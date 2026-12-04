@@ -165,7 +165,7 @@ function M.insideHim(c, ctx)
   if not okR then return false end
   local ms = ctx.lists and ctx.lists[c.cwId]
   if not (real and real.bindPose and ms and ms.cw) then return false end
-  local x, y, dx, dy = real.bindPose(c, ms.cw, { x = p.x, y = p.y, len = pc.len, width = pc.width })
+  local x, y, dx, dy = real.bindPose(c, ms.cw, { x = p.x, y = p.y, dx = p.dx, dy = p.dy, len = pc.len, width = pc.width })
   if not x then return false end
   return real.blockedByPlayer(x, y, dx, dy, c.len, c.width or 1.9, config.v.forcedSpacing_m, p.x, p.y, p.dx, p.dy,
     pc.len, pc.width) and true or false
@@ -381,14 +381,26 @@ function M.update(T, ctx)
   local cands = {}
   T.candidates = cands
   local st = T.stats
-  -- cars that gave way (hidden, see below) come back once the player is clear of them, or they are real / gone
+  -- cars that gave way (hidden, see below) come back once the player is clear of them, or they are real / gone.
+  -- Held: one within the forced spacing of his nose or tail (bodies, no side pad) stays hidden while he moves, and
+  -- for giveWayHold_s after he stops: in stop-go 0.3 m behind a car that cannot bind it was hidden at every creep and
+  -- shown at every stop (contrarian on the round 12 code #3). After a longer stop it is shown (a red light, his mirror:
+  -- contrarian on the round 13 plan #3).
+  if p and math.abs(p.vs or 0) > 0.3 then T.heMovedAt = now end
+  local function held(c)
+    if not (pc and p.x and ctx.posOf) or now - (T.heMovedAt or -huge) > v.giveWayHold_s then return false end
+    local x, y, _, dx, dy = ctx.posOf(c, p.cw)
+    if not x then return false end
+    return M.overlap({ x = p.x, y = p.y, dx = p.dx, dy = p.dy, len = pc.len, width = pc.width or 1.9 },
+      { x = x, y = y, dx = dx, dy = dy, len = c.len, width = c.width or 1.9 }, v.forcedSpacing_m / 2, 0)
+  end
   for _, ms in pairs(ctx.lists or {}) do
     for _, c in ipairs(ms.cars or {}) do
       -- (without the steering margin: a car pacing him in the next lane is not about to be driven through, contrarian
       -- on the round 2 code #2)
       if c.gaveWay and (c.tier == 'real' or c.removed or not p
         or M.worldReach(c, ctx, c.cwId, c.handedBackHidden and 'handBack' or true) > v.giveWayClear_s
-        and not M.touchingHim(c, ctx)) then
+        and not M.touchingHim(c, ctx) and not held(c)) then
         c.gaveWay, c.handedBackHidden = nil, nil
       end
     end
@@ -628,7 +640,9 @@ function M.update(T, ctx)
       local inView, dist = true, 0
       if ctx.cam and x then inView, dist = view(ctx.cam, x, y, z + 0.8) end
       local hidden = (not inView) or dist > v.hiddenDist_m
-      local forced = urgent or (c.reachT or huge) <= v.forceAt_s
+      -- (a car this near is always a forced bind: insideHim measures it that way, and a plain bind checked the wider
+      -- spacing and was refused for him, contrarian on the round 13 plan #1)
+      local forced = urgent or (c.reachT or huge) <= v.forceAt_s or (c.gap or huge) < 3
       -- about to be hit (within giveWay_s): no per-frame cap on evictions or promotions (contrarian on the round 4
       -- code #4: the third car in a frame gave way while soft bodies he was not touching were there)
       local imminent = must and (overlapForced[c] or wr < v.giveWay_s)
