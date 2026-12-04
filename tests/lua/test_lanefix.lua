@@ -503,4 +503,28 @@ function S.two_edges_a_metre_apart_in_turn_change_it_once_at_most()
   end)
 end
 
+-- contrarian on the confirm rule #1: re-measures alternating +1 / -1 m around a pick no longer offered re-pended
+-- forever (stale, a re-measure every 2 s): a disagreeing confirm counts as a miss
+function S.confirm_that_never_agrees_ends()
+  local cw = ourCw(3)
+  local roads = { { x = 0.0, r = 5.4, lanes = '+++', oneWay = true, north = true },
+                  { x = 1.0, r = 5.4, lanes = '+++', oneWay = true, north = true, hidden = true },
+                  { x = -1.0, r = 5.4, lanes = '+++', oneWay = true, north = true, hidden = true } }
+  withStubs(graph(roads), function()
+    local world = require('hwTraffic/world')
+    local savedNow, t = world.now, 1000
+    world.now = function() return t end
+    settle(cw, 500)
+    roads[1].hidden = true
+    t = t + lanefix.REMEASURE_S + 0.1
+    for k = 1, 8 do
+      roads[2].hidden, roads[3].hidden = k % 2 == 0, k % 2 == 1
+      settle(cw, 500)
+      t = t + 2.1
+    end
+    world.now = savedNow
+    T.ok(math.abs(drawnX(cw, 1, 500)) > 0.5, 'moved off the road that is gone')
+  end)
+end
+
 return S

@@ -345,8 +345,14 @@ function M.update(cw, sCentre, budget, zAt, dt)
             elseif abs(a - smp.free) < M.FLIP_M and not back then
               -- a change under a lane-sized FLIP_M (a refinement of the same edge) is taken once a quick re-measure,
               -- CONFIRM_S later, agrees (lanes-ut-i80: samples 0.8 m off for 24 s)
-              if smp.pend and abs(a - smp.pend) <= M.STICK_M then smp.miss, smp.pend = nil, nil
-              else smp.pend, smp.t, missed = a, now - M.REMEASURE_S + M.CONFIRM_S, true end
+              -- (a confirm that disagrees counts as a miss: re-measures alternating around a pick no longer offered
+              -- re-pended forever, contrarian on the confirm rule #1)
+              if smp.pend and (abs(a - smp.pend) <= M.STICK_M or (smp.miss or 0) >= M.MISS_N) then
+                smp.miss, smp.pend = nil, nil
+              else
+                if smp.pend then smp.miss = (smp.miss or 0) + 1 end
+                smp.pend, smp.t, missed = a, now - M.REMEASURE_S + M.CONFIRM_S, true
+              end
             elseif (smp.miss or 0) < M.MISS_N then smp.miss, smp.pend, smp.t, missed = (smp.miss or 0) + 1, nil, now, true
             else smp.miss, smp.pend = nil, nil end
           end
