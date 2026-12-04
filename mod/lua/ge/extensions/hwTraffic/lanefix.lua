@@ -206,7 +206,8 @@ local function measure(cw, s, zAt)
   local n, w = ours(cw, s)
   local best, bestB, why
   local cands = {}
-  local edges = {}                -- the usable edges found (n1, n2, ...): where the game's lane layout changes (joints)
+  -- each candidate's edge (n1, n2 per candidate, in the candidates' order): where the game's lane layout changes (joints)
+  local edges, sEdges = {}, {}
   local sBest, sB, sCands = nil, nil, {}
   -- the closest edge to our centre, our rightmost and our leftmost lane: one of them is ours even where our line is a
   -- lane off and the other carriageway or a ramp lies nearer to it
@@ -226,19 +227,22 @@ local function measure(cw, s, zAt)
       if pa and pb and not level then why = 'level' end
       if pa and pb and level then
         local a, b, all, short = M.fromEdge(x, y, dx, dy, n, w, pa, pb, ra, rb, lanes, oneWay)
-        if a then edges[#edges + 1] = n1; edges[#edges + 1] = n2 end
         if a and short then
-          for _, ak in ipairs(all) do sCands[#sCands + 1] = ak; sCands[#sCands + 1] = b end
+          for _, ak in ipairs(all) do
+            sCands[#sCands + 1] = ak; sCands[#sCands + 1] = b; sEdges[#sEdges + 1] = n1; sEdges[#sEdges + 1] = n2
+          end
           if not sBest or abs(a) < abs(sBest) then sBest, sB = a, b end
         elseif a then
-          for _, ak in ipairs(all) do cands[#cands + 1] = ak; cands[#cands + 1] = b end
+          for _, ak in ipairs(all) do
+            cands[#cands + 1] = ak; cands[#cands + 1] = b; edges[#edges + 1] = n1; edges[#edges + 1] = n2
+          end
           if not best or abs(a) < abs(best) then best, bestB = a, b end
         else why = b end
       end
     end
   end
   if best then M.stats.used = M.stats.used + 1; return best, bestB, cands, edges end
-  if sBest then M.stats.used = M.stats.used + 1; M.stats.short = (M.stats.short or 0) + 1; return sBest, sB, sCands, edges end
+  if sBest then M.stats.used = M.stats.used + 1; M.stats.short = (M.stats.short or 0) + 1; return sBest, sB, sCands, sEdges end
   if why == 'wrong way' then M.stats.wrongWay = M.stats.wrongWay + 1
   elseif why == 'far' then M.stats.far = M.stats.far + 1 else M.stats.none = M.stats.none + 1 end
   return false, why or 'no road'
@@ -317,11 +321,12 @@ end
 -- extra findClosestRoad probes): from the edges sample i measured, along the road our way, the first node where the
 -- edge's lane count or radius changes, if it lies between the two samples and the road on from it reaches an edge
 -- sample i + 1 measured. The change is then made close round that node (mapG), over JOINT_PER_M m per m of the largest
--- sideways change across our lanes, JOINT_MIN..JOINT_MAX m. A pair with no node found is marked and looked at again
+-- sideways change across our lanes, JOINT_MIN..JOINT_MAX m (at most ~0.15 m sideways per m, ~9 deg: physics cars
+-- steer to points on this map, contrarian #7). A pair with no node found is marked and looked at again
 -- only after REMEASURE_S or a change of either sample's target (no search every frame: contrarian #3, #4).
 M.JOINT_M = 0.3
-M.JOINT_PER_M = 8
-M.JOINT_MIN, M.JOINT_MAX = 8, 20
+M.JOINT_PER_M = 10
+M.JOINT_MIN, M.JOINT_MAX = 12, 20
 M.JOINT_HOPS = 6
 M.stats.joints = 0
 
@@ -344,45 +349,65 @@ local function edgeAt(m, a, b, id)
   return #(e.lanes or ''), r
 end
 
--- the node between samples i and i + 1 where the game's lanes change, or nil
+-- the edge (n1, n2) of a sample's candidate equal to (a, b), or nil (a target carried over a reload, or one the
+-- majority took from a neighbour, has none)
+local function edgeOfTarget(smp)
+  local c, e = smp.cands, smp.edges
+  if not (c and e) then return nil end
+  for k = 1, #c, 2 do
+    if c[k] == smp.ta and c[k + 1] == smp.tb and e[k] then return e[k], e[k + 1] end
+  end
+  return nil
+end
+
+-- the node between samples i and i + 1 where the game's lanes change, or nil. Contrarian on the joint code: the walk
+-- starts on the edge sample i's target came from (an outer probe's ramp edge started walks that found the ramp's merge
+-- node: a false joint at every gore), goes on along the road with the least sideways change per metre (a short ramp
+-- edge beat the mainline on absolute offset), and the node counts only where the layout changes once, straight to the
+-- one of the edge sample i + 1's target came from (a taper stepping at several nodes stays linear).
 local function findJoint(cw, m, P, Q, s0, s1)
-  local want = {}
-  for c = 1, #(Q.edges or {}), 2 do want[ekey(Q.edges[c], Q.edges[c + 1])] = true end
-  for c = 1, #(P.edges or {}), 2 do
-    local a, b = P.edges[c], P.edges[c + 1]
-    local sa, la = nodeS(cw, m, a, s0)
-    local sb, lb = nodeS(cw, m, b, s0)
-    if sa and sb and sa ~= sb then
-      if sa > sb then a, b, sa, sb, la, lb = b, a, sb, sa, lb, la end
-      -- walk on from b (the node ahead in our travel)
-      local cur, ahead, sAh, lAh = a, b, sb, lb
-      local found
-      for _ = 1, M.JOINT_HOPS do
-        if sAh > s1 + 1 then break end
-        local nd = m.nodes[ahead]
-        local nN, nR = edgeAt(m, cur, ahead, ahead)
-        if not (nd and nN) then break end
-        local nxt, sN, lN
-        for id in pairs(nd.links or {}) do
-          if id ~= cur then
-            local si, li = nodeS(cw, m, id, sAh)
-            if si and li and si > sAh + 0.5 then
-              local ds = si - sAh
-              local d = sqrt(ds * ds + (li - lAh) ^ 2)
-              if ds / d > M.ALONG and (not nxt or abs(li - lAh) < abs(lN - lAh)) then nxt, sN, lN = id, si, li end
-            end
-          end
+  local a, b = edgeOfTarget(P)
+  local qa, qb = edgeOfTarget(Q)
+  if not (a and qa) then return nil end
+  local qN, qR = edgeAt(m, qa, qb, qa)
+  local qK = ekey(qa, qb)
+  if ekey(a, b) == qK or not qN then return nil end
+  local sa, la = nodeS(cw, m, a, s0)
+  local sb, lb = nodeS(cw, m, b, s0)
+  if not (sa and sb) or sa == sb then return nil end
+  if sa > sb then a, b, sa, sb, la, lb = b, a, sb, sa, lb, la end
+  local cur, ahead, sAh, lAh = a, b, sb, lb
+  local found
+  for _ = 1, M.JOINT_HOPS do
+    if sAh > s1 + 1 then return nil end
+    local nd = m.nodes[ahead]
+    local nN, nR = edgeAt(m, cur, ahead, ahead)
+    if not (nd and nN) then return nil end
+    local nxt, sN, lN, bestK
+    for id in pairs(nd.links or {}) do
+      if id ~= cur then
+        local si, li = nodeS(cw, m, id, sAh)
+        if si and li and si > sAh + 0.5 then
+          local ds = si - sAh
+          local d = sqrt(ds * ds + (li - lAh) ^ 2)
+          local k = abs(li - lAh) / ds
+          if ds / d > M.ALONG and (not bestK or k < bestK) then nxt, sN, lN, bestK = id, si, li, k end
         end
-        if not nxt then break end
-        local n2, r2 = edgeAt(m, ahead, nxt, ahead)
-        if not found and n2 and (n2 ~= nN or abs(r2 - nR) > 0.25) then
-          if sAh < s0 - 1 or sAh > s1 + 1 then break end
-          found = sAh
-        end
-        if found and want[ekey(ahead, nxt)] then return found end
-        cur, ahead, sAh, lAh = ahead, nxt, sN, lN
       end
     end
+    if not nxt then return nil end
+    local n2, r2 = edgeAt(m, ahead, nxt, ahead)
+    if not n2 then return nil end
+    local changed = n2 ~= nN or abs(r2 - nR) > 0.25
+    if changed then
+      if found or sAh < s0 - 1 or sAh > s1 + 1 then return nil end   -- a second change: a stepped taper, linear
+      -- (the layout after it must be sample i + 1's)
+      local nR2 = select(2, edgeAt(m, ahead, nxt, nxt))
+      if n2 ~= qN or abs(nR2 - qR) > 0.25 and abs(r2 - qR) > 0.25 then return nil end
+      found = sAh
+    end
+    if found and ekey(ahead, nxt) == qK then return found end
+    cur, ahead, sAh, lAh = ahead, nxt, sN, lN
   end
   return nil
 end
@@ -391,15 +416,15 @@ function joints(cw, g, i0, K, now)
   local mp = rawget(_G, 'map')
   if not (mp and mp.getMap) then return end
   local m
-  local n, w = nil, nil
   for i = i0 - K, i0 + K - 1 do
     local P, Q = g.k[i], g.k[i + 1]
     if P and Q and P.ok and Q.ok and P.ta and Q.ta then
       local jt = P.joint
       if not jt or jt.ta0 ~= P.ta or jt.tb0 ~= P.tb or jt.ta1 ~= Q.ta or jt.tb1 ~= Q.tb or now - jt.t >= M.REMEASURE_S then
-        if not n then n, w = ours(cw, i * M.STEP) end
+        local n, w = ours(cw, (i + 0.5) * M.STEP)
         local hw = (n - 1) / 2 * w
         local d = max(abs(Q.ta - P.ta + (Q.tb - P.tb) * hw), abs(Q.ta - P.ta - (Q.tb - P.tb) * hw))
+        local old = jt
         jt = { ta0 = P.ta, tb0 = P.tb, ta1 = Q.ta, tb1 = Q.tb, t = now }
         if d > M.JOINT_M and P.edges and Q.edges then
           if not m then
@@ -407,11 +432,12 @@ function joints(cw, g, i0, K, now)
             m = ok and r and r.nodes and r or false
           end
           if not m then return end
+          M.stats.jointSearches = (M.stats.jointSearches or 0) + 1
           local sJ = findJoint(cw, m, P, Q, i * M.STEP, (i + 1) * M.STEP)
           if sJ then
             jt.s = sJ
             jt.T = max(M.JOINT_MIN, min(M.JOINT_MAX, M.JOINT_PER_M * d))
-            M.stats.joints = M.stats.joints + 1
+            if not (old and old.s) then M.stats.joints = M.stats.joints + 1 end
           end
         end
         P.joint = jt

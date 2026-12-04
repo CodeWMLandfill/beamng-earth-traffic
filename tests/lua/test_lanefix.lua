@@ -535,7 +535,7 @@ end
 
 -- one carriageway as a single chain of edges (nodes every 50 m and at each joint), road k from joints[k-1] to joints[k]:
 -- the edges carry their own end positions (inPos / outPos) and radii, as Earth's graph does
-local function chain(roads, joints, south)
+local function chain(roads, joints, south, branch)
   local ys = {}
   for y = 0, 2000, 50 do ys[#ys + 1] = y end
   for _, j in ipairs(joints) do ys[#ys + 1] = j end
@@ -561,6 +561,16 @@ local function chain(roads, joints, south)
       segs[#segs + 1] = { y0 = y0, y1 = y1, a = a, b = b, x = rd.x }
     end
   end
+  -- a ramp leaving the mainline node at branch.y0 to the right, branch.slope m sideways per m (a short first edge)
+  if branch then
+    local from = nodes['c:' .. branch.y0]
+    local px, py = from.pos.x + branch.dx, branch.y0 + branch.len
+    nodes['b:1'] = { pos = { x = px, y = py, z = 0 }, radius = branch.r, links = {} }
+    local e = { inNode = 'c:' .. branch.y0, outNode = 'b:1', lanes = branch.lanes, oneWay = true, inRadius = branch.r,
+      outRadius = branch.r }
+    from.links['b:1'] = e
+    nodes['b:1'].links['c:' .. branch.y0] = e
+  end
   local function closest(p)
     for _, sg in ipairs(segs) do
       if p.y >= sg.y0 and p.y < sg.y1 then return sg.a, sg.b, math.abs(p.x - sg.x) end
@@ -580,7 +590,7 @@ local function nearestErr(xs, v)
   return best
 end
 -- one joint case: our 3 lanes over road r1 up to the node at J, r2 after it. south: we (and the edges) run south.
-local function jointCase(J, r1, r2, south, label)
+local function jointCase(J, r1, r2, south, label, branch)
   local cw = ourCw(3)
   if south then
     local pts = {}
@@ -590,7 +600,7 @@ local function jointCase(J, r1, r2, south, label)
   end
   -- s along our line at world y
   local function sOf(y) return south and 2000 - y or y end
-  withStubs(chain({ r1, r2 }, { J }, south), function()
+  withStubs(chain({ r1, r2 }, { J }, south, branch), function()
     for _ = 1, 400 do lanefix.update(cw, sOf(J), 50, nil, 0.1) end
     local before, after = south and r2 or r1, south and r1 or r2
     local n1 = #before.lanes
@@ -643,6 +653,22 @@ function S.lane_count_change_is_made_at_the_game_node()
   jointCase(1024, r1, r2, false, 'node 1 m before a sample')
   jointCase(1010, r1, { x = -1.0, r = 11, lanes = '+++++' }, false, 'wider lanes, same count')
   jointCase(1010, r1, r2, true, 'southbound')
+  -- a ramp leaving the mainline at the sample before the node, on a short edge only 0.3 m off our line's direction at
+  -- first: the walk stays on the mainline (contrarian on the joint code #2)
+  jointCase(1010, r1, r2, false, 'ramp leaving before the node', { y0 = 1000, len = 8, dx = 0.3, lanes = '+', r = 2.4 })
+end
+
+-- a taper stepping at two nodes between the same two samples: no one node to make the change at, kept linear
+function S.stepped_taper_stays_linear()
+  local cw = ourCw(3)
+  withStubs(chain({ { x = -2.0, r = 10, lanes = '+++++' }, { x = -2.0, r = 11, lanes = '+++++' },
+                    { x = -1.5, r = 12, lanes = '++++++' } }, { 1005, 1015 }), function()
+    local j0 = lanefix.stats.joints or 0
+    settle(cw, 1000)
+    T.ok((lanefix.stats.joints or 0) == j0, 'no joint: ' .. tostring((lanefix.stats.joints or 0) - j0))
+    local a0, a1 = lanefix.mapAB(cw, 1000), lanefix.mapAB(cw, 1025)
+    T.near(lanefix.mapAB(cw, 1012.5), (a0 + a1) / 2, 0.01, 'linear between the samples')
+  end)
 end
 
 -- Earth's tapers proper (the radius changing along an edge, no node where the layout changes): no joint, the samples
@@ -650,8 +676,9 @@ end
 function S.gradual_taper_with_no_node_stays_linear()
   local cw = ourCw(3)
   withStubs(chain({ { x = 0, r = 6, lanes = '+++' }, { x = 0, r = 6, lanes = '+++' } }, { 1010 }), function()
+    local j0 = lanefix.stats.joints or 0
     settle(cw, 1000)
-    T.ok((lanefix.stats.joints or 0) == 0, 'no joint where nothing changes')
+    T.ok((lanefix.stats.joints or 0) == j0, 'no joint where nothing changes')
     T.near(drawnX(cw, 0, 1012), 4.0, 0.05, 'lane 0 on the right lane')
   end)
 end
