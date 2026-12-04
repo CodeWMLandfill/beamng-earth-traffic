@@ -410,4 +410,30 @@ function S.remeasure_corrects_a_first_pick_two_metres_off()
   end)
 end
 
+-- contrarian on the round 14b code #1: one re-measure where the probes miss the sample's edge and find only another
+-- one took the other edge's pick (and the next took it back): one miss is not a change of the game's road
+function S.one_remeasure_missing_the_edge_changes_nothing()
+  local cw = ourCw(3)
+  local roads = { { x = 1.2, r = 5.4, lanes = '+++', oneWay = true, north = true },
+                  { x = -2.4, r = 5.4, lanes = '+++', oneWay = true, north = true, hidden = true } }
+  withStubs(graph(roads), function()
+    local world = require('hwTraffic/world')
+    local savedNow, t = world.now, 1000
+    world.now = function() return t end
+    settle(cw, 500)
+    lanefix.jumps = nil
+    roads[1].hidden, roads[2].hidden = true, false
+    t = t + lanefix.REMEASURE_S + 0.1
+    settle(cw, 500)
+    local during = drawnX(cw, 1, 500)
+    roads[1].hidden, roads[2].hidden = false, true
+    t = t + lanefix.REMEASURE_S + 0.1
+    settle(cw, 500)
+    world.now = savedNow
+    T.near(during, 1.2, 0.05, 'kept through one miss')
+    T.near(drawnX(cw, 1, 500), 1.2, 0.05, 'and after')
+    T.ok(#(lanefix.jumps or {}) == 0, 'no jumps')
+  end)
+end
+
 return S

@@ -35,6 +35,8 @@ M.STICK_M = 0.6      -- a re-measure keeps a sample's own pick while the game st
 M.SWITCH_M = 1.2     -- ... unless the new pick is this much nearer our line (a wrong first pick: another road; under
                      -- half a game lane, contrarian on the round 14 code #1: 2.5 m locked in a C-D road 1.8 m off).
                      -- Only ever to a pick nearer our line, so two edges cannot take turns.
+M.MISS_N = 2        -- ... and its own pick through this many re-measures that do not offer it at all (the probes found
+                     -- another edge once: contrarian on the round 14b code #1); after that the game's road changed
 M.KEEP_M = 0.5       -- a re-measure moving a sample less than this keeps the old target
 M.ALONG = 0.95         -- the edge must run within ~18 deg of our line
 M.state = {}           -- cwId -> { line, k = { [i] = sample } }; sample = { a, b (shown), ta, tb (target), ok, t }
@@ -318,7 +320,15 @@ function M.update(cw, sCentre, budget, zAt, dt)
           used = used + 1
           M.stats.checks = M.stats.checks + 1
           local a, b, cands = measure(cw, i * M.STEP, zAt)
-          if a then
+          local missed = false
+          if a and smp and smp.ok and smp.free and cands then
+            local offered = false
+            for c = 1, #cands, 2 do if abs(cands[c] - smp.free) <= M.STICK_M then offered = true end end
+            if offered then smp.miss = nil
+            elseif (smp.miss or 0) < M.MISS_N then smp.miss, smp.t, missed = (smp.miss or 0) + 1, now, true
+            else smp.miss = nil end
+          end
+          if a and not missed then
             if smp and smp.ok then
               -- a re-measure keeps the sample's own pick while the game still offers it: at a lane-count taper on
               -- I-405 the closest-road probes found another edge of the game's road at every other re-measure and
@@ -329,7 +339,7 @@ function M.update(cw, sCentre, budget, zAt, dt)
                   if abs(cands[c] - smp.free) <= M.STICK_M and (not keep or abs(cands[c] - smp.free) < abs(keep - smp.free))
                   then keep, kb = cands[c], cands[c + 1] end
                 end
-                if keep and abs(a) > abs(keep) - M.SWITCH_M then a, b = keep, kb end
+                if keep and abs(a) >= abs(keep) - M.SWITCH_M then a, b = keep, kb end
               end
               smp.free, smp.cands, smp.t, smp.why = a, cands, now, nil
             else
@@ -339,6 +349,8 @@ function M.update(cw, sCentre, budget, zAt, dt)
               g.k[i] = smp
             end
             measured[#measured + 1] = i
+          elseif missed then
+            smp.why = nil                -- kept as it is (smp.miss counted above)
           elseif not smp then
             g.k[i] = { ok = false, t = now, why = b }
           else
