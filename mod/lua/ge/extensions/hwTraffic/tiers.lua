@@ -291,7 +291,11 @@ function M.update(T, ctx)
               -- oncoming express lanes 8 m beside the player were all 'near' at 7 m + size; swapped in at 80 km/h
               -- beside the barrier, they crashed (18 soft-body crashes in 4 min)
               local nearM = cwId == p.cw and v.guardNear_m or v.guardNearOther_m
-              if sqrt(d2) < nearM + size then hit = true
+              -- I-5 jam run 2026-12-04 (batch 5): 'near' at 7 m + size took in every car two lanes over in a stopped
+              -- queue; forced into the queue as soft bodies they crashed (25 in 6 min). A car more than guardLat_m to
+              -- the side (two lanes over) is near only by the closest-approach test below
+              local side = n > 1e-6 and abs(rx * dy - ry * dx) / n or 0
+              if sqrt(d2) < nearM + size and side < v.guardLat_m then hit = true
               elseif tca <= v.guard_s then
                 local mx, my = rx + vx * tca, ry + vy * tca
                 hit = sqrt(mx * mx + my * my) < v.guardMiss_m + size * 0.5

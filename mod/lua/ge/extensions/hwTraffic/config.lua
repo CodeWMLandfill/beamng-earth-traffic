@@ -45,11 +45,12 @@ M.v = {
   -- guardMiss_m inside guard_s, or that is within guardNear_m now, MUST be real (like the bubble)
   guardNearOther_m = 3.0,         -- ... 'near' on another carriageway (oncoming lanes beside the player are not a hit)
   guardMaxV_ms = 90,              -- ... no guard while the player moves faster than this (a teleport)
+  guardLat_m = 5.5,               -- ... 'near' only within this to the side (adjacent lane), else by closest approach
   guardDz_m = 3.5,                -- ... cars more than this above or below the player (another level) are not guarded
   guard_s = 4.0, guardMiss_m = 2.5, guardNear_m = 7.0, guardRange_m = 260,      -- (guard_s 3 until 0.9.3)
   realSpacing_m = 2.0,            -- a swap-in needs this much clear road ahead and behind (other vehicles, player)
   realSideGap_m = 0.6,            -- ... and this much beside it
-  forcedSpacing_m = 0.5,          -- ... a forced swap (the player about to touch the car) only this much (0.9.3)
+  forcedSpacing_m = 1.0,          -- ... a forced swap (the player about to touch the car) only this much (0.9.3; 0.5 until the I-5 jam run)
   hiddenDist_m = 30,              -- a swap farther than this counts as hidden
   incumbentBonus_s = 0.3,
   bubbleKeep_s = 3.0,             -- a soft body this new is not displaced by a bubble car (tiers.lua: in jams they
