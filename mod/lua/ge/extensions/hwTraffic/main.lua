@@ -423,6 +423,9 @@ local function locatePlayer()
     S.player.s = bestS + S.player.len / 2
     S.player.sPrev = S.player.s
   end
+  -- his size every frame (a vehicle swap on the same carriageway; tiers.insideHim uses the same box as real.blockedAt:
+  -- contrarian on the round 8 code #2)
+  S.player.len, S.player.width = world.vehLength(veh), world.vehWidth(veh)
   local cw = S.cor.cways[best]
   local _, _, _, dx, dy = geo.sample(cw.line, bestS, 0)
   -- road curvature here (rad/m, counter-clockwise +) so following a bend is not read as turning

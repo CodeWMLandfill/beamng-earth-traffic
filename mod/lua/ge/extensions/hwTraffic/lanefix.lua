@@ -52,6 +52,7 @@ local function st(cw)
   if not g or g.line ~= cw.line then
     local old = g
     g = { line = cw.line, k = {} }
+    if old then M.stats.reloads = (M.stats.reloads or 0) + 1 end
     M.state[cw.id] = g
     if old and old.line and old.line.length and cw.line and cw.line.length then
       local lo, hi
@@ -267,7 +268,17 @@ function choose(g, measured)
         local ak = smp.cands[c]
         if not a or abs(ak - m) < abs(a - m) then a, b = ak, smp.cands[c + 1] end
       end
-      if a and (abs(a - smp.ta) > M.KEEP_M or abs(b - smp.tb) > 0.05) then smp.ta, smp.tb = a, b end
+      if a and (abs(a - smp.ta) > M.KEEP_M or abs(b - smp.tb) > 0.05) then
+        -- (a jump over a game lane width is logged: lanes-i405 2026-12-04, samples seen half-way between two lanes)
+        if abs(a - smp.ta) > 1.0 then
+          M.jumps = M.jumps or {}
+          if #M.jumps < 60 then
+            M.jumps[#M.jumps + 1] = string.format('%s i=%d ta %.2f->%.2f shown %.2f maj %.2f free %.2f t=%.1f', g.line and
+              (g.id or '') or '', i, smp.ta, a, smp.a, m, smp.free or 0 / 0, clock())
+          end
+        end
+        smp.ta, smp.tb = a, b
+      end
     end
   end
 end

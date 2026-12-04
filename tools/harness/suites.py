@@ -1213,3 +1213,15 @@ SUITES['diag-ut-edges'] = {
         {'do': 'lua', 'code': _EDGES % ('A', 5250, 5700, 25), 'timeout': 60, 'save': 'edges_a'},
         {'do': 'lua', 'code': _EDGES % ('B', 5250, 5400, 25), 'timeout': 60, 'save': 'edges_b2'}],
 }
+
+SUITES['diag-i405-edges'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=12.5, s=15230, cw='B')) + [{'sleep': 5},
+        {'do': 'freeze', 'on': False}, {'do': 'autopilot', 'on': True, 'speed_kmh': 50, 'launch': True}, {'sleep': 20},
+        {'do': 'lua', 'code': _EDGES % ('B', 15100, 15400, 10), 'timeout': 60, 'save': 'edges_b'},
+        {'do': 'autopilot', 'on': False},
+        {'do': 'teleport', 's': 5150, 'cw': 'A', 'shoulder': True},
+        {'do': 'freeze', 'on': False}, {'do': 'autopilot', 'on': True, 'speed_kmh': 50, 'launch': True}, {'sleep': 15},
+        {'do': 'lua', 'code': _EDGES % ('A', 5150, 5400, 10), 'timeout': 60, 'save': 'edges_a'},
+        {'do': 'autopilot', 'on': False}],
+}

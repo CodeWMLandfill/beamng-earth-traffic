@@ -48,6 +48,19 @@ for s = S0, S1, STEP do
   local u, last = {}, nil
   for _, e in ipairs(row.edges) do if e ~= last then u[#u + 1] = e end last = e end
   row.edges = u
+  local lf = package.loaded['hwTraffic/lanefix']
+  local g = lf and lf.state[CW]
+  local smp = g and g.k[math.floor(s / lf.STEP + 0.5)]
+  if smp then
+    local cs = {}
+    for i = 1, #(smp.cands or {}), 2 do cs[#cs + 1] = string.format('%%.2f', smp.cands[i]) end
+    row.fix = string.format('ok=%%s a=%%s b=%%s ta=%%s free=%%s why=%%s cands=%%s', tostring(smp.ok),
+      smp.a and string.format('%%.2f', smp.a) or '-', smp.b and string.format('%%.3f', smp.b) or '-',
+      smp.ta and string.format('%%.2f', smp.ta) or '-', smp.free and string.format('%%.2f', smp.free) or '-',
+      tostring(smp.why), table.concat(cs, ','))
+  end
+  local micro = package.loaded['hwTraffic/micro']
+  row.n = micro and micro.lanesSmooth and micro.lanesSmooth(cw, s)
   local ok, n1, n2 = pcall(map.findClosestRoad, vec3(x, y, (zr or z) + 1))
   row.closest = ok and tostring(n1) .. '|' .. tostring(n2) or 'err'
   out[#out + 1] = row

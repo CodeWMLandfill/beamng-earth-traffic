@@ -114,6 +114,6 @@ else
   end
   local lf = P('lanefix')
   return { looks = L.looks, n = #L.errs, none = L.none, wrongWay = L.wrongWay, unloaded = L.unloaded, far = L.far, p50 = pct(L.errs, 0.5), p95 = pct(L.errs, 0.95),
-    within03 = within(0.3), within06 = within(0.6), lanefix = lf and lf.stats or nil, bad = L.bad,
+    within03 = within(0.3), within06 = within(0.6), lanefix = lf and lf.stats or nil, bad = L.bad, jumps = lf and lf.jumps,
     ramp = { n = #L.errsRamp, p50 = pct(L.errsRamp, 0.5), p95 = pct(L.errsRamp, 0.95) } }
 end

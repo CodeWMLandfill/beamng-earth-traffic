@@ -205,4 +205,26 @@ function S.keep_timer_holds_while_rocking_round_the_limit()
   real.stats.swapYaw = nil
 end
 
+-- contrarian on the round 8 code #4: a car that stayed between limit-5 and the limit for a long time carried the old
+-- timer over; under the limit for over 1 s resets it
+function S.keep_timer_resets_after_a_second_under_the_limit()
+  local _, config, real, ms, veh, e = setup()
+  local by = require('hwTraffic/micro').sortLanes(ms)
+  local world = require('hwTraffic/world')
+  local cam = world.camera
+  world.camera = function() return { x = 0, y = 5000, z = 1, fx = 0, fy = 1, fz = 0, cosHalfFov = 0.5 } end
+  real.canHandBack = function() return 'keep' end
+  local lim = math.rad(config.v.swapYawLimit_deg)
+  veh.dir = vec3(math.cos(lim + 0.05), math.sin(lim + 0.05), 0)
+  e.check.frames, e.check.t0 = 4, world.now() - 1.2
+  real.updateBound(e, ms, by, false)
+  T.ok(e.check and e.check.keptSince, 'kept: the timer runs')
+  e.check.overT = world.now() - 2
+  veh.dir = vec3(math.cos(lim - 0.03), math.sin(lim - 0.03), 0)
+  real.updateBound(e, ms, by, false)
+  T.ok(e.check and not e.check.keptSince, 'under the limit for 2 s: reset')
+  real.canHandBack, world.camera = nil, cam
+  real.stats.swapYaw = nil
+end
+
 return S

@@ -340,6 +340,8 @@ function S.pacing_car_beside_him_does_not_blink()
   end
   place(ms, x, 2002, 1, 20)
   x.lat, x.latPrev = lat1 + 2.8, lat1 + 2.8          -- squeezed beside him, same speed
+  -- (its lane the one on that side: a bind sets it down on its lane's centre, real.bindPose)
+  x.lane = micro.laneLat(ms.cw, 0, 2000) > lat1 and 0 or 2
   for f = 0, 3 do frame(Tt, W, player, 2000 + f * 0.33, 20, now + f / 60, 0, 5) end
   T.ok(not x.gaveWay and (Tt.stats.gaveWay or 0) == 0, 'a car pacing beside him does not give way (gave way ' ..
     tostring(Tt.stats.gaveWay) .. ' times)')
@@ -513,6 +515,7 @@ function S.car_pacing_close_beside_him_does_not_vanish()
   place(ms, x, 2000, 1, 20)
   local lat = micro.laneLat(ms.cw, 1, 2000) + 2.5          -- centre 2.5 m across: side gap 0.6 m
   x.lat, x.latPrev = lat, lat
+  x.lane = micro.laneLat(ms.cw, 0, 2000) > lat - 2.5 and 0 or 2   -- in the lane on that side (real.bindPose)
   local g0 = Tt.stats.gaveWay or 0
   for f = 0, 2 do frame(Tt, W, player, 2000 + f * 0.33, 20, now + f * 0.016, 0, 5); x.s = x.s + 0.33; x.sPrev = x.s end
   T.ok(not x.gaveWay, 'not hidden: a soft body can be set down beside him there')
@@ -530,6 +533,45 @@ function S.no_soft_body_given_up_for_a_car_that_gives_way()
   frame(Tt, W, player, 2000, 20, now, 0, 5)
   T.ok(x.gaveWay, 'hidden')
   T.eq(#Tt.demote, 0, 'no soft body given up for it')
+  restore()
+end
+
+-- Contrarian on the round 8 code #1: a car 0.9 m ahead of his bumper is refused a forced bind (1.0 m spacing) but was
+-- not "inside" (the 0.4 m overlap pad): a soft body was given up for a bind that failed
+function S.car_just_ahead_of_his_bumper_takes_no_soft_body()
+  local W, Tt, player, real, x, now, restore = setup(20)
+  local ms = W.mic.test
+  for k, c in ipairs(real) do place(ms, c, 1700 - k * 10, 1, 20) end
+  place(ms, x, 2000 + 0.9 + 4.6, 1, 18)
+  frame(Tt, W, player, 2000, 20, now, 0, 5)
+  T.eq(#Tt.demote, 0, 'no soft body given up for a bind that will be refused')
+  T.ok(x.gaveWay, 'it gives way')
+  restore()
+end
+
+-- #2: a wide player (2.5 m, a semi tractor): the same rule as the bind, with his real width
+function S.wide_player_uses_his_width()
+  local W, Tt, player, real, x, now, restore = setup(20)
+  local ms = W.mic.test
+  player.width = 2.5
+  for k, c in ipairs(real) do place(ms, c, 1700 - k * 10, 1, 20) end
+  local lat1 = micro.laneLat(ms.cw, 1, 2000)
+  local side = micro.laneLat(ms.cw, 0, 2000) > lat1 and 0 or 2
+  place(ms, x, 2000, side, 20)
+  local lat = lat1 + (micro.laneLat(ms.cw, side, 2000) > lat1 and 2.4 or -2.4)
+  x.lat, x.latPrev = lat, lat
+  -- its lane centre 2.4 m from his (lanes 2.4 m apart here would be a squeeze: move the lane centre with it)
+  local real_ = require('hwTraffic/real')
+  local bp = real_.bindPose
+  real_.bindPose = function(c, cw)
+    local px, py, dx, dy, l = bp(c, cw)
+    if c == x then return px, lat, dx, dy, lat end
+    return px, py, dx, dy, l
+  end
+  frame(Tt, W, player, 2000, 20, now, 0, 5)
+  real_.bindPose = bp
+  T.ok(x.gaveWay or #Tt.demote == 0, 'not a soft body given up for a bind his 2.5 m refuses')
+  player.width = nil
   restore()
 end
 
