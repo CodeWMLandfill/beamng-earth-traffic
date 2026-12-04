@@ -151,7 +151,7 @@ function S.car_two_lanes_over_is_not_a_forced_bind()
   local Tt = tiers.new()
   ctx.freeSlots, ctx.slotCap, ctx.cam = 1, 5, { x = 2000, y = 0, z = 2, fx = 1, fy = 0, fz = 0, cosHalfFov = 0.5 }
   tiers.update(Tt, ctx)
-  config.v.realSlots = saved
+  config.v.realSlots, config.v.forceAt_s = saved, savedF
   T.ok(not X.promoteForced, 'not a forced bind')
 end
 
