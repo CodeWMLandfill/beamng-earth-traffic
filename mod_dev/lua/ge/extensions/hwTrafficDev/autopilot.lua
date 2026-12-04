@@ -30,7 +30,25 @@ local function pursue(veh, S1, dt)
   -- shoulder driving (owner 2026-12-03: "I often drive faster than traffic in the shoulder"): a virtual lane just
   -- outside the right edge ('right') or the median edge ('left'), at the set speed, no car following
   local latT
-  if M.shoulder then
+  if M.chaos then
+    -- contact stress (Aidan, 2026-12-04: "do anything you can to break this"): 'weave' sweeps from the median
+    -- shoulder to the right shoulder and back every 6 s; 'swerve' rides the right shoulder and darts into a random
+    -- lane for 0.8-1.8 s every 1.5-4.5 s
+    local nl = math.max(1, math.floor(micro.lanesSmooth(cw, sT) + 0.5))
+    local r, l = micro.laneLat(cw, -1, sT), micro.laneLat(cw, nl, sT)
+    local tw = (P('world') and P('world').now() or os.clock())
+    if M.chaos == 'weave' then
+      latT = (r + l) / 2 + (r - l) / 2 * math.sin(tw * 2 * math.pi / 6)
+    else
+      M.sw = M.sw or { next = tw + 1, untilT = -1 }
+      if tw >= M.sw.next then
+        M.sw.untilT = tw + 0.8 + math.random()
+        M.sw.next = M.sw.untilT + 1.5 + 3 * math.random()
+        M.sw.lat = micro.laneLat(cw, math.random(0, nl - 1), sT)
+      end
+      latT = tw < M.sw.untilT and M.sw.lat or r
+    end
+  elseif M.shoulder then
     local nl = math.max(1, math.floor(micro.lanesSmooth(cw, sT) + 0.5))
     latT = micro.laneLat(cw, M.shoulder == 'right' and -1 or nl, sT)   -- lane 0 is the rightmost
   else
@@ -47,7 +65,7 @@ local function pursue(veh, S1, dt)
   -- car following (I-405 drive 2026-12-03: the test car drove into the back of a queue and rolled): the nearest
   -- model car ahead in our lane sets a speed that keeps 1.5 s + 8 m behind it
   local vT, gapMin = M.speed, nil
-  for _, c in ipairs((M.shoulder or M.ram) and {} or S1.W.mic[S1.playerCw].cars) do
+  for _, c in ipairs((M.shoulder or M.ram or M.chaos) and {} or S1.W.mic[S1.playerCw].cars) do
     if c ~= S1.player and c.lane == M.lane and c.s > S1.player.s then
       local gap = c.s - (c.len or 4.6) / 2 - (S1.player.s + 2.4)
       if not gapMin or gap < gapMin then gapMin = gap; M.leadV = c.v end
@@ -169,9 +187,10 @@ local function launch(veh, S1, v)
   return { lane = best.lane, s = math.floor(best.s), gap = math.floor(best.gap), v = math.floor(v * 3.6) }
 end
 
-function M.start(path, openAny, speed_kmh, doLaunch, shoulder, ram)
+function M.start(path, openAny, speed_kmh, doLaunch, shoulder, ram, chaos)
   M.stop()
   M.ram = ram
+  M.chaos, M.sw = chaos, nil
   M.file = (openAny or io.open)(path, 'a')
   M.on, M.speed, acc, planT, wpEnd, lastKey = true, (speed_kmh or 105) / 3.6, 0, -1e9, nil, nil
   M.stats = { plans = 0, offT = 0, lastWhy = nil }

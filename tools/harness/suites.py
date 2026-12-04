@@ -1225,3 +1225,64 @@ SUITES['diag-i405-edges'] = {
         {'do': 'lua', 'code': _EDGES % ('A', 5150, 5400, 10), 'timeout': 60, 'save': 'edges_a'},
         {'do': 'autopilot', 'on': False}],
 }
+
+
+# Contact stress v2 (Aidan, 2026-12-04: "more intensive tests that see if the player ever hits an LOD car ... do
+# anything you can to break this"; "try other highways ... rural, urban, as many locations as you can").
+# contact_probe.lua tests what is drawn (puppets, LOD 0/1 near models, ghosts, impostor boxes) against the player's
+# OOBB every frame, swept over one frame of lag. Each location: lane ram 200 km/h, both shoulders 160, weaving shoulder
+# to shoulder, swerves from the shoulder into the lanes (with 1.5 s hitches), two wrong-way launches, a teleport into a
+# lane 700 m ahead. Physics cap 5. One game, many places (earth_go_corridor).
+_CONTACT = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'contact_probe.lua'), encoding='utf-8').read()
+I90_VANTAGE_R = dict(I90_VANTAGE, hour=16.5)
+I40_ABQ_R = dict(I40_ABQ, hour=17.0)
+
+
+def contact2_steps(tag, phase_s=25):
+    if QUICK:
+        phase_s = 20
+
+    def reset():
+        return [{'do': 'autopilot', 'on': False}, {'do': 'lua', 'code': _RESET_PLAYER, 'timeout': 30}, {'sleep': 1}]
+
+    def shoulder_park():
+        return [{'do': 'teleport', 's': 'here', 'shoulder': True}, {'sleep': 1},
+                {'do': 'lua', 'code': _CHAOS['unpark'], 'timeout': 30}]
+    def ph(name):     # a summary so far (saved) and the next phase's name on its failures
+        return [{'do': 'lua', 'code': _CONTACT % ('phase:' + name), 'timeout': 30, 'save': f'c2_{tag}_before_{name}'}]
+    s = [{'do': 'config', 'v': {'realSlots': 5}},
+         {'do': 'lua', 'code': _CONTACT % 'install', 'timeout': 30, 'save': f'c2_{tag}_install'},
+         {'do': 'freeze', 'on': False}, {'mark': f'contact2_{tag}'}, {'sleep': 1}]
+    s += ph('ram200') + reset() + [{'do': 'autopilot', 'on': True, 'speed_kmh': 200, 'launch': True, 'ram': True}, {'sleep': phase_s}]
+    s += ph('shoulderR160') + reset() + shoulder_park() + [{'do': 'autopilot', 'on': True, 'speed_kmh': 160, 'shoulder': 'right'}, {'sleep': phase_s}]
+    s += ph('shoulderL160') + reset() + shoulder_park() + [{'do': 'autopilot', 'on': True, 'speed_kmh': 160, 'shoulder': 'left'}, {'sleep': phase_s}]
+    s += ph('weave130') + reset() + [{'do': 'autopilot', 'on': True, 'speed_kmh': 130, 'launch': True, 'chaos': 'weave'}, {'sleep': phase_s}]
+    s += ph('swerve140hitch') + reset() + shoulder_park() + [{'do': 'autopilot', 'on': True, 'speed_kmh': 140, 'chaos': 'swerve'},
+                                      {'sleep': 8}, {'do': 'lua', 'code': _CHAOS['hitch'], 'timeout': 30},
+                                      {'sleep': 8}, {'do': 'lua', 'code': _CHAOS['hitch'], 'timeout': 30}, {'sleep': 8}]
+    for lane, kmh in ((1, 120.0), (0, 160.0)):
+        s += ph(f'wrongway{lane}') + reset() + [{'do': 'lua', 'code': _PHASE % ('launch', lane, kmh / 3.6, 0.0), 'timeout': 30,
+                         'save': f'c2_{tag}_wrongway_{lane}'}, {'sleep': 8}]
+    s += ph('teleport700') + reset() + [{'do': 'teleport', 's': 'here', 'ahead': 700, 'lane': 1, 'save': f'c2_{tag}_tp'}, {'sleep': 0.5},
+                    {'do': 'autopilot', 'on': True, 'speed_kmh': 140, 'launch': False, 'chaos': 'swerve'}, {'sleep': 15}]
+    return s + [{'do': 'autopilot', 'on': False},
+                {'do': 'lua', 'code': _CONTACT % 'reset', 'timeout': 30, 'save': f'c2_{tag}'}, {'mark': f'end_{tag}'}]
+
+
+_C2_PLACES = [('i405', I405_BUSY_US), ('i90rural', I90_VANTAGE_R), ('i80slc', I80_SLC), ('i5dt', I5_DOWNTOWN_US),
+              ('i40abq', I40_ABQ_R), ('i40hill', I40_HILL)]
+
+
+def contact_tour(places):
+    first_tag, first = places[0]
+    steps = earth_start(**first) + [{'do': 'config', **_PLAYER}] + _WARM + contact2_steps(first_tag)
+    for tag, p in places[1:]:
+        steps += [{'do': 'freeze', 'on': True}] + earth_go_corridor(p['lat'], p['lon'], p.get('hour')) + _WARM \
+            + contact2_steps(tag)
+    return steps
+
+
+SUITES['contact2-i405'] = {'earth': True, 'steps': contact_tour(_C2_PLACES[:1])}
+SUITES['contact2-tour'] = {'earth': True, 'steps': contact_tour(_C2_PLACES)}
+SUITES['contact2-tour-a'] = {'earth': True, 'steps': contact_tour(_C2_PLACES[:3])}
+SUITES['contact2-tour-b'] = {'earth': True, 'steps': contact_tour(_C2_PLACES[3:])}
