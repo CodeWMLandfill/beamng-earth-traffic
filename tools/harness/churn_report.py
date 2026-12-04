@@ -70,11 +70,12 @@ def main(argv):
         mm = re.search(r'bind failed for car \d+: blocked by (player|real)', m.get('msg', ''))
         if mm:
             blocked[mm.group(1)] += 1
-    # swap-in heights at the same spot (10 m bins of s, same lane): spread > 2 m = the level changed
+    # swap-in heights at the same spot (10 m bins of world x, y; same lane): spread > 2 m = the level changed.
+    # Not bins of s: s starts afresh when the corridor is re-chained, so far-apart spots shared a bin
     bins = collections.defaultdict(list)
     for e in sin:
-        if e.get('s') is not None and e.get('z') is not None:
-            bins[(int(e['s'] // 10), e.get('lane'))].append(e['z'])
+        if e.get('x') is not None and e.get('z') is not None:
+            bins[(int(e['x'] // 10), int(e['y'] // 10), e.get('lane'))].append(e['z'])
     zjump = [(k, min(v), max(v)) for k, v in bins.items() if len(v) > 1 and max(v) - min(v) > 2.0 and max(v) < 400]
     r = {
         'minutes': round(mins, 1),

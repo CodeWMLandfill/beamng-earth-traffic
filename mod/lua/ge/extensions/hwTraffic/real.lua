@@ -683,6 +683,8 @@ function M.repaint(e, veh, car)
 end
 
 -- demote: the model car takes over from the vehicle's current state (already pinned), the vehicle parks
+M.LEAN_M = 0.6
+M.REAL_T, M.REAL_S0_M = 1.3, 1.5
 M.STUCK_DEG = 60
 M.STUCK_S = 4
 function M.unbind(car)
@@ -999,7 +1001,21 @@ function M.updateBound(e, ms, by, steerNow)
   end
   if steerNow and not car.wrecked then
     -- speed cap from our car-following (the AI does not see puppets): IDM 1 s ahead
+    -- the game AI brakes to a lower speed limit more gently than the model's IDM asks: a soft body keeps a longer
+    -- gap than its model car would (REAL_T time gap factor, REAL_S0_M more standstill gap), so a sudden stop ahead
+    -- is not a bump (overnight runs 2026-12-04: same-lane rear-ends in queues at 1-2 m/s, damage 4000-9000)
+    local T0, s00 = car.T, car.s0
+    if T0 and s00 then car.T, car.s0 = T0 * M.REAL_T, s00 + M.REAL_S0_M end
     local a = micro.accIn(ms, car, car.lane, car.s, car.v, by)
+    -- overnight runs 2026-12-04: soft bodies rear-ended each other in queues (shoulder-jam: 5 wrecks, the car hit
+    -- 4 m away at 1 m/s), lane 0 cars 0.4-1 m right of their lane line. A car that far over also brakes for the car
+    -- ahead in the lane it leans into (the game AI drives the painted lane, our model counts it in one lane only)
+    local lean = car.lane and car.lane >= 0 and (lat - micro.laneLat(cw, car.lane, s)) or 0
+    if math.abs(lean) > M.LEAN_M then
+      local nl = car.lane + (lean > 0 and -1 or 1)            -- lanes count from the right: lat grows to the right
+      if nl >= 0 and by[nl] then a = math.min(a, micro.accIn(ms, car, nl, car.s, car.v, by)) end
+    end
+    if T0 and s00 then car.T, car.s0 = T0, s00 end
     local v0 = (car.v0f or 1) * cw.cells.vf[math.max(1, math.min(cw.cells.n, math.floor(car.s / cw.cells.len) + 1))] / 1.1
     -- 2026-12-03 (stall-i405 runs 20261203_132929 / _135242: a car stood at 0 km/h for minutes on an empty road and
     -- the queue behind it with it): from a stop, v + a * 1 s is 0.5-0.8 m/s, a limit the game AI does not pull away
