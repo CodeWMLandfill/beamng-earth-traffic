@@ -93,21 +93,30 @@ end
 -- shares in config.POOL (largest remainder). Returns { [POOL index] = n }.
 function M.counts(total)
   local P = config.POOL
-  total = math.max(#P, math.floor(total or config.v.poolSize or 24))
+  -- owner 2026-12-04: no semis for now (config.t.semis): the one tractor + trailer in the pool was yanked between
+  -- model semis 110 m apart, and players drove through semis swapped in too late
+  local function off(k) return k.trailer and not config.t.semis end
+  local nOn = 0
+  for _, k in ipairs(P) do if not off(k) then nOn = nOn + 1 end end
+  total = math.max(nOn, math.floor(total or config.v.poolSize or 24))
   local base = 0
-  for _, k in ipairs(P) do base = base + k.n end
+  for _, k in ipairs(P) do if not off(k) then base = base + k.n end end
   local out, rem, used = {}, {}, 0
   for i, k in ipairs(P) do
-    local want = k.n * total / base
-    out[i] = math.max(1, math.floor(want))
-    rem[i] = want - math.floor(want)
-    used = used + out[i]
+    if off(k) then
+      out[i], rem[i] = 0, -1
+    else
+      local want = k.n * total / base
+      out[i] = math.max(1, math.floor(want))
+      rem[i] = want - math.floor(want)
+      used = used + out[i]
+    end
   end
   local order = {}
-  for i = 1, #P do order[i] = i end
+  for i = 1, #P do if not off(P[i]) then order[#order + 1] = i end end
   table.sort(order, function(a, b) if rem[a] ~= rem[b] then return rem[a] > rem[b] end return P[a].n > P[b].n end)
   local j = 1
-  while used < total do out[order[j]] = out[order[j]] + 1; used = used + 1; j = j % #P + 1 end
+  while used < total do out[order[j]] = out[order[j]] + 1; used = used + 1; j = j % #order + 1 end
   while used > total do
     -- too many after the one-of-each floor: take from the kinds with the most
     local big

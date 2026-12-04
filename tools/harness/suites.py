@@ -1067,3 +1067,37 @@ SUITES['bridge-ramps'] = {
     'earth': True,
     'steps': earth_start(**I405_I90) + [{'do': 'config', **_PLAYER}] + _WARM + structure_drive('ramps', 4),
 }
+
+
+# 2026-12-04 drive findings (Utah, owner's drive notes hwTraffic-drive-notes-2026-12-04.md): I-80 eastbound into Salt
+# Lake City (the corridor loaded one carriageway: only oncoming traffic), and I-215 on the east bench (road heights
+# 4-10 m off, swap-ins on the wrong level). Churn: tools/harness/churn_report.py runs/<run>
+I80_SLC = {'lat': 40.76442, 'lon': -111.97132, 's': 'here', 'cw': None, 'hour': 8.0, 'us': True}
+I215_EAST = {'lat': 40.65778, 'lon': -111.80698, 's': 'here', 'cw': None, 'hour': 8.0, 'us': True}
+_LANES = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lane_probe.lua'), encoding='utf-8').read()
+SUITES['drive-ut-i80'] = {
+    'earth': True,
+    'steps': earth_start(**I80_SLC) + [{'do': 'config', **_PLAYER}] + _WARM
+    + [{'do': 'lua', 'code': _LANES, 'timeout': 30, 'save': 'lanes'}] + drive_steps(minutes=5),
+}
+SUITES['drive-i5-lanes'] = {
+    'earth': True,
+    'steps': earth_start(**I5_DOWNTOWN_US) + [{'do': 'config', **_PLAYER}] + _WARM + [{'sleep': 20}]
+    + [{'do': 'lua', 'code': _LANES, 'timeout': 30, 'save': 'lanes'}] + drive_steps(minutes=6),
+}
+SUITES['drive-ut-i215'] = {
+    'earth': True,
+    'steps': earth_start(**I215_EAST) + [{'do': 'config', **_PLAYER}] + _WARM + drive_steps(minutes=5),
+}
+
+# Overnight 2026-12-04: long-i405 (12:30) stood still 20 minutes behind a queue that never moved. The same start,
+# with tools/harness/stall_probe.lua (each soft body's lane, speed asked, IDM acceleration, leader) every 30 s.
+_STALL = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'stall_probe.lua'), encoding='utf-8').read()
+SUITES['stall-i405'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=12.5)) + [{'do': 'config', **_PLAYER}] + _WARM + [
+        {'do': 'freeze', 'on': False}, {'mark': 'drive'},
+        {'do': 'autopilot', 'on': True, 'speed_kmh': 105, 'launch': True}] +
+        [s for k in range(8) for s in ({'sleep': 30}, {'do': 'lua', 'code': _STALL, 'timeout': 30, 'save': f'stall_{k:02d}'})] +
+        [{'do': 'autopilot', 'on': False}, {'mark': 'end'}],
+}

@@ -113,7 +113,9 @@ function S.game_traffic_runs_beside_ours_on_fake_engine()
   local inModel = false
   for _, c in ipairs(main.S.W.mic[g.cwId].cars) do if c == g.car then inModel = true end end
   T.ok(inModel, 'model cars see it')
-  T.eq(calls.amount[#calls.amount], config.v.worldNearHighway, 'on the highway the game keeps worldNearHighway')
+  -- at most worldNearHighway; fewer while our own soft bodies fill the shared cap (farHold_s 3: ours stay longer)
+  local amt = calls.amount[#calls.amount]
+  T.ok(amt <= config.v.worldNearHighway and amt >= 1, 'on the highway the game keeps up to worldNearHighway: ' .. amt)
   T.ok(worst <= config.v.physicsCap, 'soft bodies + game cars never above the cap: ' .. worst)
   T.ok(real.stats.binds > 0, 'our soft bodies still bound: ' .. real.stats.binds)
   T.ok(smuggled and calls.removed[smuggled], 'our own car taken out of the game list again')

@@ -16,6 +16,7 @@ local ground = require('hwTraffic/ground')
 local match = require('hwTraffic/match')
 local paints = require('hwTraffic/paints')
 local navgap = require('hwTraffic/navgap')
+local lanefix = require('hwTraffic/lanefix')
 
 local M = {}
 
@@ -412,18 +413,23 @@ end
 -- Is the spot (centre x, y, heading dx, dy) too close to the player or a bound real car? Returns who, or nil.
 -- Clearance in the target's frame: realSpacing_m along the road, realSideGap_m across (cars in the next lane at
 -- 3.65 m are fine).
-function M.blockedAt(x, y, dx, dy, len, width, self)
+-- spacing: clear road ahead and behind (default realSpacing_m). 2026-12-04 drive: 753 binds "blocked by real" in one
+-- evening, the car about to be hit among them: a forced bind (the player about to touch it) needs only
+-- forcedSpacing_m, the stand-in still never lands inside another car
+function M.blockedAt(x, y, dx, dy, len, width, self, spacing)
   local v = config.v
-  local function test(veh, l, w)
+  spacing = spacing or v.realSpacing_m
+  local function test(veh, l, w, sp)
     local c = world.vehCentre(veh)
     local rx, ry = c.x - x, c.y - y
     if rx * rx + ry * ry > 900 then return false end
     local along = rx * dx + ry * dy
     local across = -rx * dy + ry * dx
-    return math.abs(along) < (len + l) / 2 + v.realSpacing_m and math.abs(across) < (width + w) / 2 + v.realSideGap_m
+    return math.abs(along) < (len + l) / 2 + (sp or spacing) and math.abs(across) < (width + w) / 2 + v.realSideGap_m
   end
   local pv = world.playerVehicle()
-  if pv and test(pv, world.vehLength(pv), 2.0) then return 'player' end
+  -- the player always keeps the full spacing (a stand-in set down 0.5 m from him crashed, UT run 20261204_003442)
+  if pv and test(pv, world.vehLength(pv), 2.0, v.realSpacing_m) then return 'player' end
   for _, o in ipairs(M.pool) do
     if o ~= self and o.state == 'bound' then
       local veh = world.getObj(o.vid)
@@ -517,7 +523,7 @@ function M.finishBind(e)
     local sC = car.s - car.len / 2
     local lat = micro.laneLat(cw, math.max(0, car.lane), sC)
     if car.lane == -1 then lat = car.lat end
-    x, y, z, dx, dy = geo.sample(cw.line, sC, lat)
+    x, y, z, dx, dy = geo.sample(cw.line, sC, lat + lanefix.at(cw, sC))
     car.lat, car.latPrev, car.lcT = lat, lat, nil
   end
   -- road height from the profile, refined by a short ray (never a long ray that can land on an overpass)
@@ -530,7 +536,7 @@ function M.finishBind(e)
   if withTrailer then
     car.len = e.len
     local sT = car.s - e.tractorLen / 2
-    x, y, z, dx, dy = geo.sample(cw.line, sT, lat0)
+    x, y, z, dx, dy = geo.sample(cw.line, sT, lat0 + lanefix.at(cw, sT))
   end
   local zp = cw and ground.at(cw, car.s - car.len / 2)
   local g = zp and (ground.probe(x, y, zp, 1.5, 1.5) or zp) or world.groundZ(x, y, z + 2) or z
@@ -541,7 +547,8 @@ function M.finishBind(e)
     g = car.zSmooth
   end
   -- clear space: never teleport into another real car or the player
-  local blocker = M.blockedAt(x, y, dx, dy, withTrailer and e.tractorLen or car.len, car.width or 1.9, e)
+  local blocker = M.blockedAt(x, y, dx, dy, withTrailer and e.tractorLen or car.len, car.width or 1.9, e,
+    car.promoteForced and config.v.forcedSpacing_m or nil)
   if blocker then
     M.stats.blocked = M.stats.blocked + 1
     -- the stand-in has not moved yet (a standby car is still held out of sight, a parked one was woken where it
@@ -579,7 +586,7 @@ function M.finishBind(e)
       local fw, kp = e.fifth, e.trailer.kingpin
       if fw and kp then sR = car.s - e.tractorLen / 2 + fw.along - kp.along
       else M.askCouplers(e, veh, tr) end
-      local rx, ry, rz, rdx, rdy = geo.sample(cw.line, sR, lat0)
+      local rx, ry, rz, rdx, rdy = geo.sample(cw.line, sR, lat0 + lanefix.at(cw, sR))
       local zrp = ground.at(cw, sR)
       local zr = zrp and (ground.probe(rx, ry, zrp, 1.5, 1.5) or zrp) or world.groundZ(rx, ry, rz + 2) or rz
       local clr = M.clearOf(e.trailer, tr)
@@ -676,6 +683,13 @@ function M.repaint(e, veh, car)
 end
 
 -- demote: the model car takes over from the vehicle's current state (already pinned), the vehicle parks
+M.LEAN_M = 0.6
+M.PULL_MS = 2.5
+M.STALL_REPLAN_S, M.STALL_GIVEUP_S, M.STALL_WRECK_M = 6, 15, 40
+M.REAL_T, M.REAL_S0_M = 1.4, 2.5
+M.HARD_A = -3
+M.STUCK_DEG = 60
+M.STUCK_S = 4
 function M.unbind(car)
   local e = car.vid and M.byVid[car.vid]
   if not e then return end
@@ -847,11 +861,33 @@ function M.updateBound(e, ms, by, steerNow)
       e.check = nil
       M.stats.wrecks = (M.stats.wrecks or 0) + 1
       diag.log('I', 'real', 'car %d is a wreck (damage %.0f): kept as a soft body until the player leaves', e.vid, dmg)
-      diag.event('wreck', { vid = e.vid, damage = dmg, x = c.x, y = c.y, v = car.v })
+      -- 2026-12-04 overnight runs: wrecks 17-38 m from the player, cause unknown. What it hit: the nearest physics
+      -- vehicle now (another soft body or the player), its gap and closing speed, and this car's lane state
+      local hit, hd, hv = nil, 1e9, 0
+      local function near(id, veh2)
+        if not veh2 then return end
+        local c2 = world.vehCentre(veh2)
+        local d = math.sqrt((c2.x - c.x) ^ 2 + (c2.y - c.y) ^ 2)
+        if d < hd then
+          local v2 = veh2:getVelocity()
+          hit, hd = id, d
+          hv = math.sqrt((v2.x - vel.x) ^ 2 + (v2.y - vel.y) ^ 2)
+        end
+      end
+      for _, o2 in ipairs(M.pool) do
+        if o2 ~= e and o2.state == 'bound' then near(o2.vid, world.getObj(o2.vid)) end
+      end
+      local pv = world.playerVehicle()
+      if pv then near('player', pv) end
+      local s0, lat0 = geo.project(cw.line, c.x, c.y, car.s - car.len / 2, 120)
+      diag.event('wreck', { vid = e.vid, damage = dmg, x = c.x, y = c.y, v = car.v, hit = hit, hitD = hd, hitDv = hv,
+        lane = car.lane, lcT = car.lcT, lat = lat0 and (lat0 - lanefix.at(cw, s0)), laneLat = s0 and car.lane and
+        micro.laneLat(cw, math.max(0, car.lane), s0), s = s0, sinceBind = now() - (e.since or 0) })
     end
   end
   local s, lat = geo.project(cw.line, c.x, c.y, car.s - car.len / 2, 120)
   if not s then return true end
+  lat = lat - lanefix.at(cw, s)
   local _, _, _, dx, dy = geo.sample(cw.line, s, 0)
   local vAlong = vel.x * dx + vel.y * dy
   micro.pin(ms, car, s + car.len / 2, lat, vAlong, 0)
@@ -865,18 +901,32 @@ function M.updateBound(e, ms, by, steerNow)
     local ang = math.deg(math.acos(math.max(-1, math.min(1, cosA))))
     if ang > config.v.turnLimit_deg then
       local t = now()
+      if not e.turnFirst or t - (e.turnAt or -1e9) > 3 then e.turnFirst = t end
       if not e.turnAt or t - e.turnAt > 1.0 then
         e.turnAt = t
         e.turns = (e.turns or 0) + 1
         M.stats.turns = (M.stats.turns or 0) + 1
-        local okN, n1, n2 = pcall(map.findClosestRoad, veh:getPosition())
-        diag.log('W', 'real', 'car %d turned %.0f deg off the road at s %.0f (lane %s, %.0f km/h, mode %s)', e.vid, ang, s,
-          tostring(car.lane), car.v * 3.6, tostring(e.driveMode))
-        diag.event('turn', { vid = e.vid, deg = ang, s = s, lat = lat, x = c.x, y = c.y, z = c.z, v = car.v,
-          mode = e.driveMode, sinceBind = t - e.since, wps = e.routeKey, wpPos = e.wpPos,
-          nearRoad = okN and { tostring(n1), tostring(n2) } or nil, badWhy = M.badWhy })
+        -- 2026-12-04 drive: 53 warnings in 5 min, a car stuck sideways repeated it every second for 20 s. Logged when
+        -- it starts and then every 10 s; the route is still planned again every second
+        if t - e.turnFirst < 0.5 or t - (e.turnLogAt or -1e9) > 10 then
+          e.turnLogAt = t
+          local okN, n1, n2 = pcall(map.findClosestRoad, veh:getPosition())
+          diag.log('W', 'real', 'car %d turned %.0f deg off the road at s %.0f (lane %s, %.0f km/h, mode %s, for %.1f s)', e.vid,
+            ang, s, tostring(car.lane), car.v * 3.6, tostring(e.driveMode), t - e.turnFirst)
+          diag.event('turn', { vid = e.vid, deg = ang, s = s, lat = lat, x = c.x, y = c.y, z = c.z, v = car.v,
+            mode = e.driveMode, sinceBind = t - e.since, wps = e.routeKey, wpPos = e.wpPos, dur = t - e.turnFirst,
+            nearRoad = okN and { tostring(n1), tostring(n2) } or nil, badWhy = M.badWhy })
+        end
         e.routeKey = nil
         M.route(e, cw, true)
+        -- across the road for STUCK_S (spun, stuck sideways, I-80 UT car 22292 for 20 s): handled as a wreck, so the
+        -- lanes it covers are blocked for the model and it is not handed back to a model car in the middle of the road
+        if ang > M.STUCK_DEG and t - e.turnFirst > M.STUCK_S then
+          car.wrecked = t
+          M.stats.stuckWrecks = (M.stats.stuckWrecks or 0) + 1
+          diag.log('I', 'real', 'car %d stuck %.0f deg across the road for %.1f s: handled as a wreck', e.vid, ang, t - e.turnFirst)
+          diag.event('wreck', { vid = e.vid, stuck = true, deg = ang, x = c.x, y = c.y, v = car.v })
+        end
       end
     end
   end
@@ -902,7 +952,8 @@ function M.updateBound(e, ms, by, steerNow)
     -- after the teleport. A stale reading stays exactly the parked one; a real slew turns. So it is judged once the
     -- heading has moved from its first reading (more than 2 deg), or after 1 s whatever it reads.
     if not ck.h0x then ck.h0x, ck.h0y = hdx, hdy end
-    local turned = (hdx * ck.h0x + hdy * ck.h0y) / math.max(1e-6, math.sqrt((hdx * hdx + hdy * hdy) * (ck.h0x * ck.h0x + ck.h0y * ck.h0y))) < math.cos(math.rad(2))
+    local hn0 = math.sqrt((hdx * hdx + hdy * hdy) * (ck.h0x * ck.h0x + ck.h0y * ck.h0y))
+    local turned = (hdx * ck.h0x + hdy * ck.h0y) / math.max(1e-6, hn0) < math.cos(math.rad(2))
     local settled = ck.frames > 3 and now() - ck.t0 > 0.15 and (turned or now() - ck.t0 > 1.0)
     local seen = false
     if roadErr > config.v.swapYawLimit_deg and settled then
@@ -931,7 +982,7 @@ function M.updateBound(e, ms, by, steerNow)
         return true
       end
       local laneLat = micro.laneLat(cw, math.max(0, car.lane or 0), s)
-      local x, y, _, tdx, tdy = geo.sample(cw.line, s, laneLat)
+      local x, y, _, tdx, tdy = geo.sample(cw.line, s, laneLat + lanefix.at(cw, s))
       local zp = ground.at(cw, s)
       local g = zp and (ground.probe(x, y, zp, 1.5, 1.5) or zp) or c.z
       local okT = pcall(M.teleVel, veh, vec3(x, y, g), vec3(tdx, tdy, 0):normalized(), car.v, M.clearOf(e, veh))
@@ -954,7 +1005,21 @@ function M.updateBound(e, ms, by, steerNow)
   end
   if steerNow and not car.wrecked then
     -- speed cap from our car-following (the AI does not see puppets): IDM 1 s ahead
+    -- the game AI brakes to a lower speed limit more gently than the model's IDM asks: a soft body keeps a longer
+    -- gap than its model car would (REAL_T time gap factor, REAL_S0_M more standstill gap), so a sudden stop ahead
+    -- is not a bump (overnight runs 2026-12-04: same-lane rear-ends in queues at 1-2 m/s, damage 4000-9000)
+    local T0, s00 = car.T, car.s0
+    if T0 and s00 then car.T, car.s0 = T0 * M.REAL_T, s00 + M.REAL_S0_M end
     local a = micro.accIn(ms, car, car.lane, car.s, car.v, by)
+    -- overnight runs 2026-12-04: soft bodies rear-ended each other in queues (shoulder-jam: 5 wrecks, the car hit
+    -- 4 m away at 1 m/s), lane 0 cars 0.4-1 m right of their lane line. A car that far over also brakes for the car
+    -- ahead in the lane it leans into (the game AI drives the painted lane, our model counts it in one lane only)
+    local lean = car.lane and car.lane >= 0 and (lat - micro.laneLat(cw, car.lane, s)) or 0
+    if math.abs(lean) > M.LEAN_M then
+      local nl = car.lane + (lean > 0 and -1 or 1)            -- lanes count from the right: lat grows to the right
+      if nl >= 0 and by[nl] then a = math.min(a, micro.accIn(ms, car, nl, car.s, car.v, by)) end
+    end
+    if T0 and s00 then car.T, car.s0 = T0, s00 end
     local v0 = (car.v0f or 1) * cw.cells.vf[math.max(1, math.min(cw.cells.n, math.floor(car.s / cw.cells.len) + 1))] / 1.1
     -- 2026-12-03 (stall-i405 runs 20261203_132929 / _135242: a car stood at 0 km/h for minutes on an empty road and
     -- the queue behind it with it): from a stop, v + a * 1 s is 0.5-0.8 m/s, a limit the game AI does not pull away
@@ -962,12 +1027,54 @@ function M.updateBound(e, ms, by, steerNow)
     -- already negative when the gap is short), and a stopped car that should go gets its target again every 2 s.
     local horizon = (a > 0 and car.v < 3) and 3.0 or 1.0
     local target = math.max(0, math.min(v0, car.v + a * horizon))
+    -- stall-i405 2026-12-04: a queue head asked 0.9 m/s (a = 0.3) and the game AI never pulled away at it. From a
+    -- stop with room to go (a > 0.5) the limit is at least PULL_MS; the longer soft-body gap (REAL_S0_M) is the margin
+    if a > 0.5 and car.v < M.PULL_MS then target = math.max(target, math.min(v0, M.PULL_MS)) end
+    -- long-i405 / stall-i405 2026-12-04: still soft-body rear-ends in queues (closing 1-3 m/s, 5 m apart). The game
+    -- AI eases down to a lower limit; when the model brakes hard (a < HARD_A) the limit is 0, the AI's own full stop
+    if a < M.HARD_A then target = 0 end
     local t = now()
     local stuck = target > 0.5 and math.abs(vAlong) < 0.3 and t - (e.lastSpeedT or -1e9) > 2
+    -- 2026-12-04 drive: soft bodies looked ~14 km/h slower than the drawn cars. Every 5 s per car: the speed asked and
+    -- the speed driven, when the car should be cruising (no IDM braking)
+    if a > -0.2 and target > 12 and t - (e.speedLogT or -1e9) > 5 then
+      e.speedLogT = t
+      diag.event('realSpeed', { vid = e.vid, ask = target, v = vAlong, v0 = v0, model = car.v })
+    end
     if not e.lastSpeed or math.abs(target - e.lastSpeed) > 0.5 or stuck then
       veh:queueLuaCommand(string.format('ai.setSpeedMode("limit"); ai.setSpeed(%.2f)', target))
       e.lastSpeed, e.lastSpeedT = target, t
       M.stats.speedCalls = M.stats.speedCalls + 1
+    end
+    -- overnight 2026-12-04 (long-i405, stall-i405): after a crash near the player, soft bodies with a clear lane
+    -- ahead (speed asked 3-6 m/s) stood still for 20 minutes, and every car behind them with them; being near the
+    -- stopped player, none was ever handed back. A car that should go but has not moved for STALL_REPLAN_S gets its
+    -- route planned afresh; still standing after STALL_GIVEUP_S it goes back to the model, which moves it
+    -- (not a car held up by a wreck: stall-i405 2026-12-04, a pile-up across all lanes; those wait like the player)
+    local wreckAhead = false
+    if target > 1 and math.abs(vAlong) < 0.3 then
+      for _, o in ipairs(M.pool) do
+        if o ~= e and o.state == 'bound' and o.car and o.car.wrecked and o.car.cwId == car.cwId
+          and o.car.s > car.s and o.car.s - car.s < M.STALL_WRECK_M then wreckAhead = true; break end
+      end
+    end
+    if target > 1 and math.abs(vAlong) < 0.3 and not wreckAhead then
+      e.stallSince = e.stallSince or t
+      if t - e.stallSince > M.STALL_REPLAN_S and not e.stallReplanned then
+        e.stallReplanned = true
+        e.routeKey = nil
+        M.route(e, cw, true)
+      elseif t - e.stallSince > M.STALL_GIVEUP_S and M.onSwapFailed then
+        M.stats.stalls = (M.stats.stalls or 0) + 1
+        diag.log('W', 'real', 'car %d stood %.0f s with %.1f m/s asked: handed back to the model', e.vid,
+          t - e.stallSince, target)
+        diag.event('stall', { vid = e.vid, car = car.id, s = s, lane = car.lane, ask = target, dur = t - e.stallSince })
+        e.stallSince, e.stallReplanned = nil, nil
+        M.onSwapFailed(car, e, 'stalled')
+        return true
+      end
+    else
+      e.stallSince, e.stallReplanned = nil, nil
     end
     M.route(e, cw, false)
   end

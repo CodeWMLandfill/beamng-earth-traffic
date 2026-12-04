@@ -36,9 +36,22 @@ function M.update(cw, sCentre, budget, closest)
   closest = closest or function(x, y, z)
     local mp = rawget(_G, 'map')
     if not (mp and mp.findClosestRoad) then return nil end
-    local ok, n1, _, d = pcall(mp.findClosestRoad, vec3(x, y, z))
-    if ok and n1 then return d end
-    return nil
+    local ok, n1, n2, d = pcall(mp.findClosestRoad, vec3(x, y, z))
+    if not (ok and n1) then return nil end
+    -- 2026-12-04 drive (I-80 UT: a "road graph gap" every ~5 s, close cars dropped to the model 1.5 m from the player):
+    -- the distance is 3D, and the height asked at (the profile) can be metres off the graph's. A gap is about the
+    -- plan: the distance in plan to the edge found
+    local okm, m = pcall(mp.getMap)
+    local nodes = okm and m and m.nodes
+    local a, b = nodes and n1 and nodes[n1], nodes and n2 and nodes[n2]
+    if a and b and a.pos and b.pos then
+      local ax, ay, ex, ey = a.pos.x, a.pos.y, b.pos.x - a.pos.x, b.pos.y - a.pos.y
+      local l2 = ex * ex + ey * ey
+      local t = l2 > 0 and math.max(0, math.min(1, ((x - ax) * ex + (y - ay) * ey) / l2)) or 0
+      local px, py = ax + ex * t - x, ay + ey * t - y
+      return math.sqrt(px * px + py * py)
+    end
+    return d
   end
   local i0 = floor(sCentre / M.STEP + 0.5)
   local n = floor(cw.line.length / M.STEP)

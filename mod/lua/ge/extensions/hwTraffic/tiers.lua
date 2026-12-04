@@ -14,6 +14,7 @@
 -- Pure Lua: the engine passes positions in and executes the promote / demote lists it gets back.
 local config = require('hwTraffic/config')
 local geo = require('hwTraffic/geo')
+local diag = require('hwTraffic/diag')
 
 local M = {}
 
@@ -256,7 +257,9 @@ function M.update(T, ctx)
     end
   end
   -- 1b) the contact guard (config guard_s): world space, every carriageway, whatever the lane logic says
-  if p and p.x and p.wvx and ctx.posOf and ctx.lists then
+  -- a player speed over guardMaxV_ms is a teleport or a physics blow-up, not driving (I-5 run 2026-12-04: 25 cars up to
+  -- 195 m away guarded in one frame at the autopilot launch)
+  if p and p.x and p.wvx and ctx.posOf and ctx.lists and p.wvx * p.wvx + p.wvy * p.wvy < v.guardMaxV_ms ^ 2 then
     local inCands = {}
     for _, c in ipairs(cands) do inCands[c] = true end
     local pvx, pvy = p.wvx, p.wvy
@@ -267,7 +270,11 @@ function M.update(T, ctx)
         -- off the player's carriageway the bubble flag is the guard's alone: it lapses with its hold
         if cwId ~= p.cw then c.bubble = (c.bubbleUntil or -huge) > now or nil end
         if c ~= pc and not c.removed and (not c.pinned or c.tier == 'real') then
-          local x, y, _, dx, dy = ctx.posOf(c, cwId)
+          local x, y, cz, dx, dy = ctx.posOf(c, cwId)
+          -- 2026-12-04 I-5 run: the express lanes run under the mainline; the guard (plan view) swapped cars in on
+          -- the other level under the player, into the stopped queue there (21 soft-body crashes). Another level
+          -- (more than guardDz_m off the player's height) is not guarded
+          if x and p.z and cz and math.abs(cz - p.z) > v.guardDz_m then x = nil end
           if x then
             local rx, ry = x - p.x, y - p.y
             local d2 = rx * rx + ry * ry
@@ -280,12 +287,30 @@ function M.update(T, ctx)
               local tca = vv > 1e-6 and max(0, -(rx * vx + ry * vy) / vv) or 0
               local hit = false
               local size = (c.len + plen) / 4
-              if sqrt(d2) < v.guardNear_m + size then hit = true
+              -- another carriageway: 'near' only when about to touch (guardNearOther_m). I-5 run 2026-12-04: the
+              -- oncoming express lanes 8 m beside the player were all 'near' at 7 m + size; swapped in at 80 km/h
+              -- beside the barrier, they crashed (18 soft-body crashes in 4 min)
+              local nearM = cwId == p.cw and v.guardNear_m or v.guardNearOther_m
+              -- I-5 jam run 2026-12-04 (batch 5): 'near' at 7 m + size took in every car two lanes over in a stopped
+              -- queue; forced into the queue as soft bodies they crashed (25 in 6 min). A car more than guardLat_m to
+              -- the side (two lanes over) is near only by the closest-approach test below
+              local side = n > 1e-6 and abs(rx * dy - ry * dx) / n or 0
+              -- I-5 run 20261204_013448: on-ramp cars (lane -1) running past the player stopped in lane 0 were 'near'
+              -- at 3 m; forced in one after another they crashed 40 m on (5 in 10 s). A ramp car beside a player who is
+              -- not on the ramp is guarded by the closest-approach test only
+              local rampBy = c.lane == -1 and cwId == p.cw and not (pc and pc.lane == -1)
+              if sqrt(d2) < nearM + size and side < v.guardLat_m and not rampBy then hit = true
               elseif tca <= v.guard_s then
                 local mx, my = rx + vx * tca, ry + vy * tca
                 hit = sqrt(mx * mx + my * my) < v.guardMiss_m + size * 0.5
               end
               if hit then
+                -- 2026-12-04 drive: the guard's actions were not logged. An event when a car first comes under it
+                if (c.guardUntil or -huge) <= now then
+                  st.guardNew = (st.guardNew or 0) + 1
+                  diag.event('guard', { car = c.id, cw = cwId, own = cwId == p.cw, tier = c.tier, d = sqrt(d2), tca = tca,
+                    v = c.v, near = sqrt(d2) < nearM + size or nil })
+                end
                 c.bubble, c.bubbleUntil, c.guardUntil = true, now + v.bubbleHold_s, now + v.bubbleHold_s + 1
                 if cwId ~= (p and p.cw) or not c.reachT then c.reachT, c.pref = tca, 1 end
                 if not inCands[c] then cands[#cands + 1] = c; inCands[c] = true; nBubble = nBubble + 1 end
@@ -324,14 +349,23 @@ function M.update(T, ctx)
   local slotCap = math.min(v.realSlots, ctx.slotCap or v.realSlots)
   -- a gap in the game's road graph just ahead (navgap.lua): the game AI cannot drive there, the model can
   local gapNear = ctx.gapNear or function() return nil end
+  -- 2026-12-04 drive (I-80 UT, "is the blue car a model?"): a car 1.5 m from the player stayed a model because of a
+  -- gap ahead of it. A car that must be real (bubble, guard) is held back only by a gap right in front of it
+  -- (gapMust_m); others by any gap within gapAhead_m
   local blocked = {}
   for _, c in ipairs(cands) do
-    if gapNear(c, v.gapAhead_m) then blocked[c] = true end
+    if gapNear(c, c.bubble and v.gapMust_m or v.gapAhead_m) then blocked[c] = true end
   end
   for _, c in ipairs(cands) do
     if (c.bubble or key(c) < T.horizon) and nWant < slotCap and not blocked[c] then nWant = nWant + 1; want[c] = nWant end
   end
   T.nWant = nWant
+  -- spare slots (owner 2026-12-04: "light traffic: keep cars soft body further behind"): no car that wants a slot is
+  -- waiting for one, so a real car near the player is not sent back to the model for being far in reach time
+  local waiting = 0
+  for c in pairs(want) do if c.tier ~= 'real' then waiting = waiting + 1 end end
+  local spare = waiting < (ctx.freeSlots or 0) + 1 and slotCap - (T.nReal or 0) >= 1
+  T.spare = spare
   -- 2) demotions: real cars no longer wanted (min residency, out of the bubble, and at a hidden moment unless far
   -- in reach time), or cars that left the carriageway
   local nReal = 0
@@ -345,17 +379,26 @@ function M.update(T, ctx)
       if gone then
         T.demote[#T.demote + 1] = c
         st.demGone = (st.demGone or 0) + 1; c.demWhy = 'gone'
-      elseif gapNear(c, v.gapDemote_m) then
+      elseif gapNear(c, (c.bubble or guarded or (c.gap or huge) < v.gapKeepNear_m) and v.gapMust_m or v.gapDemote_m) then
         -- seen or not: its route ends before the gap, and the LOD 0 model it becomes looks the same
         T.demote[#T.demote + 1] = c
         st.demGap = (st.demGap or 0) + 1; c.demWhy = 'road graph gap'
-      elseif resident and not want[c] and not c.bubble and (c.reachT or huge) * (c.pref or 1) > v.demoteAt_s then
+      elseif resident and not want[c] and not c.bubble and (c.reachT or huge) * (c.pref or 1) > v.demoteAt_s
+        and not (spare and pc and abs(c.s - pc.s) < ((c.s - pc.s) * (pm and pm.sign or 1) >= 0 and v.spareKeepAhead_m
+          or v.spareKeepBehind_m)) then
         local hidden = true
         if ctx.cam and ctx.posOf then
           local x, y, z = ctx.posOf(c, p.cw)
           if x then local inView, d = view(ctx.cam, x, y, z + 0.8); hidden = (not inView) or d > v.hiddenDist_m end
         end
-        if hidden then T.demote[#T.demote + 1] = c; st.demFar = (st.demFar or 0) + 1; c.demWhy = 'far' end
+        -- 2026-12-04 jam runs: reach wobbles in a queue (11.7 s, then 3.5 s two seconds later): a car is sent back for
+        -- 'far' only once it has stayed far for farHold_s
+        c.farSince = c.farSince or now
+        if hidden and now - c.farSince >= v.farHold_s then
+          T.demote[#T.demote + 1] = c; st.demFar = (st.demFar or 0) + 1; c.demWhy = 'far'
+        end
+      else
+        c.farSince = nil
       end
     end
   end
@@ -411,7 +454,7 @@ function M.update(T, ctx)
           if not demoting[r] and not r.bubble and not (must and young) and not wreck then
             local k
             if must then k = key(r) + (want[r] and 0 or 100)
-            elseif now - (r.realSince or now) >= v.minResidency_s then
+            elseif now - (r.realSince or now) >= v.displaceResidency_s then
               k = want[r] and (key(r) > key(c) + 1 and key(r) or -huge) or (key(r) + 100)
             end
             if k and k > wk then worst, wk = r, k end
@@ -420,7 +463,8 @@ function M.update(T, ctx)
         if worst and wk > -huge then
           T.demote[#T.demote + 1] = worst
           demoting[worst] = true
-          worst.demWhy = 'displaced by ' .. tostring(c.id) .. (must and ' (bubble)' or '')
+          worst.demWhy = string.format('displaced by %s%s (priority %.1f < %.1f)', tostring(c.id), must and ' (bubble)' or '',
+            -key(worst), -key(c))
           worst.retryAt = now + v.displacedCool_s        -- and it does not come straight back
           st.demDisplaced = (st.demDisplaced or 0) + 1
         end

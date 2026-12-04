@@ -8,6 +8,7 @@ local config = require('hwTraffic/config')
 local corridor = require('hwTraffic/corridor')
 local cars = require('hwTraffic/cars')
 local geo = require('hwTraffic/geo')
+local lanefix = require('hwTraffic/lanefix')
 
 local M = {}
 
@@ -358,7 +359,9 @@ end
 
 -- place a new car at s in lane if the equilibrium gap allows; returns the car or nil
 local function tryInsert(ms, lane, s, vIns, bunched, by, car)
-  local d = car or cars.newCar(ms.r, ms.r() < (ms.truckShare or config.v.truckShare))
+  -- the roll is always drawn (same random sequence with semis on or off); config.t.semis off: no semis (owner 2026-12-04)
+  local semi = ms.r() < (ms.truckShare or config.v.truckShare)
+  local d = car or cars.newCar(ms.r, semi and config.t.semis)
   vIns = min(vIns or 25, v0At(ms, { s = s, v0f = d.v0f, lane = lane }) * 0.95)
   local arr = by[lane]
   local lead, foll = neigh(arr, s, nil)
@@ -751,7 +754,7 @@ function M.pose(ms, d, alpha)
   alpha = alpha or 1
   local s = d.sPrev + (d.s - d.sPrev) * alpha - d.len / 2
   local lat = d.latPrev + (d.lat - d.latPrev) * alpha
-  local x, y, z, dx, dy = geo.sample(ms.cw.line, s, lat)
+  local x, y, z, dx, dy = geo.sample(ms.cw.line, s, lat + lanefix.at(ms.cw, s))
   -- yaw from the lateral rate: d(lat)/ds
   local ds = d.s - d.sPrev
   if ds > 0.05 then

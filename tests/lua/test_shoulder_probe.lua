@@ -70,7 +70,8 @@ local function pass(W, ms, opts)
     model.update(W, dt, env)
     for c, ps in pairs(prev) do
       local d = math.abs(c.s - ps)
-      if d > 3 and math.abs(c.s - s) < 60 then jumps = jumps + 1; if d > maxJump then maxJump = d end end
+      -- a 5 Hz model step moves a 15 m/s car 3 m: a jump is more than its own step (semis off, 0.9.3, freed the queue)
+      if d > 3 and d > c.v / config.v.microHz + 1 and math.abs(c.s - s) < 60 then jumps = jumps + 1; if d > maxJump then maxJump = d end end
     end
     -- model cars inside each other (same lane, bumper overlap > 1 m)
     local by = micro.sortLanes(ms)

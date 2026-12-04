@@ -118,7 +118,12 @@ end
 M.GRAPH = true
 M.GRAPH_XY = 6
 M.GRAPH_DZ = 3
-function M.graphZ(x, y, z)
+-- 2026-12-04 drive (I-5 WA s 5400, I-215 UT): the closest graph edge under an overpass is the CROSSING road (in plan
+-- it lies right on our line). Its height was taken, and every REMEASURE_S the profile under the overpass jumped up
+-- to the deck (cars snapped ~4-10 m up and back). An edge counts only when it runs along our line (|cos| above
+-- GRAPH_COS against the line direction ldx, ldy).
+M.GRAPH_COS = 0.85
+function M.graphZ(x, y, z, ldx, ldy)
   local mp = rawget(_G, 'map')
   if not (mp and mp.findClosestRoad and mp.getMap) then return nil end
   local ok, n1, n2 = pcall(mp.findClosestRoad, vec3(x, y, z))
@@ -133,6 +138,13 @@ function M.graphZ(x, y, z)
   local t = l2 > 0 and max(0, min(1, ((x - ax) * dx + (y - ay) * dy) / l2)) or 0
   local px, py = ax + dx * t, ay + dy * t
   if (px - x) ^ 2 + (py - y) ^ 2 > M.GRAPH_XY ^ 2 then return nil end
+  if ldx and ldy and l2 > 1 then
+    local ln = math.sqrt(ldx * ldx + ldy * ldy)
+    if ln > 1e-6 and math.abs((dx * ldx + dy * ldy) / (math.sqrt(l2) * ln)) < M.GRAPH_COS then
+      M.stats.graphCross = (M.stats.graphCross or 0) + 1
+      return nil
+    end
+  end
   return a.pos.z + (b.pos.z - a.pos.z) * t
 end
 
@@ -147,10 +159,10 @@ local function fill(cw, p, i, from, dirn, now)
   local s = i * M.STEP
   p.run = p.run or {}
   if s < 0 or s > cw.line.length then p.z[i], p.est[i], p.t[i], p.run[i] = zExp, true, now, run + 1; return end
-  local x, y = geo.sample(cw.line, s, 0)
+  local x, y, _, ldx, ldy = geo.sample(cw.line, s, 0)
   local g
   if M.GRAPH then
-    local gz = M.graphZ(x, y, zExp)
+    local gz = M.graphZ(x, y, zExp, ldx or 0, ldy or 0)
     if gz and math.abs(gz - zExp) > M.GRAPH_DZ then
       g = probe(x, y, gz, M.UP, M.DOWN)
       if g then
@@ -198,6 +210,7 @@ end
 
 -- The carriageway moved on (stream.lua): cw.line is the new line, old s = new s + off. The profile is resampled
 -- onto the new s, so the cars round the player stay on the road with no new rays.
+M.SHIFT_XY = 3
 function M.shift(cw, oldLine, off)
   local p = M.prof[cw.id]
   if not p or p.line ~= oldLine then return end
@@ -209,6 +222,16 @@ function M.shift(cw, oldLine, off)
       local u = (j * M.STEP + off) / M.STEP
       local i = floor(u)
       local a, b = p.z[i], p.z[i + 1]
+      -- 2026-12-04 (I-5 WA, a re-chain at 205.8 km): a new line need not lie where the old one did at s + off; a
+      -- sample whose point moved more than SHIFT_XY m is dropped and measured again, not carried to another place
+      if a and b then
+        local nx, ny = geo.sample(cw.line, j * M.STEP, 0)
+        local ox, oy = geo.sample(oldLine, u * M.STEP, 0)
+        if nx and ox and (nx - ox) ^ 2 + (ny - oy) ^ 2 > M.SHIFT_XY ^ 2 then
+          a = nil
+          M.stats.shiftDrop = (M.stats.shiftDrop or 0) + 1
+        end
+      end
       if a and b then
         n.z[j] = a + (b - a) * (u - i)
         n.est[j] = p.est[i] or p.est[i + 1]

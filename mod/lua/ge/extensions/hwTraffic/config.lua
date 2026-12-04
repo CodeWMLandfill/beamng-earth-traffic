@@ -2,7 +2,7 @@
 -- change all of them. Values follow the v1 plan (Traffic mod v1: programming plan, 2026-12-01).
 local M = {}
 
-M.VERSION = '0.9.2-test+playtest2+world+map'
+M.VERSION = '0.9.3-test+drive1204'
 M.seed = nil          -- fixed traffic seed (test harness); nil = from the clock
 M.GIT_SHA = nil       -- set by the test harness (tools/harness) to the installed commit
 
@@ -33,18 +33,24 @@ M.v = {
   promoteHorizonFree_s = 4.5,     -- promote this early while slots are free (v1: 5, 0.8.1: 7)
   promoteHorizonBusy_s = 3.0,     -- ... and this early when more than busyCount cars are close (v1: 3, 0.8.1: 4)
   busyCount = 7,
-  forceAt_s = 2.0,                -- swap anyway (even in view) at this reach time (v1: 1)
+  forceAt_s = 3.0,                -- swap anyway (even in view) at this reach time (v1: 1, 0.9.2: 2; 2026-12-04 drive:
+                                  -- "bind failed ... blocked by player" 8x, the player already inside the model car)
   -- safety bubble round the player: a model car in the player's lane or the next one, closer than
   -- bubbleBase_m + closing speed x bubbleTime_s, MUST be real. It goes first, ignores the hidden-moment rule, may
   -- take the slot of any real car outside the bubble at once, and up to bubblePromotionsPerFrame swap per frame.
-  bubbleAhead_m = 35, bubbleBehind_m = 20, bubbleTime_s = 2.5, bubblePromotionsPerFrame = 3,
+  bubbleAhead_m = 35, bubbleBehind_m = 20, bubbleTime_s = 3.0, bubblePromotionsPerFrame = 3,   -- (time 2.5 until 0.9.3)
   -- contact guard (0.9.3, owner: "if I fly into oncoming at high speed i phase through cars", "the swap to softbody HAS
   -- to happen if a player is directly in bound"): any model car on ANY carriageway (oncoming too, the player beside the
   -- road or on the shoulder too) whose closest approach to the player, from both world velocities, comes within
   -- guardMiss_m inside guard_s, or that is within guardNear_m now, MUST be real (like the bubble)
-  guard_s = 3.0, guardMiss_m = 2.5, guardNear_m = 7.0, guardRange_m = 260,
+  guardNearOther_m = 3.0,         -- ... 'near' on another carriageway (oncoming lanes beside the player are not a hit)
+  guardMaxV_ms = 90,              -- ... no guard while the player moves faster than this (a teleport)
+  guardLat_m = 5.5,               -- ... 'near' only within this to the side (adjacent lane), else by closest approach
+  guardDz_m = 3.5,                -- ... cars more than this above or below the player (another level) are not guarded
+  guard_s = 4.0, guardMiss_m = 2.5, guardNear_m = 7.0, guardRange_m = 260,      -- (guard_s 3 until 0.9.3)
   realSpacing_m = 2.0,            -- a swap-in needs this much clear road ahead and behind (other vehicles, player)
   realSideGap_m = 0.6,            -- ... and this much beside it
+  forcedSpacing_m = 1.0,          -- ... a forced swap (the player about to touch the car) only this much (0.9.3; 0.5 until the I-5 jam run)
   hiddenDist_m = 30,              -- a swap farther than this counts as hidden
   incumbentBonus_s = 0.3,
   bubbleKeep_s = 3.0,             -- a soft body this new is not displaced by a bubble car (tiers.lua: in jams they
@@ -58,11 +64,19 @@ M.v = {
   wreckKeep_m = 300,              -- a wreck stays a soft body until the player is this far away (tiers.update)
   wreckYield_m = 30,              -- ... but a car the player is about to hit takes its slot when it is farther than this
   bubbleKeepBelow_ms = 8,         -- (bubbleKeep_s only while the player is slower than this: queues)
-  displacedCool_s = 2.0,          -- churned every second); a displaced one waits this long before it may come back
+  farHold_s = 3.0,                -- ... and only after it has been that far this long (0.9.3: jam churn; 1.5 came back 1-3 s later)
+  displacedCool_s = 6.0,          -- (2.0 until 0.9.3: displaced cars came back 2.4 s later in jams; 4.0: back 4.0 s later)
+           -- churned every second); a displaced one waits this long before it may come back
   minResidency_s = 0.5,
+  displaceResidency_s = 3.0,      -- a soft body is displaced by a car that is not in the bubble only after this long (2026-12-04
+                                  -- drive: two pickups beside the player traded the slot 5 times in 16 s, a snap each time)
+  spareKeepAhead_m = 150,         -- with slots to spare (nobody waiting), a real car this near ahead ...
+  spareKeepBehind_m = 120,        -- ... or behind stays a soft body (owner 2026-12-04: keep cars soft longer in light traffic)
   demoteAt_s = 6.0,               -- a real car may be demoted once its reach time passes this (v1: 6, 0.8.1: 9)
   gapAhead_m = 300,               -- no promotion of a car this close before a gap in the game's road graph (navgap)
   gapDemote_m = 120,              -- a real car this close before one goes back to the model, seen or not
+  gapMust_m = 40,                 -- ... a car that must be real (bubble, guard) or is near the player: only this close
+  gapKeepNear_m = 40,             -- ... "near the player": a bumper gap under this (tiers c.gap)
   behindWeight = 0.5,             -- reach-time weight for cars behind (plan: x2 on reach time)
   vMargin_ms = 4.0,
   contactGap_m = 12.0,
@@ -296,6 +310,8 @@ M.t = {
   quatOrder = 1,                 -- swap rotation: 1 = inv(cur) * target, 2 = target * inv(cur) (probe P2 decides)
   puppetFlip = false,            -- puppet meshes face the other way (probe P9 / visual check)
   puppetLights = true,
+  semis = false,                 -- semi trucks in the traffic and the pool (owner 2026-12-04: none for now, they broke
+                                 -- apart, swapped in late and were driven through); true = as 0.9.2
   simplePool = true,             -- our pool spawns simplified traffic configs (config.POOL[*].bodies); off = full models
   nearTier = true,               -- LOD 0: the game's simplified traffic models on rails (nearmodels.lua); off = LOD 1 only
   loadShapesAnytime = false,     -- true: a LOD 0 / LOD 1 model file loads the frame a car needs it (a 100-500 ms hitch
@@ -379,7 +395,11 @@ function M.autoUpdate(now, frameMs, dt)
 end
 
 function M.nearBudget() return M.v.nearCap end   -- never trimmed by auto mode: the range shrinks instead
-function M.puppetBudget() return math.floor(M.v.puppetCap * M.auto.scale + 0.5) end
+-- 0.9.3 (owner 2026-12-04: "far box LOD shows way too close"): on a PC under 60 fps auto mode ran the scale down
+-- to 0.2, so 100 LOD 1 cars became 20 and every other car, 60 m away too, was drawn as a LOD 2 box. LOD 1 keeps at
+-- least PUPPET_FLOOR of its cap (the frame time is mostly the game's, not ours: a cut there bought little)
+M.PUPPET_FLOOR = 0.7
+function M.puppetBudget() return math.floor(M.v.puppetCap * math.max(M.PUPPET_FLOOR, M.auto.scale) + 0.5) end
 function M.impostorBudget() return math.floor(M.v.impostorCap * M.auto.scale + 0.5) end
 -- Range scale for slow frames: the micro window (the full car-following sim) and the impostor drawing range shrink
 -- with the adaptive scale, down to 40 %, instead of capping how many cars stand next to the player.

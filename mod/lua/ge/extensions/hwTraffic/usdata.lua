@@ -390,17 +390,42 @@ end
 -- has its carriageways farther apart than that (I-90 and I-5 in the hills, US 395): no oncoming traffic was loaded
 -- there at all. Same ref and the opposite bearing keep it the same road.
 M.OPP_M = 600
+-- 2026-12-04 drive (UT): the chain builder joined I-80 westbound onto I-15 northbound north of Salt Lake City (UT0007
+-- runs 46 km up I-15 under ref 'I 80'), so I-15 southbound (ref 'I 15') beside it never matched and the corridor
+-- loaded one carriageway: only oncoming traffic, the player's own direction ~2 min late. A ref that shares a part
+-- ('I 15;I 80') counts as the same road, and with none, any chain the opposite way within OPP_ANY_M does.
+M.OPP_ANY_M = 120
+local function sameRef(a, b)
+  if a == b then return true end
+  for pa in tostring(a):gmatch('[^;]+') do
+    for pb in tostring(b):gmatch('[^;]+') do
+      if pa:gsub('^%s+', ''):gsub('%s+$', '') == pb:gsub('^%s+', ''):gsub('%s+$', '') then return true end
+    end
+  end
+  return false
+end
 function M.opposite(main, p, b)
   local best, bestD, bestS
+  local any, anyD, anyS
   for _, c in ipairs(M.chainsNear(p[1], p[2], 0.008)) do
     local ch = M.chain(c.st, c.e)
-    if ch and ch ~= main and (main.ref == '' or ch.ref == main.ref) then
+    if ch and ch ~= main then
+      local same = main.ref == '' or sameRef(ch.ref, main.ref)
       local s, d, b2 = M.project(ch, p[1], p[2])
-      if s and d < (main.ref == '' and 120 or M.OPP_M) and angleDiff(b2, (b + 180) % 360) < 40 and (not bestD or d < bestD) then
-        best, bestD, bestS = ch, d, s
+      if s and angleDiff(b2, (b + 180) % 360) < 40 then
+        if same and d < (main.ref == '' and M.OPP_ANY_M or M.OPP_M) and (not bestD or d < bestD) then
+          best, bestD, bestS = ch, d, s
+        end
+        if d < M.OPP_ANY_M and (not anyD or d < anyD) then
+          any, anyD, anyS = ch, d, s
+        end
       end
     end
   end
+  -- a same-ref chain right beside wins; else the nearest chain the opposite way right beside; else the same ref
+  -- farther out (carriageways apart in the hills)
+  if best and bestD <= M.OPP_ANY_M then return best, bestS end
+  if any then return any, anyS end
   return best, bestS
 end
 

@@ -44,6 +44,7 @@ function S.wreck_stays_a_soft_body_until_the_player_leaves()
   micro.addPinned(ms, c)
   tiers.onPromoted(Tt, c, -60)
   c.wx, c.wy = 1850, 0
+  frame(Tt, W, player, 2000, true, -config.v.farHold_s - 0.5)   -- 'far' needs farHold_s (0.9.3)
   local d = frame(Tt, W, player, 2000, true, 0)
   T.ok(d[c], 'control: an undamaged car out here is demoted')
   -- the same car wrecked: kept on the road, off the road (player crashed beside it), and when a bubble car wants a slot
