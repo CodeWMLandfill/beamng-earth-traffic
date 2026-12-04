@@ -502,13 +502,19 @@ function M.bindPose(car, cw, pl)
         end
         local ds = math.min(M.FORCED_SLIDE_M, hi + 0.02)
         x2, y2, dx2, dy2 = at(ds)
-        if x2 and not M.blockedByReal(x2, y2, dx2, dy2, car.len, w, nil, v.forcedSpacing_m) then
+        if x2 and not blockedHim(x2, y2, dx2, dy2) and not M.blockedByReal(x2, y2, dx2, dy2, car.len, w, nil, v.forcedSpacing_m) then
           return x2, y2, dx2, dy2, lat, dir * ds
         end
       end
     end
   end
   return x, y, dx, dy, lat, 0
+end
+
+-- How far along the road a soft body is set down from its spot (x its speed: the measured swap offset, corrected)
+function M.swapLead(speed, withTrailer)
+  if withTrailer then return 0 end
+  return (config.v.swapLead_s or 0) * (speed or 0)
 end
 
 -- A bound real car (not self) within the spacing of a box at x, y along dx, dy: 'real <vid>', else nil
@@ -698,10 +704,10 @@ function M.finishBind(e)
   -- (not a semi with its trailer: the hitch is measured from the tractor's refnode)
   if not withTrailer then x, y = M.refCentre(e, veh, x, y, dx, dy) end
   -- lead (config.v.swapLead_s): measured in game, the body showed up ahead of the model car by its speed x ~0.15 s
-  local lead = (config.v.swapLead_s or 0) * (speed or 0)
-  -- (not after a forced slide: the slid spot was checked clear of the car ahead, a lead could cut that, contrarian on
-  -- the round 13 plan #5)
-  if lead ~= 0 and not withTrailer and ds == 0 then
+  -- (kept after a forced slide: it is a correction, without it the body lands ahead of the checked spot, contrarian on
+  -- the round 13 code #1)
+  local lead = M.swapLead(speed, withTrailer)
+  if lead ~= 0 then
     local n = math.sqrt(dx * dx + dy * dy)
     if n > 1e-6 then x, y = x + dx / n * lead, y + dy / n * lead end
   end

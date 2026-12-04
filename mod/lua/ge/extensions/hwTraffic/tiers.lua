@@ -383,14 +383,16 @@ function M.update(T, ctx)
   local st = T.stats
   -- cars that gave way (hidden, see below) come back once the player is clear of them, or they are real / gone.
   -- Held: one within the forced spacing of his nose or tail (bodies, no side pad) stays hidden while he moves, and
-  -- for giveWayHold_s after he stops: in stop-go 0.3 m behind a car that cannot bind it was hidden at every creep and
-  -- shown at every stop (contrarian on the round 12 code #3). After a longer stop it is shown (a red light, his mirror:
-  -- contrarian on the round 13 plan #3).
+  -- (one ahead of him) while he stops too: in stop-go 0.3 m behind a car that cannot bind it was hidden at every creep
+  -- and shown at every stop (contrarian on the round 12 code #3, round 13 code #3: 3-5 s stops). One behind him comes
+  -- back giveWayHold_s into a stop (a red light, his mirror: contrarian on the round 13 plan #3).
   if p and math.abs(p.vs or 0) > 0.3 then T.heMovedAt = now end
   local function held(c)
-    if not (pc and p.x and ctx.posOf) or now - (T.heMovedAt or -huge) > v.giveWayHold_s then return false end
+    if not (pc and p.x and ctx.posOf) then return false end
     local x, y, _, dx, dy = ctx.posOf(c, p.cw)
     if not x then return false end
+    local ahead = (x - p.x) * (p.dx or 0) + (y - p.y) * (p.dy or 0) > 0
+    if not ahead and now - (T.heMovedAt or -huge) > v.giveWayHold_s then return false end
     return M.overlap({ x = p.x, y = p.y, dx = p.dx, dy = p.dy, len = pc.len, width = pc.width or 1.9 },
       { x = x, y = y, dx = dx, dy = dy, len = c.len, width = c.width or 1.9 }, v.forcedSpacing_m / 2, 0)
   end
@@ -599,7 +601,7 @@ function M.update(T, ctx)
   for _, c in ipairs(T.demote) do demoting[c] = true end
   -- 3) promotions: bubble cars first and forced (several per frame); others one per frame at a hidden moment
   local promoted, promotedBubble, evicted = 0, 0, 0
-  local overlapForced, inside, touching = {}, {}, {}
+  local overlapForced, inside, touching, plainRefused = {}, {}, {}, {}
   if pc and own and not tg.freezeTiers then
     local pb = { x = p.x, y = p.y, dx = p.dx, dy = p.dy, len = pc.len, width = pc.width or 1.9 }
     for _, c in ipairs(cands) do
@@ -611,6 +613,13 @@ function M.update(T, ctx)
         if x and M.overlap(pb, { x = x, y = y, dx = dx, dy = dy, len = c.len, width = c.width }, v.overlapPad_m)
           or inside[c] or touching[c] then
           overlapForced[c] = true
+        end
+        -- a plain bind (full spacing) would be refused for him: such a car is bound forced, the way insideHim measures
+        -- it (contrarian on the round 13 plan #1; not every car with gap < 3, which took in cars two lanes over:
+        -- round 13 code #2)
+        if x and M.overlap(pb, { x = x, y = y, dx = dx, dy = dy, len = c.len, width = c.width },
+          v.realSpacing_m / 2, v.realSideGap_m / 2) then
+          plainRefused[c] = true
         end
       end
     end
@@ -642,7 +651,7 @@ function M.update(T, ctx)
       local hidden = (not inView) or dist > v.hiddenDist_m
       -- (a car this near is always a forced bind: insideHim measures it that way, and a plain bind checked the wider
       -- spacing and was refused for him, contrarian on the round 13 plan #1)
-      local forced = urgent or (c.reachT or huge) <= v.forceAt_s or (c.gap or huge) < 3
+      local forced = urgent or (c.reachT or huge) <= v.forceAt_s or plainRefused[c]
       -- about to be hit (within giveWay_s): no per-frame cap on evictions or promotions (contrarian on the round 4
       -- code #4: the third car in a frame gave way while soft bodies he was not touching were there)
       local imminent = must and (overlapForced[c] or wr < v.giveWay_s)

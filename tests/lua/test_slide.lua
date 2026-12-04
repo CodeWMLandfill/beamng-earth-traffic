@@ -129,4 +129,72 @@ function S.held_car_shows_once_he_backs_off()
   T.ok(not X.gaveWay, 'shown again once he is well clear of it')
 end
 
+-- Contrarian on the round 13 code:
+-- #1 the swap lead (-0.11 s: a correction, the body lands ~0.15 s x speed ahead without it) was skipped after a slide,
+--    so a car slid back toward him landed ahead of the checked spot, into him
+function S.swap_lead_kept_after_a_slide()
+  local real = require('hwTraffic/real')
+  T.ok(real.swapLead, 'real.swapLead exists')
+  T.near(real.swapLead(5, false, -0.7), real.swapLead(5, false, 0), 1e-9, 'same correction slid or not')
+  T.near(real.swapLead(5, true, 0), 0, 1e-9, 'none for a semi with its trailer')
+end
+
+-- #2 forced for every car with gap < 3 made cars two lanes over forced binds: swapped in plain view (the reach rule,
+-- forceAt_s, is set aside here: it is the older rule for cars alongside)
+function S.car_two_lanes_over_is_not_a_forced_bind()
+  local saved = config.v.realSlots; config.v.realSlots = 5
+  local savedF = config.v.forceAt_s; config.v.forceAt_s = 0
+  local X, ctx, ms, W, player = setup(0, 0, 20)
+  local l2 = micro.laneLat(ms.cw, 2, 2000)
+  X.lane, X.lat, X.latPrev, X.v = 2, l2, l2, 26
+  X.s, X.sPrev = 2000 + 2, 2000 + 2                     -- alongside him two lanes over, pulling away
+  local Tt = tiers.new()
+  ctx.freeSlots, ctx.slotCap, ctx.cam = 1, 5, { x = 2000, y = 0, z = 2, fx = 1, fy = 0, fz = 0, cosHalfFov = 0.5 }
+  tiers.update(Tt, ctx)
+  config.v.realSlots = saved
+  T.ok(not X.promoteForced, 'not a forced bind')
+end
+
+-- #3 the hold ended 2 s into a stop: in stop-go with 3-5 s stops the car ahead came back, and hid again at the creep
+function S.stop_go_with_long_stops_does_not_flicker()
+  local saved = config.v.realSlots; config.v.realSlots = 5
+  local X, ctx, ms, W, player, l0 = setup(0.3, 0)
+  local Tt = tiers.new()
+  local s = 2000
+  local flips, last = 0, nil
+  for f = 0, 20 * 60 do
+    local moving = (f % 300) >= 240                      -- 4 s stopped, 1 s creeping
+    local v = moving and 0.6 or 0
+    X.v = v; X.s = X.s + v / 60; X.sPrev = X.s
+    s = s + v / 60
+    micro.pin(ms, player, s, l0, v, 0)
+    ctx.now = 100 + f / 60
+    ctx.player.x, ctx.player.vs, ctx.player.wvx = s - 2.3, v, v
+    ctx.freeSlots, ctx.slotCap, ctx.cam = 0, 5, { x = s, y = 0, z = 2, fx = 1, fy = 0, fz = 0, cosHalfFov = 0.5 }
+    tiers.update(Tt, ctx)
+    local h = X.gaveWay and true or false
+    if last ~= nil and h ~= last then flips = flips + 1 end
+    last = h
+  end
+  config.v.realSlots = saved
+  T.ok(flips <= 1, 'flips ' .. flips)
+end
+
+-- a car hidden right behind him comes back during a long stop (a red light, his mirror)
+function S.car_behind_him_shows_in_a_long_stop()
+  local saved = config.v.realSlots; config.v.realSlots = 5
+  local X, ctx, ms, W, player, l0 = setup(0.3, 0)
+  X.s, X.sPrev = 2000 - 4.6 - 0.3, 2000 - 4.6 - 0.3        -- its front 0.3 m behind his rear
+  X.gaveWay = true
+  local Tt = tiers.new()
+  Tt.heMovedAt = 100
+  for f = 0, 5 * 60 do
+    ctx.now = 100 + f / 60
+    ctx.freeSlots, ctx.slotCap, ctx.cam = 0, 5, { x = 2000, y = 0, z = 2, fx = 1, fy = 0, fz = 0, cosHalfFov = 0.5 }
+    tiers.update(Tt, ctx)
+  end
+  config.v.realSlots = saved
+  T.ok(not X.gaveWay, 'shown again')
+end
+
 return S
