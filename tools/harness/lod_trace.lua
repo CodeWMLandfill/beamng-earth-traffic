@@ -81,6 +81,10 @@ measure = function(ev, p, st)
   local j = math.sqrt((st.ox - p.ox) ^ 2 + (st.oy - p.oy) ^ 2)
   ev.jump_m = math.floor(j * 100) / 100
   ev.z_m = math.floor((st.oz - p.oz) * 100) / 100
+  -- signed along the model car's heading (+ ahead of it, - behind)
+  if st.myaw then
+    ev.along_m = math.floor(((st.ox - p.ox) * math.sin(st.myaw) + (st.oy - p.oy) * math.cos(st.myaw)) * 100) / 100
+  end
   local dy_ = math.abs((st.yaw - p.yaw + math.pi) % (2 * math.pi) - math.pi)
   ev.yaw_deg = math.floor(math.deg(dy_) * 10) / 10
   ev.sev = j + math.abs(ev.z_m) + dy_ * 5
