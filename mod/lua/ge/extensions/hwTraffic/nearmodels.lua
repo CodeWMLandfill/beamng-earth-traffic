@@ -284,7 +284,12 @@ local function blinkObj(i)
     group():addObject(l)
     return l
   end)
-  if not ok or not o then blinksBroken = true; M.stats.blinkErr = tostring(o); return nil end
+  if not ok or not o then
+    blinksBroken = true; M.stats.blinkErr = tostring(o)
+    diag.log('W', 'near', 'indicator lights off for the session: %s', tostring(o))
+    return nil
+  end
+  if i == 1 then diag.event('blinkerLight', { ok = true }) end
   blinks[i] = o:getID()
   return o
 end

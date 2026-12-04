@@ -64,8 +64,8 @@ M.v = {
   wreckKeep_m = 300,              -- a wreck stays a soft body until the player is this far away (tiers.update)
   wreckYield_m = 30,              -- ... but a car the player is about to hit takes its slot when it is farther than this
   bubbleKeepBelow_ms = 8,         -- (bubbleKeep_s only while the player is slower than this: queues)
-  farHold_s = 1.5,                -- ... and only after it has been that far this long (0.9.3: jam churn)
-  displacedCool_s = 4.0,          -- (2.0 until 0.9.3: displaced cars came back 2.4 s later in jams)
+  farHold_s = 3.0,                -- ... and only after it has been that far this long (0.9.3: jam churn; 1.5 came back 1-3 s later)
+  displacedCool_s = 6.0,          -- (2.0 until 0.9.3: displaced cars came back 2.4 s later in jams; 4.0: back 4.0 s later)
            -- churned every second); a displaced one waits this long before it may come back
   minResidency_s = 0.5,
   displaceResidency_s = 3.0,      -- a soft body is displaced by a car that is not in the bubble only after this long (2026-12-04
