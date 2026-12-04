@@ -11,7 +11,7 @@ local micro = P('micro')
 local main = rawget(_G, 'hwTraffic_main')
 if not (micro and main and main.S and main.S.W and main.S.cor) then return { err = 'mod not loaded' } end
 local S = main.S
-local L = rawget(_G, '__hwtLanes') or { errs = {}, errsRamp = {}, none = 0, wrongWay = 0, unloaded = 0, looks = 0, bad = {} }
+local L = rawget(_G, '__hwtLanes') or { errs = {}, errsRamp = {}, none = 0, wrongWay = 0, unloaded = 0, far = 0, looks = 0, bad = {} }
 rawset(_G, '__hwtLanes', L)
 local function pct(t, q)
   if #t == 0 then return nil end
@@ -49,6 +49,9 @@ if MODE == 'sample' then
     local gx, gy = x - (pa.x + ex * t), y - (pa.y + ey * t)
     -- (only past the edge's end: a car beside a loaded edge, however far, is an error: contrarian on the round 6 #4)
     if (tRaw < 0 or tRaw > 1) and gx * gx + gy * gy > (r + 10) ^ 2 then return nil, 'unloaded' end
+    -- beside a loaded edge but far off it: another road (a frontage road while ours is not loaded), its own bucket so
+    -- it neither hides nor skews the lane errors (contrarian on the round 7 code #5)
+    if gx * gx + gy * gy > (r + 10) ^ 2 then return nil, 'far' end
     local lanes = e.lanes or ''
     local N = #lanes
     local best
@@ -81,7 +84,8 @@ if MODE == 'sample' then
           end
           if not best then
             if why == 'wrongWay' then L.wrongWay = L.wrongWay + 1
-            elseif why == 'unloaded' then L.unloaded = L.unloaded + 1 else L.none = L.none + 1 end
+            elseif why == 'unloaded' then L.unloaded = L.unloaded + 1
+            elseif why == 'far' then L.far = L.far + 1 else L.none = L.none + 1 end
           else
             local key = (car.lane or 0) < 0 and 'errsRamp' or 'errs'
             L[key][#L[key] + 1] = best
@@ -109,7 +113,7 @@ else
     return #L.errs > 0 and math.floor(k / #L.errs * 1000 + 0.5) / 10 or nil
   end
   local lf = P('lanefix')
-  return { looks = L.looks, n = #L.errs, none = L.none, wrongWay = L.wrongWay, unloaded = L.unloaded, p50 = pct(L.errs, 0.5), p95 = pct(L.errs, 0.95),
+  return { looks = L.looks, n = #L.errs, none = L.none, wrongWay = L.wrongWay, unloaded = L.unloaded, far = L.far, p50 = pct(L.errs, 0.5), p95 = pct(L.errs, 0.95),
     within03 = within(0.3), within06 = within(0.6), lanefix = lf and lf.stats or nil, bad = L.bad,
     ramp = { n = #L.errsRamp, p50 = pct(L.errsRamp, 0.5), p95 = pct(L.errsRamp, 0.95) } }
 end

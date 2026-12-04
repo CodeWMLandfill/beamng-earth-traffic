@@ -150,7 +150,9 @@ function M.fromEdge(x, y, dx, dy, n, w, pa, pb, ra, rb, lanes, oneWay)
   for _, k in ipairs(ks) do
     local left = c - r + (idx - 1 + k) * wE          -- left edge of the lanes ours sit on, m right of our line
     local a = left + n / 2 * w * b                    -- latGame = left + (lat + n w / 2) b
-    if not bestA or abs(a) < abs(bestA) - M.ALIGN_PREF_M then bestA = a end
+    -- (the right-aligned position of a short road only when it fits half a game lane better: the median side is the
+    -- default, contrarian on the round 7 code #3)
+    if not bestA or abs(a) < abs(bestA) - (k < 0 and max(M.ALIGN_PREF_M, wE / 2) or M.ALIGN_PREF_M) then bestA = a end
     if abs(a) <= M.MAX_M then all[#all + 1] = a end
   end
   if abs(bestA) > M.MAX_M then return nil, 'far' end

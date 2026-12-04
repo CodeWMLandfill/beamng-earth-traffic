@@ -1021,7 +1021,9 @@ function M.updateBound(e, ms, by, steerNow)
     -- never handed back nor teleported while the player touches it or is about to (contrarian on the round 3 code
     -- #1: the rescue teleport ran instead, again and again): judged again a moment later
     -- (kept like that for at most stallForce_s, then handed back hidden: contrarian on the round 4 code #7)
-    if roadErr <= config.v.swapYawLimit_deg then ck.keptSince = nil end
+    -- (5 deg under the limit: a car rocking round it, pinned against him, reset it every frame and was kept for good:
+    -- contrarian on the round 7 code #4)
+    if roadErr <= config.v.swapYawLimit_deg - 5 then ck.keptSince = nil end
     if roadErr > config.v.swapYawLimit_deg and settled and not seen and M.canHandBack then
       ck.keptSince = ck.keptSince or now()
       local mode = M.canHandBack(car, now() - ck.keptSince)

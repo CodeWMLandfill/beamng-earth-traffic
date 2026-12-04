@@ -134,12 +134,13 @@ end
 M.view = view
 
 -- Oriented boxes overlap (2D, padded): car a {x,y,dx,dy,len,width}, b same. Separating axis test.
-function M.overlap(a, b, pad)
+function M.overlap(a, b, pad, padSide)
   pad = pad or 0
+  padSide = padSide or pad
   local function axes(o) return { { o.dx, o.dy }, { -o.dy, o.dx } } end
   local function proj(o, ax)
     local c = o.x * ax[1] + o.y * ax[2]            -- x, y is the car's centre
-    local r = abs(o.dx * ax[1] + o.dy * ax[2]) * (o.len / 2 + pad) + abs(-o.dy * ax[1] + o.dx * ax[2]) * (o.width / 2 + pad)
+    local r = abs(o.dx * ax[1] + o.dy * ax[2]) * (o.len / 2 + pad) + abs(-o.dy * ax[1] + o.dx * ax[2]) * (o.width / 2 + padSide)
     return c - r, c + r
   end
   for _, o in ipairs({ a, b }) do
@@ -150,6 +151,21 @@ function M.overlap(a, b, pad)
     end
   end
   return true
+end
+
+-- A model car whose spot no soft body can take while he is there (real.blockedAt refuses a forced bind closer than
+-- forcedSpacing_m along or forcedSideGap_m across, his width taken as 2.0): it can only give way. Not the wider
+-- overlap pad, which hid cars pacing him 0.35-0.8 m off his side (contrarian on the round 7 code #1)
+function M.insideHim(c, ctx)
+  local p = ctx.player
+  local pc = p and p.car
+  if not (pc and p.x and ctx.posOf) or c.tier == 'real' then return false end
+  local x, y, _, dx, dy = ctx.posOf(c, p.cw)
+  if not x then return false end
+  local v = config.v
+  return M.overlap({ x = p.x, y = p.y, dx = p.dx, dy = p.dy, len = pc.len, width = 2.0 },
+    { x = x, y = y, dx = dx, dy = dy, len = c.len, width = c.width or 1.9 }, v.forcedSpacing_m / 2,
+    (v.forcedSideGap_m or 0.3) / 2 + 0.02)
 end
 
 -- ctx = {
@@ -332,7 +348,8 @@ function M.update(T, ctx)
     for _, c in ipairs(ms.cars or {}) do
       -- (without the steering margin: a car pacing him in the next lane is not about to be driven through, contrarian
       -- on the round 2 code #2)
-      if c.gaveWay and (c.tier == 'real' or c.removed or not p or M.worldReach(c, ctx, c.cwId, true) > v.giveWayClear_s) then
+      if c.gaveWay and (c.tier == 'real' or c.removed or not p
+        or M.worldReach(c, ctx, c.cwId, true) > v.giveWayClear_s and not M.insideHim(c, ctx)) then
         c.gaveWay, c.handedBackHidden = nil, nil
       end
     end
@@ -531,7 +548,7 @@ function M.update(T, ctx)
   for _, c in ipairs(T.demote) do demoting[c] = true end
   -- 3) promotions: bubble cars first and forced (several per frame); others one per frame at a hidden moment
   local promoted, promotedBubble, evicted = 0, 0, 0
-  local overlapForced = {}
+  local overlapForced, inside = {}, {}
   if pc and own and not tg.freezeTiers then
     local pb = { x = p.x, y = p.y, dx = p.dx, dy = p.dy, len = pc.len, width = pc.width or 1.9 }
     for _, c in ipairs(cands) do
@@ -539,6 +556,7 @@ function M.update(T, ctx)
         local x, y, _, dx, dy = ctx.posOf(c, p.cw)
         if x and M.overlap(pb, { x = x, y = y, dx = dx, dy = dy, len = c.len, width = c.width }, v.overlapPad_m) then
           overlapForced[c] = true
+          inside[c] = M.insideHim(c, ctx) or nil
         end
       end
     end
@@ -554,7 +572,7 @@ function M.update(T, ctx)
     local wanted = want[c] or urgent
     -- (a soft body handed back hidden against him is not promoted again while it is hidden: contrarian on the round 4
     -- code #3, it came straight back stalled against him)
-    if wanted and c.tier ~= 'real' and not c.promoting and not (c.gaveWay and (c.handedBackHidden or overlapForced[c])) then
+    if wanted and c.tier ~= 'real' and not c.promoting and not (c.gaveWay and (c.handedBackHidden or inside[c])) then
       -- a bind that failed because its spot was taken waits a moment before the next try (and takes no slot from
       -- another real car meanwhile): 0.8.1-test tried again every frame. A must car about to be reached tries again
       -- at once (forceRetry_s, box reach: contrarian review 2 #3, the lane reach < 3 s undid every cooldown)
@@ -577,7 +595,9 @@ function M.update(T, ctx)
       end
       local slot = freeSlots > reservedOthers
       c.promoteForced = forced and true or false    -- real.bind: any stand-in that is not 'never' will do
-      if not slot and not tg.noDemotions and not cooling
+      -- (no soft body given up for a car inside him: it gives way below, the slot would be freed for nothing:
+      -- contrarian on the round 7 code #2)
+      if not slot and not tg.noDemotions and not cooling and not inside[c]
         and (not must or imminent or evicted < v.bubblePromotionsPerFrame) then
         -- free one. Hard rule (owner 2026-12-04): the player never touches a model car, and the physics cap is never
         -- exceeded. Every soft body has a priority: how soon the player can reach it (the smaller of the lane reach
@@ -673,8 +693,8 @@ function M.update(T, ctx)
       -- A car overlapping him gives way at once even with a slot: its spot is inside him, the bind is always refused
       -- (real.blockedAt) and until then it was drawn inside him (contrarian on the round 6 code #1); it is not queued
       -- again while it overlaps him (below, the candidates)
-      if must and (not promotedNow or failing or overlapForced[c]) and not c.gaveWay
-        and (overlapForced[c] or wr < v.giveWay_s and M.worldReach(c, ctx, c.cwId, true) < v.giveWay_s) then
+      if must and (not promotedNow or failing or inside[c]) and not c.gaveWay
+        and (inside[c] or wr < v.giveWay_s and M.worldReach(c, ctx, c.cwId, true) < v.giveWay_s) then
         c.gaveWay, c.gaveWayAt = true, now
         -- a bind failing with him on its spot: not tried again while it is hidden (round 3 #7); only a car really
         -- queued this frame gives its slot back (round 4 #2: one that only evicted never took one: the cap)

@@ -316,4 +316,15 @@ function S.one_lane_fewer_on_the_left_is_right_aligned()
   T.near(a2, 0, 0.1, 'the I-80 case (extra lane on the right) still left-aligned')
 end
 
+-- contrarian on the round 7 code #3: the right-aligned position must fit clearly better (half a game lane), the median
+-- side (left) is the default as for every other road
+function S.short_road_stays_left_aligned_unless_right_is_clearly_better()
+  local a = lanefix.fromEdge(0, 100, 0, 1, 4, 3.65, { x = -0.3, y = 0, z = 0 }, { x = -0.3, y = 200, z = 0 }, 5.4, 5.4,
+    '+++', true)
+  T.near(a, 1.5, 0.1, 'left-aligned (a 1.5 m shift) over right-aligned (2.1 m the other way)')
+  local a2 = lanefix.fromEdge(0, 100, 0, 1, 4, 3.65, { x = 0.7, y = 0, z = 0 }, { x = 0.7, y = 200, z = 0 }, 5.4, 5.4,
+    '+++', true)
+  T.near(a2, 2.5, 0.1, 'still left at 2.5 against 1.1: not half a lane better')
+end
+
 return S

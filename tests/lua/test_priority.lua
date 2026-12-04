@@ -504,4 +504,33 @@ function S.overlapping_car_gives_way_at_once_and_is_not_bound_into_him()
   restore()
 end
 
+-- Contrarian on the round 7 code #1: the overlap pad (0.4 m round each box) is wider across than a forced bind needs
+-- (0.3 m side gap): a car pacing him 0.6 m off his side was hidden, then cleared, then hidden again every frame
+function S.car_pacing_close_beside_him_does_not_vanish()
+  local W, Tt, player, real, x, now, restore = setup(20)
+  local ms = W.mic.test
+  for k, c in ipairs(real) do place(ms, c, 1700 - k * 10, 1, 20) end
+  place(ms, x, 2000, 1, 20)
+  local lat = micro.laneLat(ms.cw, 1, 2000) + 2.5          -- centre 2.5 m across: side gap 0.6 m
+  x.lat, x.latPrev = lat, lat
+  local g0 = Tt.stats.gaveWay or 0
+  for f = 0, 2 do frame(Tt, W, player, 2000 + f * 0.33, 20, now + f * 0.016, 0, 5); x.s = x.s + 0.33; x.sPrev = x.s end
+  T.ok(not x.gaveWay, 'not hidden: a soft body can be set down beside him there')
+  T.ok((Tt.stats.gaveWay or 0) - g0 == 0, 'no give-way at all: ' .. ((Tt.stats.gaveWay or 0) - g0))
+  restore()
+end
+
+-- Contrarian on the round 7 code #2: a soft body was given up for a car inside him that then gave way in the same
+-- frame (the slot freed for nothing)
+function S.no_soft_body_given_up_for_a_car_that_gives_way()
+  local W, Tt, player, real, x, now, restore = setup(20)
+  local ms = W.mic.test
+  for k, c in ipairs(real) do place(ms, c, 1700 - k * 10, 1, 20) end
+  place(ms, x, 2001, 1, 0)                  -- inside him
+  frame(Tt, W, player, 2000, 20, now, 0, 5)
+  T.ok(x.gaveWay, 'hidden')
+  T.eq(#Tt.demote, 0, 'no soft body given up for it')
+  restore()
+end
+
 return S
