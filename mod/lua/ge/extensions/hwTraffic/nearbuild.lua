@@ -70,6 +70,65 @@ local function sourceMesh(t)
 end
 M.sourceMesh = sourceMesh
 
+-- A wheel prop's placement (rims facing inward, Aidan 2026-12-04 drive). The game places a prop in its own frame
+-- from three nodes (lua/common/jbeam/sections/meshs.lua, 0.40.6): X from idRef to idX (out along the axle), Y from
+-- idRef to idY (a hub node, up), Z = Y x X, then baseTranslation along those axes and baseRotation (euler -X -Z +Y,
+-- intrinsic). The rim's face is its +X. The rims took the tire's matrix before: identity on the right, z 180 on the
+-- left, which a tire (the same both ways) does not mind and a rim does: every rim faced the car. Here: X out, Y up
+-- (made square to X), Z = X x Y, a proper rotation (the game's Y x X is a mirror, and a mirrored mesh is drawn inside
+-- out: the rim's front and back are alike, so only its face direction matters). Without idX / idY in the vehicle
+-- data: X out from the car's centre line on the tire's side, Y up. Pure.
+local function norm(x, y, z)
+  local l = math.sqrt(x * x + y * y + z * z)
+  if l < 1e-9 then return nil end
+  return x / l, y / l, z / l
+end
+
+local function rot(ax, ay, az, deg)
+  -- 3x3 rotation about the unit axis, row-major
+  local t = math.rad(deg or 0)
+  local c, s = math.cos(t), math.sin(t)
+  local k = 1 - c
+  return { ax * ax * k + c, ax * ay * k - az * s, ax * az * k + ay * s,
+           ay * ax * k + az * s, ay * ay * k + c, ay * az * k - ax * s,
+           az * ax * k - ay * s, az * ay * k + ax * s, az * az * k + c }
+end
+
+local function mul3(a, b)
+  local r = {}
+  for i = 0, 2 do
+    for j = 1, 3 do r[i * 3 + j] = a[i * 3 + 1] * b[j] + a[i * 3 + 2] * b[3 + j] + a[i * 3 + 3] * b[6 + j] end
+  end
+  return r
+end
+
+function M.propMatrix(nodes, p, tire)
+  local ox, oy, oz = nodePos(nodes, p.idRef)
+  local xx, xy, xz = nodePos(nodes, p.idX)
+  local yx, yy, yz = nodePos(nodes, p.idY)
+  local X1, X2, X3
+  if ox and xx then X1, X2, X3 = norm(xx - ox, xy - oy, xz - oz) end
+  if not X1 then X1, X2, X3 = ((ox or tire.x) < 0 and -1 or 1), 0, 0 end
+  local Y1, Y2, Y3 = 0, 0, 1
+  if ox and yx then Y1, Y2, Y3 = yx - ox, yy - oy, yz - oz end
+  local d = Y1 * X1 + Y2 * X2 + Y3 * X3
+  Y1, Y2, Y3 = norm(Y1 - d * X1, Y2 - d * X2, Y3 - d * X3)
+  if not Y1 then Y1, Y2, Y3 = 0, 0, 1 end
+  local Z1, Z2, Z3 = X2 * Y3 - X3 * Y2, X3 * Y1 - X1 * Y3, X1 * Y2 - X2 * Y1
+  local F = { X1, Y1, Z1, X2, Y2, Z2, X3, Y3, Z3 }
+  local br = p.baseRotation
+  local rx, ry, rz = daetrim.xyz(br, 0)
+  if rx ~= 0 or ry ~= 0 or rz ~= 0 then
+    F = mul3(F, mul3(rot(1, 0, 0, -rx), mul3(rot(0, 0, 1, -rz), rot(0, 1, 0, ry))))
+  end
+  local tx, ty, tz = daetrim.xyz(p.baseTranslation, 0)
+  if not ox then ox, oy, oz, tx, ty, tz = tire.x, tire.y, tire.z, 0, 0, 0 end
+  local px = ox + X1 * tx + Y1 * ty + Z1 * tz
+  local py = oy + X2 * tx + Y2 * ty + Z2 * tz
+  local pz = oz + X3 * tx + Y3 * ty + Z3 * tz
+  return { F[1], F[2], F[3], px, F[4], F[5], F[6], py, F[7], F[8], F[9], pz, 0, 0, 0, 1 }
+end
+
 function M.partsOf(vdata)
   local parts, tires = {}, {}
   local seen = {}
@@ -106,8 +165,9 @@ function M.partsOf(vdata)
       if best and bd < 1.0 then
         local alt
         mesh, alt = sourceMesh(p)
-        local key = mesh .. table.concat(best.matrix, ',')
-        if not seen[key] then seen[key] = true; parts[#parts + 1] = { mesh = mesh, alt = alt, matrix = best.matrix, prop = true } end
+        local m = M.propMatrix(vdata.nodes, p, best)
+        local key = mesh .. table.concat(m, ',')
+        if not seen[key] then seen[key] = true; parts[#parts + 1] = { mesh = mesh, alt = alt, matrix = m, prop = true } end
       end
     end
   end

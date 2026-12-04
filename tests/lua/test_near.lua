@@ -133,6 +133,64 @@ function S.parts_use_the_source_mesh_of_the_games_renamed_copies()
   T.eq(by.traffic_covet_tires_01aD, nil, 'no renamed copy left to look up')
 end
 
+-- Rims facing inward (Aidan, 2026-12-04 drive). The game places a wheel prop in its own frame from three nodes (game
+-- lua/common/jbeam/sections/meshs.lua, 0.40.6): X from idRef to idX (out, the axle's outer node), Y from idRef to
+-- idY (up, a hub node), Z = Y x X, and moves it baseTranslation along those axes (simple_traffic etk800: 0.112 m out).
+-- partsOf gave each rim the matrix of the tire of its corner instead: identity on the right, z 180 on the left. A
+-- tire is the same both ways; a rim is not, and its face is the prop's +X: so every rim faced the car.
+local function etkVdata(withFrame)
+  local nodes, fl, props = {}, {}, {}
+  -- vehicle data in vehicle space: the right side is -x, the front -y (pool data 2026-12-04, etk800)
+  local corners = { { 'FR', -1, -1.39 }, { 'FL', 1, -1.39 }, { 'RR', -1, 1.41 }, { 'RL', 1, 1.41 } }
+  for i, c in ipairs(corners) do
+    local sx, y = c[2], c[3]
+    local ref, out, up = 10 * i, 10 * i + 1, 10 * i + 2
+    nodes[ref] = { pos = { x = sx * 0.65, y = y, z = 0.33 } }          -- axf1r / axf1l
+    nodes[out] = { pos = { x = sx * 0.87, y = y, z = 0.33 } }          -- axf1rr / axf1ll
+    nodes[up] = { pos = { x = sx * 0.70, y = y - 0.01, z = 0.48 } }    -- fh2r / fh2l
+    fl[#fl + 1] = { mesh = 'traffic_etk800_tires_01a', pos = { x = sx * 0.76, y = y, z = 0.33 },
+      rot = { x = 0, y = 0, z = sx > 0 and 180 or 0 }, scale = { x = 1, y = 1, z = 1 } }
+    local pr = { mesh = 'traffic_etk800_wheels_01a', idRef = ref, baseTranslation = { x = 0.112, y = 0, z = 0 },
+      baseRotation = { x = 0, y = 0, z = 0 } }
+    if withFrame then pr.idX, pr.idY = out, up end
+    props[#props + 1] = pr
+  end
+  return { flexbodies = fl, props = props, nodes = nodes }
+end
+
+local function rimChecks(vd, label)
+  local nb = require('hwTraffic/nearbuild')
+  local d = require('hwTraffic/daetrim')
+  local n = 0
+  for _, p in ipairs(nb.partsOf(vd)) do
+    if p.mesh == 'traffic_etk800_wheels_01a' then
+      n = n + 1
+      local m = p.matrix
+      local ox, oy, oz = d.apply(m, 0, 0, 0)
+      local fx, fy, fz = d.apply(m, 1, 0, 0)
+      local ux, uy, uz = d.apply(m, 0, 1, 0)
+      fx, fy, fz, ux, uy, uz = fx - ox, fy - oy, fz - oz, ux - ox, uy - oy, uz - oz
+      local side = ox < 0 and -1 or 1
+      T.ok(fx * side > 0.99, string.format('%s: the rim at x %.2f faces out (its +X goes to %.2f %.2f %.2f)', label, ox,
+        fx, fy, fz))
+      T.ok(uz > 0.99, label .. ': its +Y is up')
+      T.near(math.abs(ox), 0.76, 0.01, label .. ': on the tire (0.65 + 0.112 out)')
+      -- (a proper rotation: a mirror would turn the mesh inside out)
+      local zx, zy, zz = d.apply(m, 0, 0, 1)
+      zx, zy, zz = zx - ox, zy - oy, zz - oz
+      local det = fx * (uy * zz - uz * zy) - fy * (ux * zz - uz * zx) + fz * (ux * zy - uy * zx)
+      T.near(det, 1, 1e-6, label .. ': no mirror')
+    end
+  end
+  T.eq(n, 4, label .. ': four rims')
+end
+
+function S.rims_face_out_in_the_props_own_frame()
+  rimChecks(etkVdata(true), 'idX / idY')
+  -- (vehicle data without idX / idY: out from the car's centre line, up)
+  rimChecks(etkVdata(false), 'idRef only')
+end
+
 function S.catalogue_groups_configs_by_body_and_skips_special_ones()
   local fleet = require('hwTraffic/fleet')
   local pcs = {
