@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 342" width="960" height="342" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif">
+  <rect width="960" height="342" rx="14" fill="#14161b"/>
+  <text x="32" y="46" fill="#f2f3f5" font-size="24" font-weight="700">Where the traffic comes from</text>
+  <text x="32" y="72" fill="#9aa0ab" font-size="14">Better data means traffic closer to the real road at that hour. Every highway gets traffic either way.</text>
+
+  <g font-size="14" fill="#c8ccd4">
+    <rect x="32" y="92" width="286" height="210" rx="10" fill="#1d2027" stroke="#2fbf71" stroke-opacity="0.7"/>
+    <text x="48" y="122" fill="#2fbf71" font-size="17" font-weight="700">Tier 1: hourly counts</text>
+    <text x="48" y="144" fill="#9aa0ab" font-size="13">Real counts by hour, with truck share</text>
+    <g font-size="15">
+      <circle cx="54" cy="174" r="5" fill="#2fbf71"/><text x="68" y="179">USA</text>
+      <circle cx="54" cy="198" r="5" fill="#2fbf71"/><text x="68" y="203">Great Britain</text>
+      <circle cx="54" cy="222" r="5" fill="#2fbf71"/><text x="68" y="227">Germany</text>
+      <circle cx="54" cy="246" r="5" fill="#2fbf71"/><text x="68" y="251">Finland</text>
+      <circle cx="184" cy="174" r="5" fill="none" stroke="#2fbf71" stroke-width="2"/><text x="198" y="179">Norway</text>
+      <circle cx="184" cy="198" r="5" fill="none" stroke="#2fbf71" stroke-width="2"/><text x="198" y="203">Switzerland</text>
+      <circle cx="184" cy="222" r="5" fill="none" stroke="#2fbf71" stroke-width="2"/><text x="198" y="227">Austria</text>
+    </g>
+    <text x="48" y="286" fill="#9aa0ab" font-size="12">Rush hours, quiet nights and weekends</text>
+
+    <rect x="337" y="92" width="286" height="210" rx="10" fill="#1d2027" stroke="#f2b33d" stroke-opacity="0.7"/>
+    <text x="353" y="122" fill="#f2b33d" font-size="17" font-weight="700">Tier 2: yearly counts</text>
+    <text x="353" y="144" fill="#9aa0ab" font-size="13">Daily volumes, patchier coverage</text>
+    <g font-size="15">
+      <circle cx="359" cy="174" r="5" fill="#f2b33d"/><text x="373" y="179">Australia (NSW)</text>
+      <circle cx="359" cy="198" r="5" fill="#f2b33d"/><text x="373" y="203">New Zealand</text>
+      <circle cx="359" cy="222" r="5" fill="none" stroke="#f2b33d" stroke-width="2"/><text x="373" y="227">Australia (QLD, WA)</text>
+      <circle cx="359" cy="246" r="5" fill="none" stroke="#f2b33d" stroke-width="2"/><text x="373" y="251">France, Sweden</text>
+      <circle cx="359" cy="270" r="5" fill="none" stroke="#f2b33d" stroke-width="2"/><text x="373" y="275">Canada (BC, Québec)</text>
+    </g>
+
+    <rect x="642" y="92" width="286" height="210" rx="10" fill="#1d2027" stroke="#7f8ea8" stroke-opacity="0.7"/>
+    <text x="658" y="122" fill="#9fb0cc" font-size="17" font-weight="700">Tier 3: everywhere else</text>
+    <text x="658" y="144" fill="#9aa0ab" font-size="13">Estimated by the built-in flow model</text>
+    <text x="658" y="180">Guesses a road's traffic from its</text>
+    <text x="658" y="202">lanes and how many people and</text>
+    <text x="658" y="224">buildings are near it, with a</text>
+    <text x="658" y="246">typical day shape.</text>
+    <text x="658" y="276" fill="#9aa0ab" font-size="13">Usually within 20-30 % of real counts</text>
+  </g>
+  <g font-size="12" fill="#9aa0ab">
+    <circle cx="38" cy="322" r="4" fill="#9aa0ab"/><text x="48" y="326">available now</text>
+    <circle cx="150" cy="322" r="4" fill="none" stroke="#9aa0ab" stroke-width="1.6"/><text x="160" y="326">coming soon</text>
+  </g>
+</svg>
