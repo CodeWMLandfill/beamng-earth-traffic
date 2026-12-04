@@ -1040,6 +1040,12 @@ function M.onExtensionLoaded()
   diag.clock = world.now
   diag.writeLine = world.appendLine
   diag.echo = function(lvl, tag, m) if lvl == 'E' or lvl == 'W' then log(lvl, tag, m) end end
+  -- the defaults, before any saved value (saveConfig writes only what differs from them)
+  if not M.DEFAULTS then
+    M.DEFAULTS = { v = {}, t = {} }
+    for k, v in pairs(config.v) do M.DEFAULTS.v[k] = v end
+    for k, v in pairs(config.t) do M.DEFAULTS.t[k] = v end
+  end
   -- user overrides saved from the debug window
   local saved = world.readJson(world.userPath('config.json'))
   if type(saved) == 'table' then
@@ -1048,10 +1054,20 @@ function M.onExtensionLoaded()
     -- 0.8: the pool default went from 17 to 24 (LOD 0 finds its exact soft body 85 % of the time instead of 58 %);
     -- a file saved before 0.8 (no version) that holds the old default takes the new one
     local old = saved.version == nil
+    -- 0.9.3 (2026-12-04): config.json held EVERY tunable, so a fix that changed a default never reached a player
+    -- who had once pressed Save (the drive ran forceAt_s 2 and guard_s 3 from an old file). A file from another
+    -- version keeps only the player's own settings (the ESC menu's, M.PLAYER_SETTINGS); the internal tunables come
+    -- from the new code. Saves now hold only values that differ from the defaults.
+    local sameVersion = saved.version == config.VERSION
+    local keepV, keepT = {}, {}
+    for _, d in pairs(M.PLAYER_SETTINGS) do if d[1] == 'v' then keepV[d[2]] = true else keepT[d[2]] = true end end
     for k, v in pairs(saved.v or {}) do
-      if config.v[k] ~= nil and type(v) == type(config.v[k]) and not (old and k == 'poolSize' and v == 17) then config.v[k] = v end
+      if config.v[k] ~= nil and type(v) == type(config.v[k]) and not (old and k == 'poolSize' and v == 17)
+        and (sameVersion or keepV[k]) then config.v[k] = v end
     end
-    for k, v in pairs(saved.t or {}) do if config.t[k] ~= nil and type(v) == type(config.t[k]) then config.t[k] = v end end
+    for k, v in pairs(saved.t or {}) do
+      if config.t[k] ~= nil and type(v) == type(config.t[k]) and (sameVersion or keepT[k]) then config.t[k] = v end
+    end
   end
   diag.log('I', 'main', 'hwTraffic %s loaded%s', config.VERSION, config.modEnabled and '' or ' (switched off)')
   pcall(puppets.removeStaleMaterials)   -- before a level loads the grey stand-ins from the user folder
@@ -1060,8 +1076,12 @@ function M.onExtensionLoaded()
 end
 
 function M.saveConfig(quiet)
+  local dv, dt = {}, {}
+  local D = M.DEFAULTS or { v = {}, t = {} }
+  for k, v in pairs(config.v) do if D.v[k] ~= v then dv[k] = v end end
+  for k, v in pairs(config.t) do if D.t[k] ~= v then dt[k] = v end end
   local ok = world.writeJson(world.userPath('config.json'),
-    { version = config.VERSION, modEnabled = config.modEnabled, preset = config.preset, v = config.v, t = config.t })
+    { version = config.VERSION, modEnabled = config.modEnabled, preset = config.preset, v = dv, t = dt })
   if not quiet or not ok then msg(ok and 'settings saved' or 'could not save settings') end
 end
 
@@ -1094,6 +1114,7 @@ local UI_SETTINGS = {
   worldMax = { 'v', 'worldMax', 'int', 0, 10 },
   worldNearHighway = { 'v', 'worldNearHighway', 'int', 0, 10 },
 }
+M.PLAYER_SETTINGS = UI_SETTINGS
 function M.uiState()
   local kinds = {}
   for name, r in pairs(fleet.summary()) do kinds[#kinds + 1] = { name = name, total = r.total, free = r.free } end

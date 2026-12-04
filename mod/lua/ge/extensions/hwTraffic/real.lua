@@ -676,6 +676,8 @@ function M.repaint(e, veh, car)
 end
 
 -- demote: the model car takes over from the vehicle's current state (already pinned), the vehicle parks
+M.STUCK_DEG = 60
+M.STUCK_S = 4
 function M.unbind(car)
   local e = car.vid and M.byVid[car.vid]
   if not e then return end
@@ -865,18 +867,32 @@ function M.updateBound(e, ms, by, steerNow)
     local ang = math.deg(math.acos(math.max(-1, math.min(1, cosA))))
     if ang > config.v.turnLimit_deg then
       local t = now()
+      if not e.turnFirst or t - (e.turnAt or -1e9) > 3 then e.turnFirst = t end
       if not e.turnAt or t - e.turnAt > 1.0 then
         e.turnAt = t
         e.turns = (e.turns or 0) + 1
         M.stats.turns = (M.stats.turns or 0) + 1
-        local okN, n1, n2 = pcall(map.findClosestRoad, veh:getPosition())
-        diag.log('W', 'real', 'car %d turned %.0f deg off the road at s %.0f (lane %s, %.0f km/h, mode %s)', e.vid, ang, s,
-          tostring(car.lane), car.v * 3.6, tostring(e.driveMode))
-        diag.event('turn', { vid = e.vid, deg = ang, s = s, lat = lat, x = c.x, y = c.y, z = c.z, v = car.v,
-          mode = e.driveMode, sinceBind = t - e.since, wps = e.routeKey, wpPos = e.wpPos,
-          nearRoad = okN and { tostring(n1), tostring(n2) } or nil, badWhy = M.badWhy })
+        -- 2026-12-04 drive: 53 warnings in 5 min, a car stuck sideways repeated it every second for 20 s. Logged when
+        -- it starts and then every 10 s; the route is still planned again every second
+        if t - e.turnFirst < 0.5 or t - (e.turnLogAt or -1e9) > 10 then
+          e.turnLogAt = t
+          local okN, n1, n2 = pcall(map.findClosestRoad, veh:getPosition())
+          diag.log('W', 'real', 'car %d turned %.0f deg off the road at s %.0f (lane %s, %.0f km/h, mode %s, for %.1f s)', e.vid,
+            ang, s, tostring(car.lane), car.v * 3.6, tostring(e.driveMode), t - e.turnFirst)
+          diag.event('turn', { vid = e.vid, deg = ang, s = s, lat = lat, x = c.x, y = c.y, z = c.z, v = car.v,
+            mode = e.driveMode, sinceBind = t - e.since, wps = e.routeKey, wpPos = e.wpPos, dur = t - e.turnFirst,
+            nearRoad = okN and { tostring(n1), tostring(n2) } or nil, badWhy = M.badWhy })
+        end
         e.routeKey = nil
         M.route(e, cw, true)
+        -- across the road for STUCK_S (spun, stuck sideways, I-80 UT car 22292 for 20 s): handled as a wreck, so the
+        -- lanes it covers are blocked for the model and it is not handed back to a model car in the middle of the road
+        if ang > M.STUCK_DEG and t - e.turnFirst > M.STUCK_S then
+          car.wrecked = t
+          M.stats.stuckWrecks = (M.stats.stuckWrecks or 0) + 1
+          diag.log('I', 'real', 'car %d stuck %.0f deg across the road for %.1f s: handled as a wreck', e.vid, ang, t - e.turnFirst)
+          diag.event('wreck', { vid = e.vid, stuck = true, deg = ang, x = c.x, y = c.y, v = car.v })
+        end
       end
     end
   end

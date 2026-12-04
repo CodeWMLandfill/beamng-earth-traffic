@@ -86,6 +86,7 @@ end
 function S.bind_adopts_look_and_places_the_trailer()
   local E = require('engine_stub')
   local config = require('hwTraffic/config')
+  config.t.semis = true            -- these check the semi's own handling (semis are off by default since 0.9.3)
   local real = require('hwTraffic/real')
   local model = require('hwTraffic/model')
   local corridor = require('hwTraffic/corridor')
@@ -170,6 +171,7 @@ end
 function S.pool_size_setting()
   local E = require('engine_stub')
   local config = require('hwTraffic/config')
+  config.t.semis = true            -- these check the semi's own handling (semis are off by default since 0.9.3)
   local real = require('hwTraffic/real')
   local fleet = require('hwTraffic/fleet')
   for _, n in ipairs({ 11, 17, 25, 40 }) do
@@ -200,6 +202,7 @@ end
 function S.standby_follows_what_comes_next()
   local E = require('engine_stub')
   local config = require('hwTraffic/config')
+  config.t.semis = true            -- these check the semi's own handling (semis are off by default since 0.9.3)
   local real = require('hwTraffic/real')
   local fleet = require('hwTraffic/fleet')
   real.release(); fleet.reset()

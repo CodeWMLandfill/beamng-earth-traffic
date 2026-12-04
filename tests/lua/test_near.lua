@@ -366,7 +366,7 @@ function S.z_lod0_runs_on_fake_engine()
     if e.own and e.model == 'simple_traffic' then nSimple = nSimple + 1 end
     if e.own then T.ok(not (e.config and e.config:find('parked')), 'never a parked twin') end
   end
-  T.eq(nSimple, config.v.poolSize - 1, 'every pool car but the semi is a simplified traffic model: ' .. nSimple)
+  T.eq(nSimple, config.v.poolSize - (config.t.semis and 1 or 0), 'every pool car but a semi is a simplified traffic model: ' .. nSimple)
   -- one trimmed model file per config, in the user folder, without the other variants
   T.ok(nearbuild.stats.built >= 8, 'LOD 0 models built: ' .. nearbuild.stats.built)
   T.eq(nearbuild.stats.failed, 0, 'none failed: ' .. tostring(next(nearbuild.why)))

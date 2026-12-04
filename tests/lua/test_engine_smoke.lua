@@ -77,7 +77,7 @@ function S.main_runs_on_fake_engine()
   main.uiSet('realSlots', 10)
   T.eq(main.uiSet('puppetCap', 80).values.puppetCap, 80, 'max LOD 1 models set')
   T.eq(main.uiState().preset, 'Custom', 'preset shows Custom after a hand change')
-  T.eq(config.puppetBudget(), math.floor(80 * config.auto.scale + 0.5), 'LOD 1 budget follows the setting')
+  T.eq(config.puppetBudget(), math.floor(80 * math.max(config.PUPPET_FLOOR, config.auto.scale) + 0.5), 'LOD 1 budget follows the setting')
   main.uiSet('preset', 'High')
   T.eq(config.v.puppetCap, 150, 'preset puts it back')
   T.eq(main.uiSet('nonsense', 1).values.nonsense, nil, 'unknown keys ignored')
@@ -86,7 +86,7 @@ function S.main_runs_on_fake_engine()
   T.ok(real.taken and #real.pool == 12 + 24, 'traffic taken over plus our pool: ' .. #real.pool)
   local semi
   for _, e in ipairs(real.pool) do if e.trailer then semi = e end end
-  T.ok(semi and semi.variant.name == 'truck' and semi.len > 15, 'a semi with its trailer in the pool')
+  T.ok(semi == nil, 'no semi in the pool (config.t.semis off since 0.9.3)')
   T.ok(real.stats.matched > 0 and real.stats.sameBody > 0, 'swaps matched by look: ' .. real.stats.sameBody .. '/' .. real.stats.matched)
   for _, r in ipairs(real.swaps) do
     if r.dir == 'in' and r.from and r.to and not r.forced then
