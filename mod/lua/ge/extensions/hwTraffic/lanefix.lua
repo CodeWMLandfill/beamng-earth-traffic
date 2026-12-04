@@ -40,22 +40,43 @@ local floor, abs, sqrt, max, min = math.floor, math.abs, math.sqrt, math.max, ma
 
 function M.reset() M.state = {} end
 
+local sampleAB, mapG
+
 -- A streamed reload replaces cw.line (stream.lua): the samples move to the new line where it runs over the old one,
--- so drawn cars do not all jump back to the pack's lanes at once (contrarian review 2026-12-04)
+-- so drawn cars do not all jump back to the pack's lanes at once (contrarian review 2026-12-04). Every new grid point
+-- takes the old map where it projects onto the old line (contrarian review 2 #7: only samples landing within 2 m of
+-- the new grid were kept, ~84 % dropped), less the offset between the lines (a lane is the same lane on either line:
+-- the game's lane centre lO further right of the old line is lO nearer the new one)
 local function st(cw)
   local g = M.state[cw.id]
   if not g or g.line ~= cw.line then
     local old = g
     g = { line = cw.line, k = {} }
     M.state[cw.id] = g
-    if old and old.line and old.line.length then
+    if old and old.line and old.line.length and cw.line and cw.line.length then
+      local lo, hi
       for i, smp in pairs(old.k) do
-        if smp.ok then
-          local x, y = geo.sample(old.line, i * M.STEP, 0)
-          local sN, lN = geo.project(cw.line, x, y)
-          if sN and lN and abs(lN) < 0.5 then
-            local j = floor(sN / M.STEP + 0.5)
-            if abs(j * M.STEP - sN) < 2 and not g.k[j] then g.k[j] = smp end
+        if smp.ok then lo, hi = min(lo or i, i), max(hi or i, i) end
+      end
+      if lo then
+        local s0, s1 = lo * M.STEP, hi * M.STEP
+        local xa, ya = geo.sample(old.line, s0, 0)
+        local xb, yb = geo.sample(old.line, s1, 0)
+        local ja, jb = geo.project(cw.line, xa, ya), geo.project(cw.line, xb, yb)
+        local nJ = floor(cw.line.length / M.STEP)
+        local j0 = ja and jb and max(0, floor(min(ja, jb) / M.STEP) - 1) or 0
+        local j1 = ja and jb and min(nJ, floor(max(ja, jb) / M.STEP) + 2) or nJ
+        local hint
+        for j = j0, j1 do
+          local x, y = geo.sample(cw.line, j * M.STEP, 0)
+          local sO, lO = geo.project(old.line, x, y, hint, 400)
+          if sO and lO and sO >= s0 and sO <= s1 and abs(lO) < 2 then
+            hint = sO
+            local a, b = mapG(old, sO)
+            if a then
+              local smp = old.k[floor(sO / M.STEP + 0.5)]
+              g.k[j] = { a = a - lO, b = b, ta = a - lO, tb = b, ok = true, t = smp and smp.t or 0, k = smp and smp.k }
+            end
           end
         end
       end
@@ -115,14 +136,16 @@ function M.fromEdge(x, y, dx, dy, n, w, pa, pb, ra, rb, lanes, oneWay)
   -- which of the game's lanes ours sit on: left-aligned (the median side, k = 0) unless lining up k lanes further
   -- right fits our line clearly better (an HOV or left-exit lane on the left: contrarian review 2026-12-04)
   local bestA
+  local all = {}
   for k = 0, nE - math.floor(n + 0.5) do
     local left = c - r + (idx - 1 + k) * wE          -- left edge of the lanes ours sit on, m right of our line
     local a = left + n / 2 * w * b                    -- latGame = left + (lat + n w / 2) b
     if not bestA or abs(a) < abs(bestA) - M.ALIGN_PREF_M then bestA = a end
+    if abs(a) <= M.MAX_M then all[#all + 1] = a end
   end
   if abs(bestA) > M.MAX_M then return nil, 'far' end
-  local a = bestA
-  return a, b
+  -- every alignment within reach too (measure picks the one nearest its neighbours)
+  return bestA, b, all
 end
 
 local function edgeOf(m, n1, n2)
@@ -137,8 +160,11 @@ local function edgeOf(m, n1, n2)
   return e.inPos or nin.pos, e.outPos or nout.pos, e.inRadius or nin.radius, e.outRadius or nout.radius, e.lanes, e.oneWay
 end
 
--- the map (a, b) at s, or false
-local function measure(cw, s, zAt)
+-- the map (a, b) at s, or false. ref: the shift the sample had (a re-measure) or its known neighbours show (a new
+-- sample): the candidate (edge of the three probes, lane alignment) nearest it is taken, so a road of our direction
+-- beside ours (a collector, a ramp) or an alignment that fits marginally better never moves a few samples a lane over
+-- (contrarian review 2 #5). Without ref: the smallest shift, the median-side alignment preferred.
+local function measure(cw, s, zAt, ref)
   local mp = rawget(_G, 'map')
   if not (mp and mp.findClosestRoad and mp.getMap) then return false end
   local okm, m = pcall(mp.getMap)
@@ -167,15 +193,20 @@ local function measure(cw, s, zAt)
       end
       if pa and pb and not level then why = 'level' end
       if pa and pb and level then
-        local a, b = M.fromEdge(x, y, dx, dy, n, w, pa, pb, ra, rb, lanes, oneWay)
-        if a and (not best or abs(a) < abs(best)) then best, bestB = a, b elseif not a then why = b end
+        local a, b, all = M.fromEdge(x, y, dx, dy, n, w, pa, pb, ra, rb, lanes, oneWay)
+        if a and ref then
+          for _, ak in ipairs(all) do
+            if not best or abs(ak - ref) < abs(best - ref) then best, bestB = ak, b end
+          end
+        elseif a and (not best or abs(a) < abs(best)) then best, bestB = a, b
+        elseif not a then why = b end
       end
     end
   end
   if best then M.stats.used = M.stats.used + 1; return best, bestB end
   if why == 'wrong way' then M.stats.wrongWay = M.stats.wrongWay + 1
   elseif why == 'far' then M.stats.far = M.stats.far + 1 else M.stats.none = M.stats.none + 1 end
-  return false
+  return false, why or 'no road'
 end
 
 -- measure up to `budget` samples nearest sCentre first (new ones, then unknown ones due a retry), and ease every
@@ -198,8 +229,17 @@ function M.update(cw, sCentre, budget, zAt, dt)
         if (not smp or now - smp.t >= (smp.ok and M.REMEASURE_S or M.RETRY_S)) and used < budget then
           used = used + 1
           M.stats.checks = M.stats.checks + 1
-          local a, b = measure(cw, i * M.STEP, zAt)
+          local ref = smp and smp.ok and smp.ta
+          if not ref then
+            for d = 1, 2 do
+              local p, q = g.k[i - d], g.k[i + d]
+              local hit = (p and p.ok and p) or (q and q.ok and q)
+              if hit then ref = hit.ta; break end
+            end
+          end
+          local a, b = measure(cw, i * M.STEP, zAt, ref)
           if a then
+            if smp then smp.why = nil end
             if smp and smp.ok then
               -- small changes are noise (another of the three probes' edges): keep the target
               if abs(a - smp.ta) > M.KEEP_M or abs(b - smp.tb) > 0.05 then smp.ta, smp.tb = a, b end
@@ -211,9 +251,9 @@ function M.update(cw, sCentre, budget, zAt, dt)
               g.k[i] = smp
             end
           elseif not smp then
-            g.k[i] = { ok = false, t = now }
+            g.k[i] = { ok = false, t = now, why = b }
           else
-            smp.t = now
+            smp.t, smp.why = now, b
           end
         elseif smp and smp.ok and (smp.a ~= smp.ta or smp.b ~= smp.tb) then
           local da = smp.ta - smp.a
@@ -230,19 +270,41 @@ end
 
 -- a sample's shown (a, b); where it is unknown the nearest known one, held for HOLD samples and then eased to no change
 -- over FADE samples (contrarian review 2026-12-04: a hard edge after 2 samples moved cars up to 4 m at once)
-M.HOLD, M.FADE = 4, 8
-local function sampleAB(g, i)
+-- A gap with known samples on both sides (within GAP samples) is interpolated between them (contrarian review 2 #8:
+-- each side held its value and they met in one 25 m step)
+M.HOLD, M.FADE, M.GAP = 4, 8, 16
+function sampleAB(g, i)
   local smp = g.k[i]
   if smp and smp.ok then return smp.a, smp.b end
-  for d = 1, M.HOLD + M.FADE do
-    local p, q = g.k[i - d], g.k[i + d]
-    local hit = (p and p.ok and p) or (q and q.ok and q)
-    if hit then
-      local f = d <= M.HOLD and 1 or 1 - (d - M.HOLD) / M.FADE
-      return hit.a * f, 1 + (hit.b - 1) * f
-    end
+  local L, R, dl, dr
+  for d = 1, M.GAP do
+    if not L then local p = g.k[i - d]; if p and p.ok then L, dl = p, d end end
+    if not R then local q = g.k[i + d]; if q and q.ok then R, dr = q, d end end
+    if L and R then break end
+  end
+  if L and R then
+    local f = dl / (dl + dr)
+    return L.a + (R.a - L.a) * f, L.b + (R.b - L.b) * f
+  end
+  local hit, d = L or R, dl or dr
+  if hit and d <= M.HOLD + M.FADE then
+    local f = d <= M.HOLD and 1 or 1 - (d - M.HOLD) / M.FADE
+    return hit.a * f, 1 + (hit.b - 1) * f
   end
   return nil
+end
+
+-- the map of state g at s, or nil where nothing is known
+function mapG(g, s)
+  local u = s / M.STEP
+  local i = floor(u)
+  local a0, b0 = sampleAB(g, i)
+  local a1, b1 = sampleAB(g, i + 1)
+  if not a0 and not a1 then return nil end
+  a0, b0 = a0 or a1, b0 or b1
+  a1, b1 = a1 or a0, b1 or b0
+  local f = u - i
+  return a0 + (a1 - a0) * f, b0 + (b1 - b0) * f
 end
 
 -- the map at s: (a, b) with latGame = a + b lat; (0, 1) where nothing is known
@@ -250,15 +312,9 @@ function M.mapAB(cw, s)
   if not M.ON or not cw or s ~= s then return 0, 1 end
   local g = M.state[cw.id]
   if not g or g.line ~= cw.line then return 0, 1 end
-  local u = s / M.STEP
-  local i = floor(u)
-  local a0, b0 = sampleAB(g, i)
-  local a1, b1 = sampleAB(g, i + 1)
-  if not a0 and not a1 then return 0, 1 end
-  a0, b0 = a0 or a1, b0 or b1
-  a1, b1 = a1 or a0, b1 or b0
-  local f = u - i
-  return a0 + (a1 - a0) * f, b0 + (b1 - b0) * f
+  local a, b = mapG(g, s)
+  if a then return a, b end
+  return 0, 1
 end
 
 -- our lateral offset (m right of our line, micro's lat) -> the game's (m right of our line, where it is drawn)

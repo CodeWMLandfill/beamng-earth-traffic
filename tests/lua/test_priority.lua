@@ -27,15 +27,17 @@ local function place(ms, c, s, lane, v)
   c.wx, c.wy = s - 2.3, lat
 end
 
-local function frame(Tt, W, player, s, vPlayer, now, freeSlots, slotCap, offRoad)
+local function frame(Tt, W, player, s, vPlayer, now, freeSlots, slotCap, offRoad, extra)
   local ms = W.mic.test
   micro.pin(ms, player, s, micro.laneLat(ms.cw, 1, s), vPlayer, 0)
   player.offRoad = offRoad
-  return tiers.update(Tt, { now = now, cam = { x = s, y = 0, z = 2, fx = 1, fy = 0, fz = 0, cosHalfFov = 0.5 },
+  local ctx = { now = now, cam = { x = s, y = 0, z = 2, fx = 1, fy = 0, fz = 0, cosHalfFov = 0.5 },
     player = { car = player, cw = 'test', x = s - 2.3, y = micro.laneLat(ms.cw, 1, s), dx = 1, dy = 0, onCorridor = true,
       vs = vPlayer, vl = 0, wvx = vPlayer, wvy = 0, z = 0 },
     lists = W.mic, freeSlots = freeSlots or 0, slotCap = slotCap,
-    posOf = function(c) return micro.pose(ms, c, 1) end })
+    posOf = function(c) return micro.pose(ms, c, 1) end }
+  for k, val in pairs(extra or {}) do ctx[k] = val end
+  return tiers.update(Tt, ctx)
 end
 
 local function setup(vPlayer)
@@ -75,12 +77,16 @@ function S.lowest_priority_soft_body_is_reused_for_the_car_about_to_be_hit()
   T.ok(x.bubble, 'the car ahead is in the bubble')
   T.ok(#Tt.demote >= 1, 'a soft body is given up for it (0.9.3: none, all held)')
   local gone = Tt.demote[1]
-  -- it is the one with the lowest priority: the largest reach time of the five
+  -- it is the one with the lowest priority: the largest world reach (time to box contact) of the five
+  local ms = W.mic.test
+  local wctx0 = { now = now + 1e-6, player = { car = player, x = 2000 - 2.3, y = micro.laneLat(ms.cw, 1, 2000), dx = 1,
+    dy = 0, wvx = 20, wvy = 0 }, posOf = function(c) return micro.pose(ms, c, 1) end }
   if gone then
+    local rg = tiers.worldReach(gone, wctx0)
     for _, c in ipairs(real) do
       if c ~= gone then
-        T.ok((gone.reachT or math.huge) >= (c.reachT or math.huge) - 1e-9,
-          string.format('lowest priority given up: %.2f vs kept %.2f', gone.reachT or -1, c.reachT or -1))
+        local rc = tiers.worldReach(c, wctx0)
+        T.ok(rg >= rc - 1e-9, string.format('lowest priority given up: %.2f vs kept %.2f', rg, rc))
       end
     end
     tiers.onDemoted(Tt, gone, now)
@@ -126,7 +132,10 @@ function S.world_reach()
   local ctx = { player = { car = player, x = 2000 - 2.3, y = micro.laneLat(ms.cw, 1, 2000), wvx = 20, wvy = 0 },
     posOf = function(c) return micro.pose(ms, c, 1) end }
   place(ms, real[1], 2000, 0, 20)
-  T.eq(tiers.worldReach(real[1], ctx), 0, 'beside him: touching')
+  local rb = tiers.worldReach(real[1], ctx)
+  T.ok(rb > 0.5 and rb < 1.5, 'beside him in the next lane: about a second of steering, got ' .. rb)
+  place(ms, real[3], 2004, 1, 20)
+  T.eq(tiers.worldReach(real[3], ctx), 0, 'bumper to bumper in his lane: touching')
   local r = tiers.worldReach(x, ctx)
   T.ok(r > 0.5 and r < 2, 'stopped car 30 m ahead at 20 m/s: about 1 s, got ' .. r)
   place(ms, real[2], 1950, 1, 0)
@@ -157,6 +166,89 @@ function S.margin_keeps_a_soft_body_reached_about_as_soon()
   for _, c in ipairs(Tt.demote) do
     T.ok(false, string.format('a soft body within the margin was given up (%.2f vs %.2f)', c.reachT or -1, x.reachT or -1))
   end
+  restore()
+end
+
+-- Contrarian review 2 (2026-12-04) and the contact runs of 0.9.3-test+drive2: the world reach was a 5.6 m circle, so
+-- a soft body one lane over beside the player was 'touching' (never given up) while the car he was about to hit in his
+-- own lane got no slot; and a car passing metres to the side counted as about to be hit. Now a box test.
+local function wctx(px, py, pvx, pvy, pose)
+  return { player = { car = { len = 4.6, width = 1.9 }, x = px, y = py, dx = 1, dy = 0, wvx = pvx, wvy = pvy },
+    posOf = function() return pose.x, pose.y, 0, pose.dx or 1, pose.dy or 0 end }
+end
+
+function S.world_reach_box_next_lane_beside_is_not_touching()
+  -- a car beside him, one lane over (3.65 m), same speed, neither steering: not touching
+  local c = { len = 4.6, width = 1.9, v = 20 }
+  local r = tiers.worldReach(c, wctx(0, 0, 20, 0, { x = 0, y = 3.65 }))
+  T.ok(r > 0.5, 'beside in the next lane is not touching (0.9.3+drive2: 0), got ' .. tostring(r))
+  T.ok(r < 3, 'but he can steer into it within a few seconds: ' .. tostring(r))
+end
+
+function S.world_reach_box_oncoming_passing_to_the_side_is_never()
+  -- an oncoming car 7 m to the side (the other carriageway), closing fast: it passes, never meets him
+  local c = { len = 4.6, width = 1.9, v = 30 }
+  local r = tiers.worldReach(c, wctx(0, 0, 30, 0, { x = 60, y = 7.5, dx = -1, dy = 0 }))
+  T.ok(r > 10, 'an oncoming car passing 7.5 m to the side is never reached (0.9.3+drive2: ~1 s), got ' .. tostring(r))
+end
+
+function S.world_reach_box_dead_ahead()
+  local c = { len = 4.6, width = 1.9, v = 0 }
+  local r = tiers.worldReach(c, wctx(0, 0, 20, 0, { x = 30, y = 0 }))
+  T.ok(r > 1.0 and r < 1.6, 'stopped 30 m ahead (centres) at 20 m/s: about 1.3 s, got ' .. tostring(r))
+  T.eq(tiers.worldReach(c, wctx(0, 0, 20, 0, { x = 4, y = 0.5 })), 0, 'overlapping: 0')
+end
+
+-- Contrarian review 2 #1: a bubble car next to a road-graph gap was promoted (gap override) and demoted again at once
+-- for the gap (no override there): a promote / demote loop
+function S.gap_override_also_keeps_a_soft_body()
+  local W, Tt, player, real, _, now, restore = setup(20)
+  local ms = W.mic.test
+  place(ms, real[2], 2012, 1, 5)            -- a soft body 12 m ahead in his lane, he closes at 15 m/s
+  local gapAll = function() return true end
+  frame(Tt, W, player, 2000, 20, now, 0, 5, nil, { gapNear = gapAll })
+  for _, c in ipairs(Tt.demote) do
+    T.ok(c ~= real[2], 'the car he is about to reach is not demoted for a road-graph gap (why: ' .. tostring(c.demWhy) .. ')')
+  end
+  restore()
+end
+
+-- Contrarian review 2 #3: the cooling bypass (lane reach < 3 s) undid the displaced / blocked cooldowns: a must car
+-- 2 s away retried every frame and gave up a soft body each time
+function S.cooling_holds_for_a_must_car_two_seconds_out()
+  local W, Tt, player, real, x, now, restore = setup(20)
+  local ms = W.mic.test
+  for k, c in ipairs(real) do place(ms, c, 1900 - k * 10, k % 3, 0) end   -- soft bodies far behind: easy to give up
+  place(ms, x, 2045, 1, 0)                   -- stopped 45 m ahead: about 2 s
+  x.retryAt = now + 5                         -- its last bind failed a moment ago
+  frame(Tt, W, player, 2000, 20, now, 0, 5)
+  T.eq(#Tt.demote, 0, 'a cooling must car 2 s out gives up no soft body yet (0.9.3+drive2: it did)')
+  restore()
+end
+
+-- Last resort (plan A4): every slot is held by a soft body touching the player and the model car he is about to hit
+-- cannot get one: it gives way (hidden, no collision) instead of being driven into; it comes back once he is clear
+function S.give_way_when_no_slot_can_be_freed()
+  local W, Tt, player, real, x, now, restore = setup(20)
+  local ms = W.mic.test
+  -- five soft bodies around him, all touching (a pile-up)
+  local lat1 = micro.laneLat(ms.cw, 1, 2000)
+  local spots = { { 2000.5, 0 }, { 2005.5, 0 }, { 1995, 0 }, { 2000, 2.0 }, { 2000, -2.0 } }
+  for k, c in ipairs(real) do
+    place(ms, c, spots[k][1], 1, 20)
+    c.lat, c.latPrev = lat1 + spots[k][2], lat1 + spots[k][2]     -- squeezed against him (a pile-up)
+  end
+  place(ms, x, 2013, 1, 0)                    -- stopped right ahead of the car in front of him, 0.2 s
+  frame(Tt, W, player, 2000, 20, now, 0, 5)
+  T.eq(#Tt.demote, 0, 'no touching soft body is given up')
+  T.ok(x.gaveWay, 'the model car he cannot avoid gives way')
+  -- he is pushed on into its place; it stays hidden while he is in it
+  frame(Tt, W, player, 2011, 2, now + 0.1, 0, 5)
+  T.ok(x.gaveWay, 'still hidden while he is right there')
+  -- he is long gone
+  for _, c in ipairs(real) do place(ms, c, 2600, 1, 30) end
+  frame(Tt, W, player, 2300, 30, now + 10, 0, 5)
+  T.ok(not x.gaveWay, 'shown again once he is clear of it')
   restore()
 end
 

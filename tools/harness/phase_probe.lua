@@ -12,7 +12,8 @@ local main = rawget(_G, 'hwTraffic_main')
 if not (fade and micro and main and main.S) then return { err = 'mod not loaded' } end
 local S = main.S
 if MODE == 'install' then
-  local T = { frames = 0, phaseFrames = 0, phaseCars = {}, nPhaseCars = 0, contactCars = {}, nContact = 0, worst = {} }
+  local T = { frames = 0, phaseFrames = 0, phaseCars = {}, nPhaseCars = 0, contactCars = {}, nContact = 0, worst = {},
+    gaveCars = {}, nGave = 0 }
   rawset(_G, '__hwtPhase', T)
   local function sample()
     if not (S.W and S.cor) then return end
@@ -30,7 +31,9 @@ if MODE == 'install' then
     for _, id in ipairs(S.cor.order) do
       local ms = S.W.mic[id]
       for _, car in ipairs(ms and ms.cars or {}) do
-        if car ~= S.player then
+        -- a car that gave way (tiers, last resort) is hidden: counted on its own, not as a phase car
+        if car.gaveWay and not T.gaveCars[car] then T.gaveCars[car] = true; T.nGave = T.nGave + 1 end
+        if car ~= S.player and not car.gaveWay then
           local x, y, _, dx, dy = micro.pose(ms, car, S.W.alpha)
           if x and (x - c.x) ^ 2 + (y - c.y) ^ 2 < 400 then
             local cb = { x = x, y = y, dx = dx, dy = dy, len = car.len or 4.6, width = car.width or 1.9 }
@@ -85,7 +88,7 @@ elseif MODE == 'launch' then
 else
   local T = rawget(_G, '__hwtPhase')
   if not T then return { err = 'not installed' } end
-  return { frames = T.frames, phaseFrames = T.phaseFrames, phaseCars = T.nPhaseCars, contacts = T.nContact,
+  return { frames = T.frames, phaseFrames = T.phaseFrames, phaseCars = T.nPhaseCars, contacts = T.nContact, gaveWay = T.nGave,
     worst = T.worst, err = T.err,
     tiers = S.T and S.T.stats and { bubble = S.T.stats.bubble, bubbleWait = S.T.stats.bubbleWait, guard = S.T.stats.guard,
       misses = S.T.stats.misses, displaced = S.T.stats.demDisplaced, nReal = S.T.nReal } or nil,

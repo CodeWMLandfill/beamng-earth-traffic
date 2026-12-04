@@ -585,6 +585,16 @@ local function stepTiers(cam, now)
     ctx.freeSlots = math.min(ctx.freeSlots, math.max(0, ctx.slotCap - nReal))
   end
   tiers.update(T, ctx)
+  -- cars that gave way (tiers: no slot, the player about to drive through them) are hidden at once, in every LOD
+  for _, ms in pairs(S.W.mic) do
+    for _, c in ipairs(ms.cars) do
+      if c.gaveWay and c.gaveWayAt == now then
+        nearmodels.hideCar(c)
+        puppets.hideCar(c)
+        S.puppetSet[c], S.nearSet[c], S.lod1Set[c], S.farSet[c] = nil, nil, nil, nil
+      end
+    end
+  end
   for _, c in ipairs(T.demote) do
     if c.vid then fade.vehicleDone(c.vid); real.unbind(c) end
     tiers.onDemoted(T, c, now)
@@ -657,7 +667,7 @@ local function stepPuppets(cam, dt)
     for _, id in ipairs(S.cor.order) do
       local ms = S.W.mic[id]
       for _, c in ipairs(ms.cars) do
-        if not c.pinned then
+        if not c.pinned and not c.gaveWay then
           local x, y, z = micro.pose(ms, c, S.W.alpha)
           list[#list + 1] = { car = c, cwId = id, x = x, y = y, z = c.zDraw or z }
         end

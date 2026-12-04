@@ -2,7 +2,7 @@
 -- change all of them. Values follow the v1 plan (Traffic mod v1: programming plan, 2026-12-01).
 local M = {}
 
-M.VERSION = '0.9.3-test+drive2'
+M.VERSION = '0.9.3-test+drive3'
 M.seed = nil          -- fixed traffic seed (test harness); nil = from the clock
 M.GIT_SHA = nil       -- set by the test harness (tools/harness) to the installed commit
 
@@ -54,7 +54,16 @@ M.v = {
   forcedSpacing_m = 1.0,          -- ... a forced swap (the player about to touch the car) only this much (0.9.3; 0.5 until the I-5 jam run)
   hiddenDist_m = 30,              -- a swap farther than this counts as hidden
   incumbentBonus_s = 0.3,
-  contactPad_m = 1.0,             -- a soft body this close (beyond both half lengths) to the player is touching him: never given up
+  -- priority of a soft body / urgency of a model car (tiers.worldReach, round 2 2026-12-04): the time until the padded
+  -- boxes of the player and the car meet, from both velocities, the player able to steer toward it and to pull away
+  contactPad_m = 0.5,             -- ... pad along (beyond both half lengths); inside = touching: never given up
+  contactPadSide_m = 0.3,         -- ... pad across (beside him in the next lane is not touching)
+  steerMargin_ms = 1.5,           -- ... he can steer toward a car beside him this fast
+  pullAway_ms2 = 3.0,             -- ... and pull away / brake toward one at a standstill this hard
+  mustReach_s = 1.5,              -- a bubble car reached within this may take any soft body's slot (the rest wait for a free one)
+  forceRetry_s = 1.0,             -- a must car reached within this tries again at once after a failed bind / a displacement
+  giveWay_s = 0.5,                -- last resort: a must car with no slot reached within this is hidden (it has no collision)
+  giveWayClear_s = 1.0,           -- ... shown again once the player is this far from reaching it
   gapOverride_s = 2.0,            -- a must car the player reaches within this is swapped in even next to a road-graph gap
   evictMargin_s = 0.5,            -- a must car takes a soft body's slot only if the player reaches that one this much later
   besideRange_m = 500,            -- off the lanes but this near a carriageway: still traffic round the player (main)

@@ -11,7 +11,7 @@ local micro = P('micro')
 local main = rawget(_G, 'hwTraffic_main')
 if not (micro and main and main.S and main.S.W and main.S.cor) then return { err = 'mod not loaded' } end
 local S = main.S
-local L = rawget(_G, '__hwtLanes') or { errs = {}, none = 0, wrongWay = 0, looks = 0 }
+local L = rawget(_G, '__hwtLanes') or { errs = {}, none = 0, wrongWay = 0, looks = 0, bad = {} }
 rawset(_G, '__hwtLanes', L)
 local function pct(t, q)
   if #t == 0 then return nil end
@@ -60,7 +60,22 @@ if MODE == 'sample' then
                   if not best or d < best then best = d end
                 end
               end
-              if best and math.abs(ux * dx + uy * dy) > 0.95 then L.errs[#L.errs + 1] = best
+              if best and math.abs(ux * dx + uy * dy) > 0.95 then
+                L.errs[#L.errs + 1] = best
+                -- what lanefix knew there, for the worst ones
+                if best > 0.6 and #L.bad < 40 then
+                  local lf = P('lanefix')
+                  local g = lf and lf.state[id]
+                  local sc = car.s - car.len / 2
+                  local i = math.floor(sc / lf.STEP + 0.5)
+                  local smp = g and g.k[i]
+                  local nOur = 0
+                  for k = 1, N do if (lanes:sub(k, k) == '+') == fwd then nOur = nOur + 1 end end
+                  L.bad[#L.bad + 1] = { err = math.floor(best * 100) / 100, cw = id, s = math.floor(sc), lane = car.lane,
+                    n = micro.lanesSmooth and micro.lanesSmooth(ms.cw, sc), gameN = nOur, lanes = lanes,
+                    r = math.floor(r * 10) / 10, known = smp and smp.ok or false, why = smp and smp.why,
+                    a = smp and smp.ok and math.floor(smp.a * 100) / 100 or nil, ta = smp and smp.ok and smp.ta or nil }
+                end
               elseif not best then L.wrongWay = L.wrongWay + 1 end
             end
           end
@@ -77,5 +92,5 @@ else
   end
   local lf = P('lanefix')
   return { looks = L.looks, n = #L.errs, none = L.none, wrongWay = L.wrongWay, p50 = pct(L.errs, 0.5), p95 = pct(L.errs, 0.95),
-    within03 = within(0.3), within06 = within(0.6), lanefix = lf and lf.stats or nil }
+    within03 = within(0.3), within06 = within(0.6), lanefix = lf and lf.stats or nil, bad = L.bad }
 end

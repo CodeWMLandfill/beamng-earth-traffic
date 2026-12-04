@@ -428,4 +428,34 @@ function S.drawn_height_follows_the_interpolated_position()
   if not savedVec then vec3 = nil end
 end
 
+-- Contrarian review 2 (2026-12-04) #10: the height correction under a car (zr, a short ray every 20 frames) moved in
+-- one step at each refresh (up to 0.21 m), a bob on the near models. It eases toward the measurement every frame now.
+function S.height_correction_eases_every_frame()
+  local saved = rawget(_G, 'be')
+  local savedVec = rawget(_G, 'vec3')
+  local bump = 0
+  be = { getSurfaceHeightBelow = function(_, p) return surfaceBelow(p) + bump end }
+  if not savedVec then vec3 = function(x, y, z) return { x = x, y = y, z = z } end end
+  local pts = {}
+  for y = 0, 2000, 50 do pts[#pts + 1] = { 0, y, roadZ(y) } end
+  local cw = { id = 'NB', line = geo.polyline(pts) }
+  ground.reset()
+  local i0 = ground.seed(cw, 300, roadZ(300), 0)
+  for _ = 1, 20 do ground.update(cw, i0, 400, 400, 0, 1000) end
+  local car = { id = 8, s = 302.3, sPrev = 302.3, len = 4.6, v = 0 }
+  ground.rawCarZ(cw, car, 0, 300, roadZ(300), true, 300)
+  bump = 0.35                                  -- the surface under the car reads 0.35 m higher (a deck seam, a kerb)
+  local last, worst = ground.rawCarZ(cw, car, 0, 300, roadZ(300), false, 300), 0
+  local z
+  for f = 1, 120 do
+    z = ground.rawCarZ(cw, car, 0, 300, roadZ(300), f % 20 == 0, 300)
+    worst = math.max(worst, math.abs(z - last))
+    last = z
+  end
+  T.ok(worst <= 0.011, string.format('at most 1 cm per frame, saw %.3f m', worst))
+  T.ok(z - roadZ(300) > 0.15, 'and it follows the measurement')
+  be = saved
+  if not savedVec then vec3 = nil end
+end
+
 return S

@@ -246,4 +246,25 @@ function S.puppet_budget_and_range()
   config.applyPreset('High')
 end
 
+-- Contrarian review 2 (2026-12-04) #6: the drawn heading came from the lateral rate of the current 5 Hz model step
+-- only: during a lane change it snapped every 0.2 s. Now it blends from the last step's rate to this one's: no step at
+-- the boundary.
+function S.heading_has_no_step_at_a_model_step()
+  local geo = require('hwTraffic/geo')
+  local pts = {}
+  for y = 0, 2000, 50 do pts[#pts + 1] = { 0, y, 0 } end
+  local cw = { id = 'NB', line = geo.polyline(pts), cells = { n = 40, len = 50, lanes = {} }, ramps = {} }
+  for i = 1, 40 do cw.cells.lanes[i] = 3 end
+  local ms = { cw = cw }
+  local d = { s = 504, sPrev = 500, lat = 0.2, latPrev = 0, len = 4.6 }
+  -- the end of this step (alpha 1)
+  local _, _, _, dx1, dy1 = micro.pose(ms, d, 1)
+  -- the next step: the lane change speeds up (0.2 m per 4 m, then 0.6 m per 4 m)
+  micro.advance(d)
+  d.s, d.lat = 508, 0.8
+  local _, _, _, dx0, dy0 = micro.pose(ms, d, 0)
+  local a1, a0 = math.atan2(dy1, dx1), math.atan2(dy0, dx0)
+  T.ok(math.abs(a1 - a0) < 0.005, string.format('heading at the step boundary: %.4f then %.4f rad', a1, a0))
+end
+
 return S

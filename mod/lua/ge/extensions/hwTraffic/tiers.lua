@@ -216,27 +216,76 @@ local function keepWreck(c, p)
 end
 M.keepWreck = keepWreck
 
--- World-space time (s) until car c (drawn at posOf) and the player meet: 0 when touching or nearly (within
--- contactPad_m of both boxes' half lengths), distance / closing speed when closing, huge when moving apart. Used to
--- rank soft bodies for a must car (contrarian review 2026-12-04: on the shoulder and off the road the lane reach is
--- 'huge' for every car, so the soft body he was scraping could be given up and a must car could take nothing).
+-- World-space time (s) until car c (drawn at posOf) and the player meet: the priority of a soft body and the urgency
+-- of a model car. Round 2 (2026-12-04, contrarian review 2): a box test, not a circle round the player (a 5.6 m circle
+-- made a car one lane over "touching", never given up, and an oncoming car passing metres to the side "about to hit").
+-- In the player's frame (along / across his heading): the padded half extents of the two boxes (the car's widened by its
+-- yaw to him), the relative velocity per axis (the car's lane-change rate included), and per axis the time its gap
+-- closes; contact only where the along and across intervals overlap (slab test). He can steer toward a car beside him
+-- (steerMargin_ms) and pull away toward / brake back onto one at a standstill (pullAway_ms2). 0 = touching.
+local function axis(q, w, H, extra, acc)
+  -- q: gap centre to centre on this axis, w: its rate, H: padded half extents; -> entry, exit (huge = never)
+  if abs(q) <= H then
+    if extra > 0 or w == 0 then return 0, huge end
+    return 0, (w > 0 and (H - q) or (-H - q)) / w
+  end
+  local d = abs(q) - H
+  local toward = (q > 0 and -w or w) + extra
+  -- nearly at rest to each other (within 2 m/s): he can pull away toward it (or brake back onto it) at acc
+  if acc > 0 and toward > -2 and toward < 2 then
+    local u = max(0, toward)
+    return (-u + sqrt(u * u + 2 * acc * d)) / acc, huge
+  end
+  if toward <= 1e-3 then return huge, huge end
+  if extra > 0 then return d / toward, huge end
+  return d / toward, (abs(q) + H) / toward
+end
+
 function M.worldReach(c, ctx, cwId)
   local p = ctx.player
   if not (p and p.x and ctx.posOf) then return huge end
-  local x, y, _, dx, dy = ctx.posOf(c, cwId or c.cwId)
-  if not x then return huge end
-  local rx, ry = x - p.x, y - p.y
-  local d = sqrt(rx * rx + ry * ry)
-  local plen = p.car and p.car.len or 4.6
-  local touch = ((c.len or 4.6) + plen) / 2 + config.v.contactPad_m
-  if d <= touch then return 0 end
-  local n = sqrt((dx or 0) ^ 2 + (dy or 0) ^ 2)
-  local cvx, cvy = 0, 0
-  if n > 1e-6 then cvx, cvy = dx / n * (c.v or 0), dy / n * (c.v or 0) end
-  local vx, vy = cvx - (p.wvx or 0), cvy - (p.wvy or 0)
-  local closing = -(rx * vx + ry * vy) / d
-  if closing <= 0.1 then return huge end
-  return (d - touch) / closing
+  cwId = cwId or c.cwId
+  local now = ctx.now
+  local wc = c.wrC
+  if now and wc and wc.now == now and wc.cw == cwId then return wc.r end
+  local v = config.v
+  local x, y, _, dx, dy = ctx.posOf(c, cwId)
+  local r = huge
+  if x then
+    local ux, uy = p.dx or 0, p.dy or 0
+    local un = sqrt(ux * ux + uy * uy)
+    if un < 1e-6 then
+      ux, uy = p.wvx or 1, p.wvy or 0
+      un = sqrt(ux * ux + uy * uy)
+      if un < 1e-6 then ux, uy, un = 1, 0, 1 end
+    end
+    ux, uy = ux / un, uy / un
+    local nx, ny = -uy, ux                                -- left of the player
+    local cn = sqrt((dx or 0) ^ 2 + (dy or 0) ^ 2)
+    local cx, cy = 1, 0
+    if cn > 1e-6 then cx, cy = dx / cn, dy / cn end
+    -- the car's velocity: along its heading, plus its lane-change rate (micro lat is m right of travel)
+    local vl = 0
+    if c.lat and c.latPrev then vl = max(-3, min(3, (c.lat - c.latPrev) * (v.microHz or 5))) end
+    local cvx, cvy = cx * (c.v or 0) + cy * vl, cy * (c.v or 0) - cx * vl
+    local rx, ry = x - p.x, y - p.y
+    local qa, qb = rx * ux + ry * uy, rx * nx + ry * ny
+    local wx, wy = cvx - (p.wvx or 0), cvy - (p.wvy or 0)
+    local wa, wb = wx * ux + wy * uy, wx * nx + wy * ny
+    local ca, sa = abs(cx * ux + cy * uy), abs(cx * nx + cy * ny)
+    local pc = p.car
+    local plen, pw = pc and pc.len or 4.6, pc and pc.width or 1.9
+    local cl, cw = c.len or 4.6, c.width or 1.9
+    local HA = plen / 2 + cl / 2 * ca + cw / 2 * sa + v.contactPad_m
+    local HB = pw / 2 + cl / 2 * sa + cw / 2 * ca + v.contactPadSide_m
+    local ea, xa = axis(qa, wa, HA, 0, v.pullAway_ms2)
+    local eb, xb = axis(qb, wb, HB, v.steerMargin_ms, 0)
+    local e = max(ea, eb)
+    if e < huge and e <= min(xa, xb) then r = e end
+  end
+  c.wrC = c.wrC or {}
+  c.wrC.now, c.wrC.cw, c.wrC.r = now, cwId, r
+  return r
 end
 
 function M.update(T, ctx)
@@ -248,6 +297,15 @@ function M.update(T, ctx)
   local cands = {}
   T.candidates = cands
   local st = T.stats
+  -- cars that gave way (hidden, see below) come back once the player is clear of them, or they are real / gone
+  for _, ms in pairs(ctx.lists or {}) do
+    for _, c in ipairs(ms.cars or {}) do
+      if c.gaveWay and (c.tier == 'real' or c.removed or not p or M.worldReach(c, ctx, c.cwId) > v.giveWayClear_s) then
+        c.gaveWay = nil
+        c.gaveWayEnded = now
+      end
+    end
+  end
   st.bubble = st.bubble or 0
   st.bubbleWait = st.bubbleWait or 0
   -- 1) reach times and the bubble on the player's carriageway
@@ -411,7 +469,10 @@ function M.update(T, ctx)
       if gone then
         T.demote[#T.demote + 1] = c
         st.demGone = (st.demGone or 0) + 1; c.demWhy = 'gone'
-      elseif gapNear(c, (c.bubble or guarded or (c.gap or huge) < v.gapKeepNear_m) and v.gapMust_m or v.gapDemote_m) then
+      elseif gapNear(c, (c.bubble or guarded or (c.gap or huge) < v.gapKeepNear_m) and v.gapMust_m or v.gapDemote_m)
+        -- the same override as the promotion (contrarian review 2, #1): a car the player is about to reach keeps its
+        -- slot next to a gap, else it was promoted and demoted again every bind cycle
+        and not ((c.bubble or guarded) and M.worldReach(c, ctx, c.cwId) < v.gapOverride_s) then
         -- seen or not: its route ends before the gap, and the LOD 0 model it becomes looks the same
         T.demote[#T.demote + 1] = c
         st.demGap = (st.demGap or 0) + 1; c.demWhy = 'road graph gap'
@@ -452,21 +513,28 @@ function M.update(T, ctx)
     end
   end
   for _, c in ipairs(cands) do
-    local must = (c.bubble or overlapForced[c]) and not blocked[c]
-    local wanted = want[c] or must
+    -- urgent (bubble, guard, overlapping): first for a free slot, swapped even in view. Must (round 2, contrarian on
+    -- the plan #5): urgent and reached within mustReach_s (box reach) or overlapping: may take ANY soft body's slot.
+    -- In a jam the bubble held 6-10 cars against 5 slots, every slot full of bubble cars, so the car about to be hit
+    -- got none
+    local urgent = (c.bubble or overlapForced[c]) and not blocked[c]
+    local wr = urgent and M.worldReach(c, ctx, c.cwId) or huge
+    local must = urgent and (overlapForced[c] or wr < v.mustReach_s)
+    local wanted = want[c] or urgent
     if wanted and c.tier ~= 'real' and not c.promoting then
       -- a bind that failed because its spot was taken waits a moment before the next try (and takes no slot from
-      -- another real car meanwhile): 0.8.1-test tried again every frame
+      -- another real car meanwhile): 0.8.1-test tried again every frame. A must car about to be reached tries again
+      -- at once (forceRetry_s, box reach: contrarian review 2 #3, the lane reach < 3 s undid every cooldown)
       local cooling = c.retryAt and now < c.retryAt and not overlapForced[c]
-        and not (must and (c.reachT or huge) < v.forceAt_s)
+        and not (must and wr <= v.forceRetry_s)
       local x, y, z = 0, 0, 0
       if ctx.posOf then x, y, z = ctx.posOf(c, p.cw) end
       local inView, dist = true, 0
       if ctx.cam and x then inView, dist = view(ctx.cam, x, y, z + 0.8) end
       local hidden = (not inView) or dist > v.hiddenDist_m
-      local forced = must or (c.reachT or huge) <= v.forceAt_s
+      local forced = urgent or (c.reachT or huge) <= v.forceAt_s
       local slot = freeSlots > 0
-      c.promoteForced = (must or forced) and true or false    -- real.bind: any stand-in that is not 'never' will do
+      c.promoteForced = forced and true or false    -- real.bind: any stand-in that is not 'never' will do
       if not slot and not tg.noDemotions and not cooling and (not must or evicted < v.bubblePromotionsPerFrame) then
         -- free one. Hard rule (owner 2026-12-04): the player never touches a model car, and the physics cap is never
         -- exceeded. Every soft body has a priority: how soon the player can reach it (the smaller of the lane reach
@@ -475,14 +543,18 @@ function M.update(T, ctx)
         -- with every slot held the player drove into 8 model cars in the contact-i405 run). A soft body touching the
         -- player, or one he reaches about as soon (evictMargin_s), keeps its slot.
         -- Any other car only takes the slot of an unwanted incumbent, or one whose reach is clearly larger.
+        -- Priorities are the box reach alone (contrarian on the round 2 plan #1: the lane reach is 0 for every car
+        -- beside him in the next lane, so a min with it kept them all). A soft body swapped in less than
+        -- minResidency_s ago goes only for a car reached clearly sooner (2 x the margin: no churn).
         local worst, wk = nil, -huge
-        local ck = min(c.reachT or huge, M.worldReach(c, ctx, c.cwId))
+        local ck = wr
         for r in pairs(T.real) do
           if not demoting[r] and r ~= c then
             local k
             if must then
-              local rk = min((r.reachAt == now and r.reachT) or huge, M.worldReach(r, ctx, r.cwId))
-              if rk > 0 and rk > ck + v.evictMargin_s then k = rk end
+              local rk = M.worldReach(r, ctx, r.cwId)
+              local young = now - (r.realSince or -huge) < v.minResidency_s
+              if rk > 0 and rk > ck + v.evictMargin_s * (young and 2 or 1) then k = rk end
             elseif not r.bubble and not keepWreck(r, p) and now - (r.realSince or now) >= v.displaceResidency_s then
               k = want[r] and (key(r) > key(c) + 1 and key(r) or -huge) or (key(r) + 100)
             end
@@ -493,28 +565,31 @@ function M.update(T, ctx)
           T.demote[#T.demote + 1] = worst
           demoting[worst] = true
           worst.demWhy = string.format('displaced by %s%s (reach %.1f s > %.1f s)', tostring(c.id), must and ' (must)' or '',
-            worst.reachAt == now and worst.reachT or 99, ck)
+            must and wk or (worst.reachAt == now and worst.reachT or 99), must and ck or (c.reachT or 99))
           worst.retryAt = now + v.displacedCool_s        -- and it does not come straight back
           st.demDisplaced = (st.demDisplaced or 0) + 1
           if must then evicted = evicted + 1 end
         end
       end
-      if must and not slot then st.bubbleWait = st.bubbleWait + 1 end
+      if urgent and not slot then st.bubbleWait = st.bubbleWait + 1 end
+      local promotedNow = false
       if tg.noPromotions then
         st.deferred = st.deferred + 0         -- promotions switched off: keep the reach information only
       elseif cooling then
         st.deferred = st.deferred + 1
-      elseif slot and must and promotedBubble < v.bubblePromotionsPerFrame then
+      elseif slot and urgent and promotedBubble < v.bubblePromotionsPerFrame then
         T.promote[#T.promote + 1] = c
         c.promoting = true
+        promotedNow = true
         promotedBubble = promotedBubble + 1
         freeSlots = freeSlots - 1
         st.bubble = st.bubble + 1
         if not hidden then st.forced = st.forced + 1 end
         if overlapForced[c] then st.overlaps = st.overlaps + 1 end
-      elseif slot and not must and (forced or hidden) and promoted < v.maxPromotionsPerFrame then
+      elseif slot and not urgent and (forced or hidden) and promoted < v.maxPromotionsPerFrame then
         T.promote[#T.promote + 1] = c
         c.promoting = true
+        promotedNow = true
         promoted = promoted + 1
         freeSlots = freeSlots - 1
         if forced and not hidden then st.forced = st.forced + 1 end
@@ -522,11 +597,20 @@ function M.update(T, ctx)
         st.deferred = st.deferred + 1
       end
       -- not real yet and close: keep clear of the player (cars behind hold back) until it is
-      if (must or (c.reachT or huge) < v.yieldAt_s + v.forceAt_s) and not c.promoting then
+      if (urgent or (c.reachT or huge) < v.yieldAt_s + v.forceAt_s) and not c.promoting then
         if not c.yieldTo then st.yields = st.yields + 1 end
         c.yieldTo = pc
       else
         c.yieldTo = nil
+      end
+      -- Last resort (round 2): the cap and the priorities left this must car no slot (or its bind keeps failing) and
+      -- the player is about to drive through it (model cars have no collision): it gives way, hidden at once (no
+      -- fade inside him), until he is clear of it. Counted and logged: a give-way is a visible blink, not a pass
+      if must and not promotedNow and not c.gaveWay and (wr < v.giveWay_s or overlapForced[c]) then
+        c.gaveWay, c.gaveWayAt = true, now
+        st.gaveWay = (st.gaveWay or 0) + 1
+        diag.event('giveWay', { car = c.id, cw = c.cwId, reach = wr, nReal = T.nReal, slot = slot or nil,
+          retry = cooling or nil })
       end
       -- a miss: the car is within contact distance and still not real
       if (c.gap or 1) <= 0 and c.tier ~= 'real' and not c.missCounted then

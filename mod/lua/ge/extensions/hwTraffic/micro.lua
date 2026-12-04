@@ -621,7 +621,7 @@ function M.step(ms, st, dt, env)
   for _, d in ipairs(ms.cars) do
     local remove
     if not d.pinned then
-      d.sPrev, d.latPrev = d.s, d.lat
+      M.advance(d)
       local vn = max(0, d.v + d.accCmd * dt)
       d.s = d.s + (d.v + vn) / 2 * dt
       d.acc, d.v = d.accCmd, vn
@@ -750,15 +750,35 @@ end
 
 -- render pose at interpolation alpha (0 = last step, 1 = now): x, y, z, dx, dy (heading includes lane-change yaw)
 -- of the car's CENTRE (model s is the front bumper).
+-- A model step begins: this step's end becomes the previous one, and the lateral rate of the step just done is kept
+-- (pose blends from it, so the heading has no step every 0.2 s: contrarian review 2, 2026-12-04)
+function M.advance(d)
+  local ds = d.s - d.sPrev
+  if ds > 0.05 then d.kPrev = (d.lat - d.latPrev) / ds end
+  d.sPrev, d.latPrev = d.s, d.lat
+end
+
 function M.pose(ms, d, alpha)
   alpha = alpha or 1
   local s = d.sPrev + (d.s - d.sPrev) * alpha - d.len / 2
   local lat = d.latPrev + (d.lat - d.latPrev) * alpha
-  local x, y, z, dx, dy = geo.sample(ms.cw.line, s, lanefix.map(ms.cw, s, lat))
-  -- yaw from the lateral rate: d(lat)/ds
+  local cw = ms.cw
+  local a, b = lanefix.mapAB(cw, s)
+  local x, y, z, dx, dy = geo.sample(cw.line, s, a + b * lat)
+  -- yaw from the drawn lateral slope: the model's lateral rate d(lat)/ds, blended from the last step's to this one's
+  -- by alpha, scaled by the lane map, plus the lane map's own slope where it changes along the road (contrarian
+  -- review 2 #6: the 5 Hz rate alone snapped every step, and cars crabbed where the map moves)
   local ds = d.s - d.sPrev
+  local k = 0
   if ds > 0.05 then
-    local k = (d.lat - d.latPrev) / ds
+    local kNow = (d.lat - d.latPrev) / ds
+    local kPrev = d.kPrev or kNow
+    k = kPrev + (kNow - kPrev) * alpha
+  end
+  local aP, bP = lanefix.mapAB(cw, s + 1)
+  local aM, bM = lanefix.mapAB(cw, s - 1)
+  k = b * k + (aP - aM) / 2 + lat * (bP - bM) / 2
+  if k ~= 0 then
     -- rotate (dx, dy) toward the right (dy, -dx) by atan(k)
     local cs, sn = 1 / sqrt(1 + k * k), k / sqrt(1 + k * k)
     dx, dy = dx * cs + dy * sn, dy * cs - dx * sn

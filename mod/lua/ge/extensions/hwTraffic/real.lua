@@ -435,6 +435,28 @@ function M.blockedAt(x, y, dx, dy, len, width, self, spacing)
   -- the player keeps the full spacing (a stand-in set down 0.5 m from him crashed, UT run 20261204_003442), except for
   -- a forced bind: then the car is about to be touched, and a model car must never be (owner 2026-12-04, hard rule)
   if pv and test(pv, world.vehLength(pv), 2.0, forced and spacing or v.realSpacing_m) then return 'player' end
+  -- a forced bind beside him: his real oriented box (contrarian review 2 #4: at an angle to the road he reaches
+  -- further to the side and ahead than the road-aligned box above, and a stand-in landed inside him)
+  if pv and forced then
+    local c = world.vehCentre(pv)
+    local _, _, d = world.vehPose(pv)
+    local n = d and math.sqrt(d.x * d.x + d.y * d.y) or 0
+    if n > 0.3 and (c.x - x) ^ 2 + (c.y - y) ^ 2 < 900 then
+      local px, py = d.x / n, d.y / n
+      local pl, pw = world.vehLength(pv) / 2, world.vehWidth(pv) / 2
+      local ql, qw = len / 2 + spacing, width / 2 + side          -- the stand-in, padded
+      local rx, ry = c.x - x, c.y - y
+      local sep = false
+      for _, ax in ipairs({ { dx, dy }, { -dy, dx }, { px, py }, { -py, px } }) do
+        local ex, ey = ax[1], ax[2]
+        local dist = math.abs(rx * ex + ry * ey)
+        local rp = pl * math.abs(px * ex + py * ey) + pw * math.abs(-py * ex + px * ey)
+        local rq = ql * math.abs(dx * ex + dy * ey) + qw * math.abs(-dy * ex + dx * ey)
+        if dist > rp + rq then sep = true; break end
+      end
+      if not sep then return 'player' end
+    end
+  end
   for _, o in ipairs(M.pool) do
     if o ~= self and o.state == 'bound' then
       local veh = world.getObj(o.vid)
@@ -554,6 +576,14 @@ function M.finishBind(e)
   -- clear space: never teleport into another real car or the player
   local blocker = M.blockedAt(x, y, dx, dy, withTrailer and e.tractorLen or car.len, car.width or 1.9, e,
     car.promoteForced and config.v.forcedSpacing_m or nil)
+  -- a semi: its trailer's box too (contrarian review 2 #11: a real combo longer than the model landed on a player
+  -- right behind it)
+  if not blocker and withTrailer and e.trailer.len then
+    local sR = car.s - e.len + e.trailer.len / 2
+    local tx, ty, _, tdx, tdy = geo.sample(cw.line, sR, lanefix.map(cw, sR, lat0))
+    blocker = M.blockedAt(tx, ty, tdx, tdy, e.trailer.len, car.width or 2.5, e,
+      car.promoteForced and config.v.forcedSpacing_m or nil)
+  end
   if blocker then
     M.stats.blocked = M.stats.blocked + 1
     -- the stand-in has not moved yet (a standby car is still held out of sight, a parked one was woken where it

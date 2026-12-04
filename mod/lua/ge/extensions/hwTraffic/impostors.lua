@@ -209,7 +209,7 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
       elseif fadeT > 0 and c.lod2At then
         a = math.min(1, (nowR - c.lod2At) / fadeT)
       end
-      if a > 0 and not c.pinned and c.tier ~= 'real' and c.tier ~= 'player' and (inSet or c.tier == 'micro') then
+      if a > 0 and not c.pinned and not c.gaveWay and c.tier ~= 'real' and c.tier ~= 'player' and (inSet or c.tier == 'micro') then
         if not budgetLeft() then break end
         local x, y, z, dx, dy = micro.pose(ms, c, W.alpha)
         local d = math.sqrt((x - cam.x) ^ 2 + (y - cam.y) ^ 2)

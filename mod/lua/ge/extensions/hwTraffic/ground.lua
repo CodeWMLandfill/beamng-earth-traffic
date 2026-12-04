@@ -311,6 +311,8 @@ function M.carZ(cw, car, x, y, zLine, refresh, now, sc)
   return limit(car, M.rawCarZ(cw, car, x, y, zLine, refresh, sc), now)
 end
 
+M.ZR_EASE = 0.01      -- m per frame the drawn correction moves toward the measured one
+
 function M.rawCarZ(cw, car, x, y, zLine, refresh, sc)
   sc = sc or car.s - (car.len or 4.6) / 2
   local zp = cw and M.at(cw, sc)
@@ -323,10 +325,19 @@ function M.rawCarZ(cw, car, x, y, zLine, refresh, sc)
     local g = probe(x, y, zp, 1.2, 1.2)
     if g then
       local c = max(-M.CORR_MAX, min(M.CORR_MAX, g - zp))
-      car.zr = car.zr and (car.zr + (c - car.zr) * M.CORR_BLEND) or c
+      car.zrT = car.zrT and (car.zrT + (c - car.zrT) * M.CORR_BLEND) or c
+      if car.zr == nil then car.zr = car.zrT end
     else
-      car.zr = car.zr or 0
+      car.zrT = car.zrT or car.zr or 0
+      car.zr = car.zr or car.zrT
     end
+  end
+  -- the drawn correction eases toward the measured one every frame (contrarian review 2 #10: it moved in one step
+  -- of up to 0.2 m at each refresh, a bob on the near models)
+  local tgt = car.zrT or car.zr
+  if tgt ~= car.zr then
+    local dz = tgt - car.zr
+    car.zr = math.abs(dz) <= M.ZR_EASE and tgt or car.zr + (dz > 0 and M.ZR_EASE or -M.ZR_EASE)
   end
   return zp + car.zr
 end

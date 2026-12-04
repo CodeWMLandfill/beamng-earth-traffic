@@ -467,6 +467,15 @@ local function letGo(L, car, it)
   L.ghosts[it] = car
 end
 
+-- A car that gives way (tiers, last resort: the player is about to drive through it): hidden at once, no ghost
+function M.hideCar(car)
+  for _, L in ipairs(M.levels) do
+    local it = L.byCar[car]
+    if it then L.byCar[car] = nil; hideNow(it) end
+    for g, gc in pairs(L.ghosts) do if gc == car then L.ghosts[g] = nil; hideNow(g) end end
+  end
+end
+
 function M.release(car)
   for _, L in ipairs(M.levels) do
     local it = L.byCar[car]

@@ -36,7 +36,7 @@ local function graph(roads)
   local function closest(p)
     local best, bd
     for k, rd in ipairs(roads) do
-      if not rd.hidden then
+      if not rd.hidden and p.y >= (rd.y0 or -1e9) and p.y <= (rd.y1 or 1e9) then
         local d = math.abs(p.x - rd.x)
         if not bd or d < bd then best, bd = k, d end
       end
@@ -179,6 +179,72 @@ function S.unmap_is_the_inverse()
     T.near(lanefix.map(cw, 500, 1.5), 1.5, 1e-9, 'switched off: no change')
     lanefix.ON = true
   end)
+end
+
+-- Contrarian review 2 (2026-12-04) #5: each sample picked its edge on its own (the smallest shift of three probes),
+-- so where another road of our direction lies beside our line (a collector, a ramp) a few samples took it: cars swerved
+-- a lane over in 25 m. A new sample takes the candidate nearest its known neighbours.
+function S.a_road_beside_ours_does_not_pull_a_few_samples_over()
+  local cw = ourCw(3)
+  withStubs(graph({ { x = 3.0, r = 5.4, lanes = '+++', oneWay = true, north = true },
+                    { x = -0.8, r = 5.4, lanes = '+++', oneWay = true, north = true, y0 = 590, y1 = 710 } }), function()
+    settle(cw, 500)
+    T.near(drawnX(cw, 1, 500), 3.0, 0.05, 'on our road')
+    T.near(drawnX(cw, 1, 650), 3.0, 0.05, 'still on our road beside the other one (0.9.3+drive2: -0.8)')
+  end)
+end
+
+-- ... and a re-measure does not flip a known sample to another road that streams in beside ours
+function S.remeasure_keeps_the_road_it_had()
+  local cw = ourCw(3)
+  local roads = { { x = 3.0, r = 5.4, lanes = '+++', oneWay = true, north = true },
+                  { x = -0.8, r = 5.4, lanes = '+++', oneWay = true, north = true, hidden = true } }
+  withStubs(graph(roads), function()
+    local world = require('hwTraffic/world')
+    local savedNow, t = world.now, 1000
+    world.now = function() return t end
+    settle(cw, 500)
+    roads[2].hidden = false
+    t = t + lanefix.REMEASURE_S + 0.1
+    settle(cw, 500)
+    world.now = savedNow
+    T.near(drawnX(cw, 1, 500), 3.0, 0.05, 'kept on its road (0.9.3+drive2: moved to the new one)')
+  end)
+end
+
+-- #7: a streamed reload replaces the line (its s origin moves): every sample is carried over, not only those that land
+-- within 2 m of the new grid, and the shift between the two lines is taken into account
+function S.reload_carries_every_sample_over()
+  local cw = ourCw(3)
+  withStubs(graph({ { x = 1.0, r = 5.4, lanes = '+++', oneWay = true, north = true } }), function()
+    settle(cw, 500)
+    local pts = {}
+    for y = 10, 2010, 50 do pts[#pts + 1] = { 0.3, y, 0 } end
+    cw.line = geo.polyline(pts)               -- starts 10 m further on, 0.3 m to the right
+    lanefix.update(cw, 490, 0, nil, 0)        -- nothing measured yet
+    for _, y in ipairs({ 450, 500, 537 }) do
+      T.near(drawnX(cw, 1, y - 10), 1.0, 0.05, 'at y = ' .. y .. ' still on the game\'s lane right after the reload')
+    end
+  end)
+end
+
+-- #8: a gap between two known samples is interpolated, not held from each side and switched in one step
+function S.gap_between_known_samples_is_interpolated()
+  local cw = ourCw(3)
+  lanefix.reset()
+  local k = {}
+  k[10] = { a = 1, b = 1, ta = 1, tb = 1, ok = true, t = 0 }
+  k[16] = { a = 3, b = 1, ta = 3, tb = 1, ok = true, t = 0 }
+  for i = 11, 15 do k[i] = { ok = false, t = 0 } end
+  lanefix.state[cw.id] = { line = cw.line, k = k }
+  local prev
+  for i = 10, 16 do
+    local a = lanefix.mapAB(cw, i * lanefix.STEP)
+    T.near(a, 1 + (i - 10) / 3, 1e-6, 'linear across the gap at ' .. i)
+    if prev then T.ok(a - prev < 0.34, 'no step') end
+    prev = a
+  end
+  lanefix.reset()
 end
 
 return S
