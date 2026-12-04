@@ -436,4 +436,23 @@ function S.one_remeasure_missing_the_edge_changes_nothing()
   end)
 end
 
+-- contrarian on the round 14c code #1: a first pick on another road, which is no longer found once ours streams in,
+-- was kept through two "misses" (16 s): a pick clearly nearer our line is taken at once
+function S.wrong_first_pick_gone_is_corrected_at_the_first_remeasure()
+  local cw = ourCw(3)
+  local roads = { { x = 0.0, r = 5.4, lanes = '+++', oneWay = true, north = true, hidden = true },
+                  { x = -3.6, r = 5.4, lanes = '+++', oneWay = true, north = true } }
+  withStubs(graph(roads), function()
+    local world = require('hwTraffic/world')
+    local savedNow, t = world.now, 1000
+    world.now = function() return t end
+    settle(cw, 500)
+    roads[1].hidden, roads[2].hidden = false, true
+    t = t + lanefix.REMEASURE_S + 0.1
+    settle(cw, 500)
+    world.now = savedNow
+    T.near(drawnX(cw, 1, 500), 0.0, 0.05, 'on our road after one re-measure')
+  end)
+end
+
 return S

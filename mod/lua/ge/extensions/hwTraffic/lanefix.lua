@@ -53,6 +53,13 @@ local sampleAB, mapG, choose
 -- takes the old map where it projects onto the old line (contrarian review 2 #7: only samples landing within 2 m of
 -- the new grid were kept, ~84 % dropped), less the offset between the lines (a lane is the same lane on either line:
 -- the game's lane centre lO further right of the old line is lO nearer the new one)
+-- a sample's candidates (a1, b1, a2, b2, ...) less a line offset
+local function shifted(cands, lO)
+  local out = {}
+  for c = 1, #cands, 2 do out[c], out[c + 1] = cands[c] - lO, cands[c + 1] end
+  return out
+end
+
 local function st(cw)
   local g = M.state[cw.id]
   if not g or g.line ~= cw.line then
@@ -84,7 +91,7 @@ local function st(cw)
               local smp = old.k[floor(sO / M.STEP + 0.5)]
               -- (its own pick too, so the next re-measure keeps it: contrarian on the stickiness plan #3)
               g.k[j] = { a = a - lO, b = b, ta = a - lO, tb = b, ok = true, t = smp and smp.t or 0, k = smp and smp.k,
-                free = smp and smp.free and smp.free - lO }
+                free = smp and smp.free and smp.free - lO, cands = smp and smp.cands and shifted(smp.cands, lO) }
             end
           end
         end
@@ -324,7 +331,9 @@ function M.update(cw, sCentre, budget, zAt, dt)
           if a and smp and smp.ok and smp.free and cands then
             local offered = false
             for c = 1, #cands, 2 do if abs(cands[c] - smp.free) <= M.STICK_M then offered = true end end
-            if offered then smp.miss = nil
+            -- (a pick clearly nearer our line is taken at once: a first pick on another road that is gone once ours
+            -- streams in, contrarian on the round 14c code #1)
+            if offered or abs(a) < abs(smp.free) - M.SWITCH_M then smp.miss = nil
             elseif (smp.miss or 0) < M.MISS_N then smp.miss, smp.t, missed = (smp.miss or 0) + 1, now, true
             else smp.miss = nil end
           end
