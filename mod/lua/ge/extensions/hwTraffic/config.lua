@@ -27,6 +27,11 @@ M.v = {
   -- bubbleBase_m + closing speed x bubbleTime_s, MUST be real. It goes first, ignores the hidden-moment rule, may
   -- take the slot of any real car outside the bubble at once, and up to bubblePromotionsPerFrame swap per frame.
   bubbleAhead_m = 35, bubbleBehind_m = 20, bubbleTime_s = 2.5, bubblePromotionsPerFrame = 3,
+  -- contact guard (0.9.3, owner: "if I fly into oncoming at high speed i phase through cars", "the swap to softbody HAS
+  -- to happen if a player is directly in bound"): any model car on ANY carriageway (oncoming too, the player beside the
+  -- road or on the shoulder too) whose closest approach to the player, from both world velocities, comes within
+  -- guardMiss_m inside guard_s, or that is within guardNear_m now, MUST be real (like the bubble)
+  guard_s = 3.0, guardMiss_m = 2.5, guardNear_m = 7.0, guardRange_m = 260,
   realSpacing_m = 2.0,            -- a swap-in needs this much clear road ahead and behind (other vehicles, player)
   realSideGap_m = 0.6,            -- ... and this much beside it
   hiddenDist_m = 30,              -- a swap farther than this counts as hidden
@@ -40,6 +45,7 @@ M.v = {
   easeView_m = 300,               -- ... nor this close inside the camera's view: traffic drives in instead
   wreckDamage = 4000,             -- a soft body with more damage than this is a wreck (map.objects damage, real.updateBound)
   wreckKeep_m = 300,              -- a wreck stays a soft body until the player is this far away (tiers.update)
+  wreckYield_m = 30,              -- ... but a car the player is about to hit takes its slot when it is farther than this
   bubbleKeepBelow_ms = 8,         -- (bubbleKeep_s only while the player is slower than this: queues)
   displacedCool_s = 2.0,          -- churned every second); a displaced one waits this long before it may come back
   minResidency_s = 0.5,
@@ -107,8 +113,9 @@ M.v = {
   -- same look as the soft-body cars) drawn as static meshes on rails, between the soft-body cars and LOD 1. The
   -- nearest nearCap cars by screen size within nearRange_m (x the puppet weights) get one. Under load the RANGE
   -- shrinks with config.rangeScale(), never the count (Aidan: shrink range, not near-player counts).
-  nearCap = 20,                   -- set by the preset
-  nearRange_m = 160,              -- in view; scaled by offscreenWeight / opposingWeight like the puppets
+  nearCap = 20,                   -- set by the preset (0.9.3, owner: "the lod zero cars need to be more active near the
+                                  -- player": Low 8 -> 10, Medium 14 -> 20, High 20 -> 28, range 160 -> 220 m)
+  nearRange_m = 220,              -- in view; scaled by offscreenWeight / opposingWeight like the puppets
   nearHysteresis = 0.15,          -- a near car keeps its model until 15 % past the range
   swapLead_s = -0.11,             -- a soft body swapped in is placed this far along (x its speed; - = back). LOD-cycle
                                   -- trace, landing ahead of the model car by speed x: lead +0.13 -> +0.30 s, 0 -> +0.15 s,
@@ -131,7 +138,7 @@ M.v = {
   offscreenWeight = 0.35,
   opposingWeight = 0.7,
   puppetHysteresis = 0.15,
-  puppetPixelSkip = 1.0,          -- skip a pose push while screen motion stays under this many pixels
+  puppetPixelSkip = 0.35,         -- skip a pose push while screen motion stays under this many pixels
   screenPxPerRad = 1663,          -- 1080p, 60 degree FOV (1 m at d metres ~ 1663/d px)
   laneChangeDur_s = 4.0,          -- 3 to 5 s lateral profile
   lcCooldown_s = 10,              -- pause after a lane change before the next discretionary one (x0.7..1.3)
@@ -243,9 +250,9 @@ M.SIMPLE_SKIP = { '_parked', 'police', 'ambulance', 'fire', 'interceptor', 'sher
 
 -- Presets: the counts that scale per PC.
 M.PRESETS = {
-  Low = { nearCap = 8, puppetCap = 50, impostorCap = 1000, impostorRangeDay_m = 3000, impostorRangeNight_m = 6000 },
-  Medium = { nearCap = 14, puppetCap = 100, impostorCap = 2000, impostorRangeDay_m = 6000, impostorRangeNight_m = 10000 },
-  High = { nearCap = 20, puppetCap = 150, impostorCap = 3000, impostorRangeDay_m = 10000, impostorRangeNight_m = 10000 },
+  Low = { nearCap = 10, puppetCap = 50, impostorCap = 1000, impostorRangeDay_m = 3000, impostorRangeNight_m = 6000 },
+  Medium = { nearCap = 20, puppetCap = 100, impostorCap = 2000, impostorRangeDay_m = 6000, impostorRangeNight_m = 10000 },
+  High = { nearCap = 28, puppetCap = 150, impostorCap = 3000, impostorRangeDay_m = 10000, impostorRangeNight_m = 10000 },
 }
 M.preset = 'High'
 

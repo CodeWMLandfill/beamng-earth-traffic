@@ -67,12 +67,19 @@ M.FAR_GROW_M = 2500
 M.NIGHT_SIZE = 0.0007
 M.EDGE_FADE = 0.12
 M.CELL_FADE = 0.12
+-- 0.9.3 (owner: "the far off block cars need to have more muted colors, they are way too vivid"): the debug drawer
+-- is unlit, so a paint drawn as it is looks brighter than any lit car; SAT of its saturation is kept, and the haze
+-- starts nearer (HAZE_START_M 250 -> 120)
+M.SAT = 0.45
+M.HAZE_START_M = 120
 local function hazed(dst, p, d, dark)
   local h = math.max(0, math.min(M.HAZE_MAX, (d - M.HAZE_START_M) / (M.HAZE_FULL_M - M.HAZE_START_M) * M.HAZE_MAX))
   local hz = M.HAZE
-  dst[1] = p[1] * dark * (1 - h) + hz[1] * h
-  dst[2] = p[2] * dark * (1 - h) + hz[2] * h
-  dst[3] = p[3] * dark * (1 - h) + hz[3] * h
+  local L = (p[1] * 0.3 + p[2] * 0.59 + p[3] * 0.11)
+  local k = M.SAT
+  dst[1] = (L + (p[1] - L) * k) * dark * (1 - h) + hz[1] * h
+  dst[2] = (L + (p[2] - L) * k) * dark * (1 - h) + hz[2] * h
+  dst[3] = (L + (p[3] - L) * k) * dark * (1 - h) + hz[3] * h
   dst[4] = 1
   return dst
 end

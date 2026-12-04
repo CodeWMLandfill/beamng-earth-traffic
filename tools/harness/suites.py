@@ -1006,6 +1006,32 @@ SUITES['lod-cycle'] = {
 }
 
 
+# Phase test (Aidan, 2026-12-03: "if I fly into oncoming at high speed i phase through cars", "the swap to softbody
+# HAS to happen if a player is directly in bound"). I-405 midday: the car is put on the other carriageway against its
+# traffic at 30 / 40 m/s, lanes 0-2, and rolls into it. phase_probe.lua counts model cars (no soft body) the player
+# drives through.
+_PHASE = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'phase_probe.lua'), encoding='utf-8').read()
+
+
+def phase_steps():
+    steps = [{'do': 'lua', 'code': _PHASE % ('install', 0, 0), 'timeout': 30, 'save': 'phase_install'},
+             {'do': 'freeze', 'on': False}, {'mark': 'phase'},
+             {'do': 'autopilot', 'on': True, 'speed_kmh': 105, 'launch': True}, {'sleep': 20}]
+    for k, (lane, v) in enumerate([(0, 30), (1, 40), (2, 30), (1, 30), (0, 40), (2, 40)]):
+        steps += [{'do': 'autopilot', 'on': False},
+                  {'do': 'lua', 'code': _PHASE % ('launch', lane, v), 'timeout': 30, 'save': f'phase_launch_{k}'},
+                  {'sleep': 6}, {'do': 'lua', 'code': _PHASE % ('summary', 0, 0), 'timeout': 30, 'save': f'phase_{k}'},
+                  {'do': 'lua', 'code': _CHAOS['unpark'], 'timeout': 30},
+                  {'do': 'autopilot', 'on': True, 'speed_kmh': 105, 'launch': True}, {'sleep': 12}]
+    return steps + [{'do': 'autopilot', 'on': False}, {'mark': 'end'}]
+
+
+SUITES['phase'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=12.5)) + [{'do': 'config', **_PLAYER}] + _WARM + phase_steps(),
+}
+
+
 # Tunnels and bridges (Aidan, 2026-12-03: "please test all those points"). I-90 on the Lacey V. Murrow floating
 # bridge (2 km over Lake Washington, then the Mount Baker tunnel west or the Mercer Island lids east, whichever
 # carriageway the car is put on), then I-5 on the Ship Canal Bridge (the express lanes run on a lower deck under the

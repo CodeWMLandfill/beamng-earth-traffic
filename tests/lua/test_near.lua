@@ -194,14 +194,14 @@ function S.near_set_cap_range_hysteresis()
   T.eq(T0.nNear, config.v.nearCap, 'capped at nearCap')
   for c in pairs(near) do T.ok(c.id <= config.v.nearCap, 'nearest first: ' .. c.id) end
   -- a short range takes fewer, nearest first
-  local near2 = tiers.updateNear(T0, nil, 0.3)                        -- 160 x 0.3 = 48 m
+  local near2 = tiers.updateNear(T0, nil, 48 / config.v.nearRange_m)                        -- 160 x 0.3 = 48 m
   T.eq(T0.nNear, 9, 'range scale shrinks the range: cars at 5..45 m')
   for c in pairs(near2) do T.ok(c.id <= 9, 'within 48 m') end
   -- hysteresis: a near car at 50 m keeps LOD 0 (48 m x 1.15 = 55.2 m), a new one at 55 m does not get it
   for _, e in ipairs(all) do e.car.tier = near2[e.car] and 'near' or 'puppet' end
   all[10].car.tier = 'near'
   tiers.updatePuppets(T0, { all = all, cam = cam, player = { cw = 'A' } })
-  local near3 = tiers.updateNear(T0, nil, 0.3)
+  local near3 = tiers.updateNear(T0, nil, 48 / config.v.nearRange_m)
   T.ok(near3[all[10].car], 'the car at 50 m keeps its model inside the hysteresis')
   T.ok(not near3[all[11].car], 'the one at 55 m does not get one')
   -- a car the model cannot draw (the semi) stays LOD 1 and leaves the slot to the next
@@ -214,9 +214,9 @@ function S.near_set_cap_range_hysteresis()
   T.eq(T0.nNear, config.v.nearCap, 'and the cap still holds')
   -- the presets set the count, auto mode never trims it
   config.applyPreset('Low')
-  T.eq(config.nearBudget(), 8, 'Low preset')
+  T.eq(config.nearBudget(), 10, 'Low preset')
   config.auto.scale = 0.2
-  T.eq(config.nearBudget(), 8, 'auto mode does not trim LOD 0')
+  T.eq(config.nearBudget(), 10, 'auto mode does not trim LOD 0')
   config.auto.scale = 1
   config.applyPreset('High')
 end
