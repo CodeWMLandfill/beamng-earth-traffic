@@ -4,5 +4,7 @@
   "hwTraffic_toggleMap": { "cat": "gameplay", "order": 92, "ctx": "tlua", "onDown": "if hwTraffic_main then hwTraffic_main.toggleMap() end",
     "title": "hwTraffic: show / hide the traffic map", "desc": "Opens or closes the top-down map of the simulated traffic round you" },
   "hwTraffic_buildHere": { "cat": "gameplay", "order": 91, "ctx": "tlua", "onDown": "if hwTraffic_main then hwTraffic_main.buildHere() end",
-    "title": "hwTraffic: build a corridor from the road here", "desc": "Traces the road under the player (8 km ahead, 3 km back) and starts the traffic model on it" }
+    "title": "hwTraffic: build a corridor from the road here", "desc": "Traces the road under the player (8 km ahead, 3 km back) and starts the traffic model on it" },
+  "hwTraffic_report": { "cat": "gameplay", "order": 89, "ctx": "tlua", "onDown": "if hwTraffic_main then hwTraffic_main.openReport() end",
+    "title": "Traffic: report a bug", "desc": "Opens the Traffic bug report: say what went wrong and send it with the logs" }
 }

@@ -35,6 +35,32 @@
         <p class="hw-warn" v-for="m in state.pool.missing" :key="m">{{ m }}</p>
         <BngButton label="Respawn pool" @click="set('respawnPool', true)" />
       </template>
+      <template v-if="state.privacy">
+        <BngCardHeading>Bug reports and stats</BngCardHeading>
+        <BngButton label="Report a bug (Ctrl + Alt + B)" @click="set('report', true)" />
+        <template v-if="state.privacy.stats === null || state.privacy.stats === undefined">
+          <p>Send anonymous stats (the regions you drive in and errors) to help pick where to add traffic data next?</p>
+          <div class="hw-row">
+            <BngButton label="Yes" @click="set('stats', true)" />
+            <BngButton label="No" @click="set('stats', false)" />
+          </div>
+          <p class="hw-note">No names, positions or routes. Change it here any time.</p>
+        </template>
+        <BngSwitch v-else :modelValue="!!state.privacy.stats" @update:modelValue="v => set('stats', v)">
+          Anonymous stats {{ state.privacy.stats ? "on" : "off" }}
+        </BngSwitch>
+        <p v-if="state.privacy.helper.connected" class="hw-note">Traffic helper running: reports are sent from the game.</p>
+        <template v-else-if="!state.privacy.never">
+          <p>Install the Traffic helper to send bug reports and stats straight from the game.</p>
+          <p class="hw-note">{{ state.privacy.notice }}</p>
+          <p v-if="state.privacy.install">{{ state.privacy.install.text }}</p>
+          <div class="hw-row" v-if="state.privacy.canInstall && !(state.privacy.install && state.privacy.install.step !== 'failed')">
+            <BngButton label="Install" @click="set('installHelper', true)" />
+            <BngButton label="Don't ask again" @click="set('helperNever', true)" />
+          </div>
+          <p v-if="!state.privacy.canInstall" class="hw-note">{{ state.privacy.manual }}</p>
+        </template>
+      </template>
       <p class="hw-note">Version {{ state.version }}</p>
     </div>
     <div class="hw-body" v-else-if="loaded">
@@ -74,5 +100,6 @@ const poolLine = computed(() => {
 .hw-note { opacity: 0.7; font-size: 0.9em; }
 .hw-warn { color: #ffb84d; font-size: 0.9em; }
 .hw-table { border-collapse: collapse; }
+.hw-row { display: flex; gap: 0.5em; }
 .hw-table th, .hw-table td { text-align: left; padding: 0.15em 1em 0.15em 0; }
 </style>

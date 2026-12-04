@@ -19,4 +19,4 @@ files['tests/lua'] = { globals = { 'T', 'HW_ROOT', 'vec3', 'quat', 'quatFromDir'
   'Point2F', 'hptimer', 'log', 'jsonWriteFile', 'jsonReadFile', 'FS', 'loadJsonMaterialsFile', 'getObjectByID',
   'getPlayerVehicle', 'be', 'createObject', 'scenetree', 'debugDrawer', 'core_camera', 'core_environment', 'map',
   'gameplay_traffic', 'ui_imgui', 'RESET_PHYSICS', '__E', 'core_vehicles', 'ui_pause_actions', 'commands', 'createScreenshot',
-  'readFile', 'writeFile', 'core_vehicle_manager' } }
+  'readFile', 'writeFile', 'core_vehicle_manager', 'beamngEarth_settings' } }
