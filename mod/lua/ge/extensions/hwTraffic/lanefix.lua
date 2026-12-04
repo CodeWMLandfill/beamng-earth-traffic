@@ -163,8 +163,11 @@ function M.fromEdge(x, y, dx, dy, n, w, pa, pb, ra, rb, lanes, oneWay)
   local all = {}
   -- (a short edge: also our lanes one game lane further left, the game's missing lane being on the left, an HOV lane
   -- split off: contrarian on the round 6 code #3)
+  -- (counted with the lanes still on the road: mid-taper of our lane count the dropping lane is still there, and the
+  -- right-aligned position fitted better and moved every car a game lane right, ramps_i80 2026-12-04)
+  local nUp = math.ceil(n - 0.05)
   local ks = { 0 }
-  for k = 1, nE - nR do ks[#ks + 1] = k end
+  for k = 1, nE - max(nR, nUp) do ks[#ks + 1] = k end
   if short then ks[#ks + 1] = -1 end
   for _, k in ipairs(ks) do
     local left = c - r + (idx - 1 + k) * wE          -- left edge of the lanes ours sit on, m right of our line

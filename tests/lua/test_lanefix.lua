@@ -327,6 +327,21 @@ function S.short_road_stays_left_aligned_unless_right_is_clearly_better()
   T.near(a2, 2.5, 0.1, 'still left at 2.5 against 1.1: not half a lane better')
 end
 
+-- ramps_i80 2026-12-04 (cw A, the 'Ogden;Provo;Belt Route' exit): mid-taper of our lane count (4 -> 3, n 3.37) on a
+-- game edge still drawing the 4 lanes, the right-aligned position fitted our line better and every car moved one game
+-- lane right for ~140 m (the dropping lane is still on the road during the taper). The alignments are counted with
+-- the lanes still on the road (n rounded up), so the median side stays put through a taper.
+function S.lane_taper_keeps_the_median_side()
+  -- game edge: 4 lanes, r 8 (4 m lanes), centre 1.66 m left of our line; our n 3.37
+  local a = lanefix.fromEdge(0, 100, 0, 1, 3.37, 3.65, { x = -1.66, y = 0, z = 0 }, { x = -1.66, y = 200, z = 0 }, 8, 8,
+    '++++', true)
+  T.near(a, -1.66 - 8 + 3.37 / 2 * 3.65 * (8 / 2 / 3.65), 0.05, 'left-aligned through the taper, no game-lane flip')
+  -- a real extra game lane on the left (5 lanes for our 4) still offers the right-aligned position
+  local a2 = lanefix.fromEdge(0, 100, 0, 1, 4, 3.65, { x = -2, y = 0, z = 0 }, { x = -2, y = 200, z = 0 }, 10, 10,
+    '+++++', true)
+  T.near(a2, 0, 0.05, 'our four on the game right four (an HOV lane on the left)')
+end
+
 -- lanes-i405 2026-12-04 (jump log): a sample's majority fell between its two alignments (neighbours on another lane
 -- layout of the game's road, free -1.74), and the sample flipped a whole game lane (0.38 -> -3.62): every car there one
 -- lane off. The majority only moves a sample to a candidate that agrees with it (within VOTE_M); else its own pick.
