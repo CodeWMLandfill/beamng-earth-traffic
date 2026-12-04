@@ -21,7 +21,6 @@ local function run(gap0, vP, fps, free)
   local s0 = 2000
   X.s, X.sPrev, X.v, X.lane, X.lat, X.latPrev, X.len, X.width, X.cwId = s0 + gap0 + 4.6, s0 + gap0 + 4.6, 0, 0, l0, l0, 4.6, 1.9, 'test'
   X.tier = 'near'; ms.cars[#ms.cars + 1] = X
-  local log = {}
   local q, hid, firstHide, firstInside = 0, 0, nil, nil
   for f = 0, 3 * fps do
     local now = 100 + f / fps

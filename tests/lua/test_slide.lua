@@ -94,7 +94,7 @@ end
 function S.stop_go_behind_a_car_that_cannot_bind_does_not_flicker()
   -- no free slot ever (the car cannot bind); he creeps 0.6 m/s and stops, again and again, 0.3 m behind it
   local saved = config.v.realSlots; config.v.realSlots = 5
-  local X, ctx, ms, W, player, l0 = setup(0.3, 0)
+  local X, ctx, ms, _, player, l0 = setup(0.3, 0)
   local Tt = tiers.new()
   local s = 2000
   local flips, last = 0, nil
@@ -119,7 +119,7 @@ end
 
 function S.held_car_shows_once_he_backs_off()
   local saved = config.v.realSlots; config.v.realSlots = 5
-  local X, ctx, ms, W, player, l0 = setup(0.3, 0)
+  local X, ctx, ms, _, player, l0 = setup(0.3, 0)
   local Tt = tiers.new()
   X.gaveWay = true
   local s = 2000
@@ -150,7 +150,7 @@ end
 function S.car_two_lanes_over_is_not_a_forced_bind()
   local saved = config.v.realSlots; config.v.realSlots = 5
   local savedF = config.v.forceAt_s; config.v.forceAt_s = 0
-  local X, ctx, ms, W, player = setup(0, 0, 20)
+  local X, ctx, ms = setup(0, 0, 20)
   local l2 = micro.laneLat(ms.cw, 2, 2000)
   X.lane, X.lat, X.latPrev, X.v = 2, l2, l2, 26
   X.s, X.sPrev = 2000 + 2, 2000 + 2                     -- alongside him two lanes over, pulling away
@@ -164,7 +164,7 @@ end
 -- #3 the hold ended 2 s into a stop: in stop-go with 3-5 s stops the car ahead came back, and hid again at the creep
 function S.stop_go_with_long_stops_does_not_flicker()
   local saved = config.v.realSlots; config.v.realSlots = 5
-  local X, ctx, ms, W, player, l0 = setup(0.3, 0)
+  local X, ctx, ms, _, player, l0 = setup(0.3, 0)
   local Tt = tiers.new()
   local s = 2000
   local flips, last = 0, nil
@@ -189,7 +189,7 @@ end
 -- a car hidden right behind him comes back during a long stop (a red light, his mirror)
 function S.car_behind_him_shows_in_a_long_stop()
   local saved = config.v.realSlots; config.v.realSlots = 5
-  local X, ctx, ms, W, player, l0 = setup(0.3, 0)
+  local X, ctx = setup(0.3, 0)
   X.s, X.sPrev = 2000 - 4.6 - 0.3, 2000 - 4.6 - 0.3        -- its front 0.3 m behind his rear
   X.gaveWay = true
   local Tt = tiers.new()
@@ -208,7 +208,7 @@ end
 --    never bound, and held hidden for the whole stop. A held car may take the lowest-priority soft body.
 function S.held_car_ahead_takes_a_soft_body()
   local saved = config.v.realSlots; config.v.realSlots = 1
-  local X, ctx, ms, W, player, l0 = setup(0.9, 0)
+  local X, ctx, ms, _, _, l0 = setup(0.9, 0)
   local Tt = tiers.new()
   -- one soft body: stopped 25 m behind him in his lane (bubble, far less urgent than the car on his nose)
   local R = cars.newPinned('real')
@@ -229,7 +229,7 @@ end
 -- ... and one that cannot be bound at all is shown after giveWayHoldAhead_s of standing still
 function S.held_car_ahead_shows_in_a_long_stop()
   local saved = config.v.realSlots; config.v.realSlots = 5
-  local X, ctx, ms, W, player, l0 = setup(0.3, 0)
+  local X, ctx = setup(0.3, 0)
   X.gaveWay = true
   local Tt = tiers.new()
   Tt.heMovedAt = 100
@@ -248,7 +248,7 @@ end
 -- #2 "ahead" had no lane check: a car diagonally ahead half in the next lane was held for the whole stop
 function S.car_diagonally_ahead_in_the_next_lane_shows_in_a_stop()
   local saved = config.v.realSlots; config.v.realSlots = 5
-  local X, ctx, ms, W, player, l0 = setup(0.5, 0)
+  local X, ctx, ms, _, _, l0 = setup(0.5, 0)
   local sgn = micro.laneLat(ms.cw, 1, 2000) > l0 and 1 or -1
   X.lat, X.latPrev, X.lane = l0 + sgn * 1.5, l0 + sgn * 1.5, 1      -- the next lane's car, 1.5 m off his line
   X.gaveWay = true
@@ -282,7 +282,7 @@ end
 -- the car ahead in his lane got the 2 s hold
 function S.car_ahead_in_his_lane_is_held_when_he_is_off_centre()
   local saved = config.v.realSlots; config.v.realSlots = 5
-  local X, ctx, ms, W, player, l0 = setup(0.3, 0)
+  local X, ctx, ms, _, player, l0 = setup(0.3, 0)
   local sgn = micro.laneLat(ms.cw, 1, 2000) > l0 and 1 or -1
   micro.pin(ms, player, 2000, l0 + sgn * 1.3, 0, 0)
   ctx.player.y = -(l0 + sgn * 1.3)

@@ -126,7 +126,7 @@ end
 
 -- world-space reach: touching = 0, closing = distance / closing speed, moving apart = never
 function S.world_reach()
-  local W, _, player, real, x, now, restore = setup(20)
+  local W, _, player, real, x, _, restore = setup(20)
   local ms = W.mic.test
   micro.pin(ms, player, 2000, micro.laneLat(ms.cw, 1, 2000), 20, 0)
   local ctx = { player = { car = player, x = 2000 - 2.3, y = micro.laneLat(ms.cw, 1, 2000), wvx = 20, wvy = 0 },

@@ -55,7 +55,7 @@ end
 -- Contrarian on the round 10 code #1: a car beside him whose bind is refused ("inside") took the free slot every frame
 -- (queued, refused, queued again) and the car he was really closing on got none
 function S.refused_car_beside_him_takes_no_slot()
-  local qA, qB, hidB, insideA = run(true)
+  local qA, qB, _, insideA = run(true)
   T.ok(insideA > 200, 'A is beside him all along (inside ' .. insideA .. ' frames)')
   T.eq(qA, 0, 'A, whose bind is refused, is never queued')
   T.ok(qB > 0, 'B, the car he closes on, gets the slot (queued ' .. qB .. ')')

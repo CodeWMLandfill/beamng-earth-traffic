@@ -599,11 +599,6 @@ local function strips(x, r, N)
   for k = 1, N do t[k] = x - r + (k - 0.5) * 2 * r / N end
   return t
 end
-local function nearestErr(xs, v)
-  local best
-  for _, c in ipairs(xs) do if not best or math.abs(c - v) < best then best = math.abs(c - v) end end
-  return best
-end
 -- one joint case: our 3 lanes over road r1 up to the node at J, r2 after it. south: we (and the edges) run south.
 local function jointCase(J, r1, r2, south, label, branch)
   local cw = ourCw(3)

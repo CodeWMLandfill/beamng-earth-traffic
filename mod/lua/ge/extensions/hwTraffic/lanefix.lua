@@ -378,7 +378,7 @@ local function findJoint(cw, m, P, Q, s0, s1)
   local sa, la = nodeS(cw, m, a, s0)
   local sb, lb = nodeS(cw, m, b, s0)
   if not (sa and sb) or sa == sb then return nil end
-  if sa > sb then a, b, sa, sb, la, lb = b, a, sb, sa, lb, la end
+  if sa > sb then a, b, sb, lb = b, a, sa, la end
   local cur, ahead, sAh, lAh = a, b, sb, lb
   local found
   for _ = 1, M.JOINT_HOPS do
@@ -503,12 +503,12 @@ function M.update(cw, sCentre, budget, zAt, dt)
               -- I-405 the closest-road probes found another edge of the game's road at every other re-measure and
               -- whole stretches flipped a game lane and back (lanes-i405, round 13 run)
               if smp.free and cands then
-                local keep, kb
+                local keep
                 for c = 1, #cands, 2 do
                   if abs(cands[c] - smp.free) <= M.STICK_M and (not keep or abs(cands[c] - smp.free) < abs(keep - smp.free))
-                  then keep, kb = cands[c], cands[c + 1] end
+                  then keep = cands[c] end
                 end
-                if keep and abs(a) >= abs(keep) - M.SWITCH_M then a, b = keep, kb end
+                if keep and abs(a) >= abs(keep) - M.SWITCH_M then a = keep end
               end
               if smp.free and abs(a - smp.free) > M.STICK_M then smp.prev = smp.free end
               smp.free, smp.cands, smp.t, smp.why, smp.edges = a, cands, now, nil, edges
