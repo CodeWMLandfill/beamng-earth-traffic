@@ -20,3 +20,12 @@
 - name: fixed-awaiting-release
   color: c2e0c6
   description: Fix merged to main; ships in the next release
+- name: in-game
+  color: 0e8a16
+  description: Sent from the in-game report window (private bundle on the stats server)
+- name: needs-repro
+  color: fbca04
+  description: Plausible, no evidence in the logs; for the nightly in-game tests at the reported spot
+- name: needs-info
+  color: d4c5f9
+  description: Too vague to act on
