@@ -8,6 +8,7 @@ local config = require('hwTraffic/config')
 local corridor = require('hwTraffic/corridor')
 local cars = require('hwTraffic/cars')
 local geo = require('hwTraffic/geo')
+local lanefix = require('hwTraffic/lanefix')
 
 local M = {}
 
@@ -753,7 +754,7 @@ function M.pose(ms, d, alpha)
   alpha = alpha or 1
   local s = d.sPrev + (d.s - d.sPrev) * alpha - d.len / 2
   local lat = d.latPrev + (d.lat - d.latPrev) * alpha
-  local x, y, z, dx, dy = geo.sample(ms.cw.line, s, lat)
+  local x, y, z, dx, dy = geo.sample(ms.cw.line, s, lat + lanefix.at(ms.cw, s))
   -- yaw from the lateral rate: d(lat)/ds
   local ds = d.s - d.sPrev
   if ds > 0.05 then

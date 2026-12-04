@@ -16,6 +16,7 @@ local ground = require('hwTraffic/ground')
 local match = require('hwTraffic/match')
 local paints = require('hwTraffic/paints')
 local navgap = require('hwTraffic/navgap')
+local lanefix = require('hwTraffic/lanefix')
 
 local M = {}
 
@@ -522,7 +523,7 @@ function M.finishBind(e)
     local sC = car.s - car.len / 2
     local lat = micro.laneLat(cw, math.max(0, car.lane), sC)
     if car.lane == -1 then lat = car.lat end
-    x, y, z, dx, dy = geo.sample(cw.line, sC, lat)
+    x, y, z, dx, dy = geo.sample(cw.line, sC, lat + lanefix.at(cw, sC))
     car.lat, car.latPrev, car.lcT = lat, lat, nil
   end
   -- road height from the profile, refined by a short ray (never a long ray that can land on an overpass)
@@ -535,7 +536,7 @@ function M.finishBind(e)
   if withTrailer then
     car.len = e.len
     local sT = car.s - e.tractorLen / 2
-    x, y, z, dx, dy = geo.sample(cw.line, sT, lat0)
+    x, y, z, dx, dy = geo.sample(cw.line, sT, lat0 + lanefix.at(cw, sT))
   end
   local zp = cw and ground.at(cw, car.s - car.len / 2)
   local g = zp and (ground.probe(x, y, zp, 1.5, 1.5) or zp) or world.groundZ(x, y, z + 2) or z
@@ -585,7 +586,7 @@ function M.finishBind(e)
       local fw, kp = e.fifth, e.trailer.kingpin
       if fw and kp then sR = car.s - e.tractorLen / 2 + fw.along - kp.along
       else M.askCouplers(e, veh, tr) end
-      local rx, ry, rz, rdx, rdy = geo.sample(cw.line, sR, lat0)
+      local rx, ry, rz, rdx, rdy = geo.sample(cw.line, sR, lat0 + lanefix.at(cw, sR))
       local zrp = ground.at(cw, sR)
       local zr = zrp and (ground.probe(rx, ry, zrp, 1.5, 1.5) or zrp) or world.groundZ(rx, ry, rz + 2) or rz
       local clr = M.clearOf(e.trailer, tr)
@@ -860,6 +861,7 @@ function M.updateBound(e, ms, by, steerNow)
   end
   local s, lat = geo.project(cw.line, c.x, c.y, car.s - car.len / 2, 120)
   if not s then return true end
+  lat = lat - lanefix.at(cw, s)
   local _, _, _, dx, dy = geo.sample(cw.line, s, 0)
   local vAlong = vel.x * dx + vel.y * dy
   micro.pin(ms, car, s + car.len / 2, lat, vAlong, 0)
@@ -953,7 +955,7 @@ function M.updateBound(e, ms, by, steerNow)
         return true
       end
       local laneLat = micro.laneLat(cw, math.max(0, car.lane or 0), s)
-      local x, y, _, tdx, tdy = geo.sample(cw.line, s, laneLat)
+      local x, y, _, tdx, tdy = geo.sample(cw.line, s, laneLat + lanefix.at(cw, s))
       local zp = ground.at(cw, s)
       local g = zp and (ground.probe(x, y, zp, 1.5, 1.5) or zp) or c.z
       local okT = pcall(M.teleVel, veh, vec3(x, y, g), vec3(tdx, tdy, 0):normalized(), car.v, M.clearOf(e, veh))

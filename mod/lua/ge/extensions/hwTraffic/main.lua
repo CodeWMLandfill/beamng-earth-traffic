@@ -28,6 +28,7 @@ local pausetab = require('hwTraffic/pausetab')
 local stream = require('hwTraffic/stream')
 local navgap = require('hwTraffic/navgap')
 local worldtraffic = require('hwTraffic/worldtraffic')
+local lanefix = require('hwTraffic/lanefix')
 
 local M = {}
 M.dependencies = { 'ui_imgui' }
@@ -66,7 +67,7 @@ end
 local function startModel(cor, W, wm)
   S.cor = cor
   ground.reset()
-  navgap.reset()
+  navgap.reset(); lanefix.reset()
   S.groundSeed = {}
   local hour = world.todHour()
   S.W = W or newModel(cor)
@@ -372,6 +373,7 @@ local function locatePlayer()
     local hint = (id == S.playerCw and S.player and S.player.s - S.player.len / 2) or nil
     local s, lat = geo.project(cw.line, c.x, c.y, hint, 300)
     if s then
+      lat = lat - lanefix.at(cw, s)
       local _, _, _, dx, dy = geo.sample(cw.line, s, 0)
       local along = math.abs(mx * dx + my * dy)
       local n = cw.cells.lanes[math.max(1, math.min(cw.cells.n, math.floor(s / cw.cells.len) + 1))]
@@ -514,7 +516,7 @@ local function stepGround(now)
   -- gaps in the game's road graph along each carriageway (navgap.lua): a few checks a frame round the player
   for _, id in ipairs(S.cor.order) do
     local s = env.centre[id]
-    if s then navgap.update(S.cor.cways[id], s, 3) end
+    if s then navgap.update(S.cor.cways[id], s, 3); lanefix.update(S.cor.cways[id], s, 2, ground.at) end
   end
   -- far heights for LOD 2 (ground.updateFar): a few rays a frame out to the LOD 2 range
   if now - (S.farT or -1) < 0.1 then return end
@@ -963,7 +965,7 @@ function M.onBeamNGEarthRebased(info)
   -- highway but not on it, I can't see any traffic"). It is checked again on the next calibration.
   if S.cor then corridorLoad.replace(S.cor) end
   ground.reset()
-  navgap.reset()
+  navgap.reset(); lanefix.reset()
   S.groundSeed = {}
   S.calibT = 0
   diag.event('rebase', { lat = info and info.lat, lon = info and info.lon, purpose = info and info.purpose })
