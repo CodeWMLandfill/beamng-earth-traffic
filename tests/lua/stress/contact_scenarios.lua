@@ -47,17 +47,18 @@ Sc.wrongway_shoulder = { player = shoulder(40, 1, -1) }
 Sc.wrongway_weave = { player = function(st, t, dt, G)
   st.v = 35; st.head = -1; st.s = st.s - 35 * dt
   local n = nLanes(G, st.s)
-  st.lat = laneLat(G, 0, st.s) + (laneLat(G, n - 1, st.s) - laneLat(G, 0, st.s)) * (0.5 + 0.5 * math.sin(t * 1.3)) end }
+  st.lat = approach(st.lat, laneLat(G, 0, st.s) + (laneLat(G, n - 1, st.s) - laneLat(G, 0, st.s)) * (0.5 + 0.5 * math.sin(t * 1.3)), 8, dt) end }
 -- weaving across every lane and both shoulders, faster than traffic
 Sc.weave = { player = function(st, t, dt, G)
   st.v = 40; st.head = 1; st.s = st.s + 40 * dt
   local l, r = edgeLat(G, st.s, -1, 1.0), edgeLat(G, st.s, 1, 1.0)
-  st.lat = (l + r) / 2 + (r - l) / 2 * math.sin(t * 2 * math.pi / 4) end }
+  -- (rate-limited: where the lane count changes the edges jump, and a jump is a teleport, not a weave)
+  st.lat = approach(st.lat, (l + r) / 2 + (r - l) / 2 * math.sin(t * 2 * math.pi / 4), 9, dt) end }
 -- (unrealistic: about 5 g sideways; kept as an upper bound)
 Sc.weave_fast = { player = function(st, t, dt, G)
   st.v = 55; st.head = 1; st.s = st.s + 55 * dt
   local l, r = edgeLat(G, st.s, -1, 0.5), edgeLat(G, st.s, 1, 0.5)
-  st.lat = (l + r) / 2 + (r - l) / 2 * math.sin(t * 2 * math.pi / 2.5) end }
+  st.lat = approach(st.lat, (l + r) / 2 + (r - l) / 2 * math.sin(t * 2 * math.pi / 2.5), 14, dt) end }
 -- on the shoulder, fast, with sudden swerves into the lanes (lateral 5-9 m/s, 0.4-1.5 s in, then back)
 local function swerver(v, side)
   return function(st, t, dt, G)
@@ -237,6 +238,7 @@ local function noProtection()
   local config = require('hwTraffic/config')
   config.v.giveWay_s = -1
   tiers.touchingHim = function() return false end
+  require('hwTraffic/contactguard').hits = function() return false end
 end
 Sc.control_noreal_weave = { player = Sc.weave.player, slots = 0, patch = noProtection }
 Sc.control_noreal_wrongway = { player = Sc.wrongway_lane.player, slots = 0, patch = noProtection }

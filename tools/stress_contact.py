@@ -98,6 +98,8 @@ def main():
             if r['failFrames'] > 0 and r['ev']:
                 for line in r['ev'].split('\n'):
                     print('       ' + line)
+                if '--hist' in sys.argv and r.get('hist'):
+                    print(r['hist'])
     for n, f in twins.items():
         r = f.result()
         ok = not r.get('err') and r['failFrames'] > 0

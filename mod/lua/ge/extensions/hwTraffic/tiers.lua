@@ -176,6 +176,9 @@ function M.touchingHim(c, ctx)
   local p = ctx.player
   local pc = p and p.car
   if not (pc and p.x and ctx.posOf) or c.tier == 'real' then return false end
+  -- the draw-side guard (contactguard.lua) hid it in the last 0.2 s: its drawn mesh met him (a mesh wider than the
+  -- model car, a curved path): touching, so it is bound to a soft body or gives way rather than staying invisible
+  if c.guardedAt and ctx.now and ctx.now - c.guardedAt < 0.2 then return true end
   local x, y, _, dx, dy = ctx.posOf(c, p.cw)
   if not x then return false end
   return M.overlap({ x = p.x, y = p.y, dx = p.dx, dy = p.dy, len = pc.len, width = pc.width or 1.9 },

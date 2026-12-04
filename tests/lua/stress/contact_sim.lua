@@ -144,6 +144,7 @@ function R.run(P)
     local tiers = require('hwTraffic/tiers')
     config.v.giveWay_s = -1
     tiers.touchingHim = function() return false end
+    require('hwTraffic/contactguard').hits = function() return false end
     P.slots = 0
   end
   if P.slots then config.v.realSlots = P.slots end
@@ -185,6 +186,8 @@ function R.run(P)
     capOver = 0, maxActive = 0, spawnInto = 0, vanishNear = 0, gaveWay = 0, doubled = 0, physTouch = 0, failNearPhys = 0,
     lod0Near = 0, lod1Near = 0, impostorNear = 0, impostorFail = 0 }
   local failObj, coverT, spawnSeen = {}, {}, {}
+  local hist = {}
+  res.hist = ''
   local snap, prevPB = nil, nil
   local lastPhysTouch = -math.huge
   local G = { E = E, main = main, micro = micro, geo = geo, rand = rand, config = config }
@@ -257,9 +260,12 @@ function R.run(P)
     for _, v in pairs(E.vehicles) do
       if v ~= E.player and v.active then phys[#phys + 1] = R.vehBox(v) end
     end
-    if snap and t >= warm then
+    -- a teleport: the frame drawn before it was posed for where he was; the mod gets one frame to see the jump (in
+    -- game nothing can react before that), so that stale frame is not judged (contact_probe tags it as afterJump)
+    local teleport = prevPB and ((pb.cx - prevPB.cx) ^ 2 + (pb.cy - prevPB.cy) ^ 2) > (60 * dt + 5) ^ 2
+    if teleport then res.jumps = (res.jumps or 0) + 1 end
+    if snap and t >= warm and not teleport then
       res.frames = res.frames + 1
-      local teleport = prevPB and ((pb.cx - prevPB.cx) ^ 2 + (pb.cy - prevPB.cy) ^ 2) > (60 * dt + 5) ^ 2
       local from = (prevPB and not teleport) and prevPB or pb
       local dist = math.sqrt((pb.cx - from.cx) ^ 2 + (pb.cy - from.cy) ^ 2)
       local K = math.max(1, math.min(40, math.ceil(dist / 0.4)))
@@ -294,7 +300,14 @@ function R.run(P)
               if not it.o then res.impostorFail = res.impostorFail + 1 end
               if not failObj[key] then
                 failObj[key] = true; res.failCars = res.failCars + 1
-                if #res.events < 8 then res.events[#res.events + 1] = it.why(t - warm, dep, b, pb) end
+                if #res.events < 8 then
+                  local w = it.why(t - warm, dep, b, pb)
+                  res.events[#res.events + 1] = w
+                  local cid = tonumber(w:match('car=(%d+)'))
+                  if cid and hist[cid] and #res.hist < 20000 then
+                    res.hist = res.hist .. 'car ' .. cid .. ':\n' .. table.concat(hist[cid], '\n') .. '\n'
+                  end
+                end
               end
             end
           end
@@ -304,6 +317,40 @@ function R.run(P)
     end
     prevPB = pb
     main.onUpdate(dt, dt, dt)
+    -- per-car history near him (for triage of a failure only; never part of the verdict)
+    if t >= warm - 1 and main.S.W and main.S.T and main.S.T.ctx then
+      local S3, tiers = main.S, require('hwTraffic/tiers')
+      local ctx = S3.T.ctx
+      for cwId, ms in pairs(S3.W.mic) do
+        for _, c in ipairs(ms.cars) do
+          if c ~= S3.player and ctx.posOf then
+            local x, y = ctx.posOf(c, cwId)
+            if x and (x - E.player.pos.x) ^ 2 + (y - E.player.pos.y) ^ 2 < 625 then
+              hist[c.id] = hist[c.id] or {}
+              local h = hist[c.id]
+              local okW, wr = pcall(tiers.worldReach, c, ctx, cwId, true)
+              local dr = ''
+              local nm = package.loaded['hwTraffic/nearmodels']
+              for _, L in ipairs(nm and nm.levels or {}) do
+                local it = L.byCar[c]
+                if it and it.x then dr = dr .. string.format(' L%d=(%.2f,%.2f)%s', L.level, it.x - E.player.pos.x, it.y - E.player.pos.y, it.hidden and 'H' or '') end
+              end
+              local pu = package.loaded['hwTraffic/puppets']
+              local it = pu and pu.byCar[c]
+              if it and it.x then dr = dr .. string.format(' P=(%.2f,%.2f)%s', it.x - E.player.pos.x, it.y - E.player.pos.y, it.hidden and 'H' or '') end
+              h[#h + 1] = string.format('  t=%.3f tier=%s lane=%s rel=(%.2f,%.2f) v=%.1f reach=%s gap=%s bub=%s prom=%s forced=%s gave=%s vid=%s nReal=%d touch=%s wr=%s yield=%s fail=%s pLat=%s drawn%s s=%.1f lat=%s',
+                t - warm, tostring(c.tier), tostring(c.lane), x - E.player.pos.x, y - E.player.pos.y, c.v or 0,
+                c.reachT and string.format('%.2f', c.reachT) or '-', c.gap and string.format('%.2f', c.gap) or '-',
+                tostring(c.bubble), tostring(c.promoting), tostring(c.promoteForced), tostring(c.gaveWay), tostring(c.vid),
+                S3.T.nReal or -1, tostring(tiers.touchingHim(c, ctx)), okW and string.format('%.2f', wr) or '?',
+                tostring(c.yieldTo ~= nil), tostring(c.lastBindFail), S3.player.lat and string.format('%.2f', S3.player.lat) or '-', dr, c.s, c.lat and string.format('%.2f', c.lat) or '-')
+              if #h > 45 then table.remove(h, 1) end
+            end
+          end
+        end
+      end
+    end
+    if P.trace and t - warm >= P.trace[2] and t - warm <= P.trace[3] then P.trace[4](t - warm, main.S, pb, E) end
     -- ---------------------------------------------------------------- what is drawn now (tested next frame)
     for i = #drawn, 1, -1 do drawn[i] = nil end
     if t >= warm then

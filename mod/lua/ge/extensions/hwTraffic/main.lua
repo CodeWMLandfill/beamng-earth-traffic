@@ -13,6 +13,7 @@ local cars = require('hwTraffic/cars')
 local tiers = require('hwTraffic/tiers')
 local real = require('hwTraffic/real')
 local puppets = require('hwTraffic/puppets')
+local guard = require('hwTraffic/contactguard')
 local nearmodels = require('hwTraffic/nearmodels')
 local nearbuild = require('hwTraffic/nearbuild')
 local fade = require('hwTraffic/fade')
@@ -753,6 +754,7 @@ local function stepPuppets(cam, dt)
     S.puppetSet, S.nearSet, S.lod1Set, S.farSet = set, near, lod1, far
   end
   local iso = config.t.isolate
+  if capture.running() then guard.clear() else guard.update(dt) end
   puppets.update((iso == 'none' or iso == 'puppets') and S.lod1Set or {}, poseOf, cam, S.night, S.frame, cwOf)
   nearmodels.update((iso == 'none' or iso == 'near') and S.nearSet or {}, poseOf, cam, S.night, S.frame, cwOf)
   nearmodels.updateFar((iso == 'none' or iso == 'puppets') and S.farSet or {}, poseOf, cam, S.night, S.frame, cwOf)
