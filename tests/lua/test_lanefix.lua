@@ -469,8 +469,37 @@ function S.small_correction_is_taken_at_once()
     roads[1].hidden, roads[2].hidden = true, false
     t = t + lanefix.REMEASURE_S + 0.1
     settle(cw, 500)
+    t = t + 2.1                                -- confirmed by a quick re-measure
+    settle(cw, 500)
     world.now = savedNow
-    T.near(drawnX(cw, 1, 500), 0.0, 0.05, 'refined at once')
+    T.near(drawnX(cw, 1, 500), 0.0, 0.05, 'refined within about 2 s')
+  end)
+end
+
+-- contrarian on the FLIP_M change: two edges 1 m apart offered in turn at every re-measure flipped the sample every 8 s
+-- (I-405 taper, -0.19 / -1.21): one change at most, no flip back and forth
+function S.two_edges_a_metre_apart_in_turn_change_it_once_at_most()
+  local cw = ourCw(3)
+  local roads = { { x = 0.2, r = 5.4, lanes = '+++', oneWay = true, north = true },
+                  { x = -0.8, r = 5.4, lanes = '+++', oneWay = true, north = true, hidden = true } }
+  withStubs(graph(roads), function()
+    local world = require('hwTraffic/world')
+    local savedNow, t = world.now, 1000
+    world.now = function() return t end
+    settle(cw, 500)
+    local last, changes = drawnX(cw, 1, 500), 0
+    for k = 1, 8 do
+      roads[1].hidden, roads[2].hidden = k % 2 == 1, k % 2 == 0
+      t = t + lanefix.REMEASURE_S + 0.1
+      settle(cw, 500)
+      t = t + 2.1
+      settle(cw, 500)
+      local x = drawnX(cw, 1, 500)
+      if math.abs(x - last) > 0.3 then changes = changes + 1 end
+      last = x
+    end
+    world.now = savedNow
+    T.ok(changes <= 1, 'changes ' .. changes)
   end)
 end
 

@@ -37,6 +37,7 @@ M.SWITCH_M = 1.5     -- ... unless the new pick is this much nearer our line (a 
                      -- Only ever to a pick nearer our line, so two edges cannot take turns (1.5, not 1.2: the I-405
                      -- taper offered 1.16 and -2.36, exactly 1.2 apart, round 14d review).
 M.FLIP_M = 1.5      -- a re-measure moving a sample's own pick less than this is a refinement, not another edge
+M.CONFIRM_S = 2.0   -- ... a smaller change is taken when a re-measure this much later agrees
 M.MISS_N = 2        -- ... and its own pick through this many re-measures that do not offer it at all (the probes found
                      -- another edge once: contrarian on the round 14b code #1); after that the game's road changed
 M.KEEP_M = 0.5       -- a re-measure moving a sample less than this keeps the old target
@@ -333,13 +334,21 @@ function M.update(cw, sCentre, budget, zAt, dt)
           if a and smp and smp.ok and smp.free and cands then
             local offered = false
             for c = 1, #cands, 2 do if abs(cands[c] - smp.free) <= M.STICK_M then offered = true end end
-            -- (a pick clearly nearer our line is taken at once: a first pick on another road that is gone once ours
-            -- streams in, contrarian on the round 14c code #1)
-            -- (and a change under a lane-sized FLIP_M is a refinement of the same edge, taken at once: lanes-ut-i80,
-            -- samples 0.8 m off for 24 s)
-            if offered or abs(a) < abs(smp.free) - M.SWITCH_M or abs(a - smp.free) < M.FLIP_M then smp.miss = nil
-            elseif (smp.miss or 0) < M.MISS_N then smp.miss, smp.t, missed = (smp.miss or 0) + 1, now, true
-            else smp.miss = nil end
+            -- a flip back to the pick this sample last left waits out MISS_N like a lane-sized jump (two edges a metre
+            -- apart offered in turn flipped it every 8 s: contrarian on the FLIP_M change)
+            local back = smp.prev and abs(a - smp.prev) <= M.STICK_M
+            if offered then smp.miss, smp.pend = nil, nil
+            elseif abs(a) < abs(smp.free) - M.SWITCH_M and not back then
+              -- a pick clearly nearer our line is taken at once: a first pick on another road that is gone once ours
+              -- streams in (contrarian on the round 14c code #1)
+              smp.miss, smp.pend = nil, nil
+            elseif abs(a - smp.free) < M.FLIP_M and not back then
+              -- a change under a lane-sized FLIP_M (a refinement of the same edge) is taken once a quick re-measure,
+              -- CONFIRM_S later, agrees (lanes-ut-i80: samples 0.8 m off for 24 s)
+              if smp.pend and abs(a - smp.pend) <= M.STICK_M then smp.miss, smp.pend = nil, nil
+              else smp.pend, smp.t, missed = a, now - M.REMEASURE_S + M.CONFIRM_S, true end
+            elseif (smp.miss or 0) < M.MISS_N then smp.miss, smp.pend, smp.t, missed = (smp.miss or 0) + 1, nil, now, true
+            else smp.miss, smp.pend = nil, nil end
           end
           if a and not missed then
             if smp and smp.ok then
@@ -354,6 +363,7 @@ function M.update(cw, sCentre, budget, zAt, dt)
                 end
                 if keep and abs(a) >= abs(keep) - M.SWITCH_M then a, b = keep, kb end
               end
+              if smp.free and abs(a - smp.free) > M.STICK_M then smp.prev = smp.free end
               smp.free, smp.cands, smp.t, smp.why = a, cands, now, nil
             else
               -- first measurement: start from what the neighbours show, so nothing jumps
@@ -363,7 +373,7 @@ function M.update(cw, sCentre, budget, zAt, dt)
             end
             measured[#measured + 1] = i
           elseif missed then
-            smp.why = nil                -- kept as it is (smp.miss counted above)
+            smp.why = nil                -- kept as it is (smp.miss / smp.pend set above)
           elseif not smp then
             g.k[i] = { ok = false, t = now, why = b }
           else
