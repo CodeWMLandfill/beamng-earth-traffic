@@ -1225,3 +1225,26 @@ SUITES['diag-i405-edges'] = {
         {'do': 'lua', 'code': _EDGES % ('A', 5150, 5400, 10), 'timeout': 60, 'save': 'edges_a'},
         {'do': 'autopilot', 'on': False}],
 }
+
+
+# Diagnostic (2026-12-04, ramp lanes): Earth's road graph at our ramp zones (tools/harness/ramp_probe.lua), on I-405
+# and I-80 SLC, sampled while driving past several ramps
+_RAMPS = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'ramp_probe.lua'), encoding='utf-8').read()
+
+
+def _ramp_drive(tag, n=6, every=20):
+    steps = [{'do': 'freeze', 'on': False}, {'do': 'autopilot', 'on': True, 'speed_kmh': 90, 'launch': True},
+             {'sleep': 5}]
+    for k in range(n):
+        steps += [{'do': 'lua', 'code': _RAMPS, 'timeout': 90, 'save': f'ramps_{tag}_{k}'}, {'sleep': every}]
+    return steps + [{'do': 'autopilot', 'on': False}]
+
+
+SUITES['diag-ramps-i405'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=12.5)) + [{'do': 'config', **_PLAYER}] + _WARM + _ramp_drive('i405'),
+}
+SUITES['diag-ramps-ut-i80'] = {
+    'earth': True,
+    'steps': earth_start(**I80_SLC) + [{'do': 'config', **_PLAYER}] + _WARM + _ramp_drive('i80'),
+}
