@@ -988,6 +988,12 @@ function M.updateBound(e, ms, by, steerNow)
     local target = math.max(0, math.min(v0, car.v + a * horizon))
     local t = now()
     local stuck = target > 0.5 and math.abs(vAlong) < 0.3 and t - (e.lastSpeedT or -1e9) > 2
+    -- 2026-12-04 drive: soft bodies looked ~14 km/h slower than the drawn cars. Every 5 s per car: the speed asked and
+    -- the speed driven, when the car should be cruising (no IDM braking)
+    if a > -0.2 and target > 12 and t - (e.speedLogT or -1e9) > 5 then
+      e.speedLogT = t
+      diag.event('realSpeed', { vid = e.vid, ask = target, v = vAlong, v0 = v0, model = car.v })
+    end
     if not e.lastSpeed or math.abs(target - e.lastSpeed) > 0.5 or stuck then
       veh:queueLuaCommand(string.format('ai.setSpeedMode("limit"); ai.setSpeed(%.2f)', target))
       e.lastSpeed, e.lastSpeedT = target, t
