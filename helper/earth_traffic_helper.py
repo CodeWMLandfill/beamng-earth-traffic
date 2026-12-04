@@ -37,7 +37,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 DEFAULT_PORT = 47821                  # (Earth Rally's helper is 47820)
 DEFAULT_SERVER = os.environ.get("EARTH_TRAFFIC_SERVER", "https://earth-rally-stats.station68.workers.dev")
 HTTP_TIMEOUT_S = 30
@@ -254,6 +254,14 @@ class Helper:
             f.write(r)
         return r
 
+    def tester(self):
+        """The maintainer's own PCs: a file named `tester` in the data folder (or EARTH_TRAFFIC_TESTER=1) marks
+        everything this helper sends as a test, which the stats page keeps apart from players. Read on every send,
+        so making or deleting the file needs no restart."""
+        if os.environ.get("EARTH_TRAFFIC_TESTER") == "1":
+            return True
+        return os.path.exists(os.path.join(self.data, "tester"))
+
     def queued(self):
         try:
             return sorted(n for n in os.listdir(self.qdir) if n.endswith(".json"))
@@ -283,6 +291,8 @@ class Helper:
         """(status, answer); status 0 when the server could not be reached."""
         if not self.server:
             return 0, {"error": "no server is set (--server)"}
+        if self.tester():
+            body = dict(body, test=True)
         data = json.dumps(body).encode("utf-8")
         req = urllib.request.Request(self.server + path, data=data, method="POST",
                                      headers={"content-type": "application/json",
@@ -441,7 +451,8 @@ class Helper:
     # ---- requests
 
     def hello(self, _req):
-        return {"ok": True, "version": VERSION, "server": self.server or None, "queued": len(self.queued())}
+        return {"ok": True, "version": VERSION, "server": self.server or None, "queued": len(self.queued()),
+                "tester": self.tester()}
 
     OPS = ("hello", "report", "stats")
 
@@ -515,8 +526,8 @@ def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     helper = Helper(a.server, a.data)
     srv = serve(helper, a.port)
-    log.info("Earth Traffic helper %s on 127.0.0.1:%d, server %s, %d queued", VERSION, a.port,
-             helper.server or "(none)", len(helper.queued()))
+    log.info("Earth Traffic helper %s on 127.0.0.1:%d, server %s, %d queued%s", VERSION, a.port,
+             helper.server or "(none)", len(helper.queued()), ", TESTER (sends are marked as tests)" if helper.tester() else "")
     if helper.queued():
         threading.Thread(target=helper.flush_queue, daemon=True).start()
     try:
