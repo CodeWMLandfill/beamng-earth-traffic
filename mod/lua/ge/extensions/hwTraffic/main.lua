@@ -633,6 +633,8 @@ real.onBound = function(car, e)
   S.puppetSet[car], S.nearSet[car], S.lod1Set[car], S.farSet[car] = nil, nil, nil, nil
   diag.event('tier', { car = car.id, to = 'real', reach = car.reachT, s = car.s })
 end
+-- never while the player touches it or is about to (tiers.handBackOk)
+real.canHandBack = function(car) return tiers.handBackOk(S.T, car) end
 -- a swapped-in car that kept slewing off the road (real.lua swap yaw guard): back to a puppet in its lane
 real.onSwapFailed = function(car, _, why)
   if car.vid then fade.vehicleDone(car.vid) end

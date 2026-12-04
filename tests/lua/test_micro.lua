@@ -267,4 +267,23 @@ function S.heading_has_no_step_at_a_model_step()
   T.ok(math.abs(a1 - a0) < 0.005, string.format('heading at the step boundary: %.4f then %.4f rad', a1, a0))
 end
 
+-- Contrarian on the round 2 code #6: kPrev was kept across a stop and a teleport (sPrev = s): moving again the heading
+-- blended from a lateral rate it had long before
+function S.heading_forgets_the_rate_after_a_stop()
+  local geo = require('hwTraffic/geo')
+  local pts = {}
+  for y = 0, 2000, 50 do pts[#pts + 1] = { 0, y, 0 } end
+  local cw = { id = 'NB', line = geo.polyline(pts), cells = { n = 40, len = 50, lanes = {} }, ramps = {} }
+  for i = 1, 40 do cw.cells.lanes[i] = 3 end
+  local ms = { cw = cw }
+  local d = { s = 504, sPrev = 500, lat = 1.0, latPrev = 0, len = 4.6 }   -- swerving hard
+  micro.advance(d)
+  -- it stops (several steps without moving), then drives straight on
+  for _ = 1, 3 do micro.advance(d) end
+  micro.advance(d)
+  d.s = d.sPrev + 4
+  local _, _, _, dx, dy = micro.pose(ms, d, 0)
+  T.ok(math.abs(math.atan2(dx, dy)) < 0.01, 'straight on after the stop, heading ' .. math.atan2(dx, dy))
+end
+
 return S

@@ -231,23 +231,25 @@ local function axis(q, w, H, extra, acc)
   end
   local d = abs(q) - H
   local toward = (q > 0 and -w or w) + extra
-  -- nearly at rest to each other (within 2 m/s): he can pull away toward it (or brake back onto it) at acc
-  if acc > 0 and toward > -2 and toward < 2 then
+  -- he can also speed up toward it (or brake back onto it) at acc: the entry is continuous in the closing speed
+  -- (contrarian on the round 2 code #3: a band at +-2 m/s jumped from 0.9 to 1.5 s, right at mustReach_s)
+  if acc > 0 and toward > -2 then
     local u = max(0, toward)
-    return (-u + sqrt(u * u + 2 * acc * d)) / acc, huge
+    local t = (-u + sqrt(u * u + 2 * acc * d)) / acc
+    return t, toward >= 2 and (abs(q) + H) / toward or huge
   end
   if toward <= 1e-3 then return huge, huge end
   if extra > 0 then return d / toward, huge end
   return d / toward, (abs(q) + H) / toward
 end
 
-function M.worldReach(c, ctx, cwId)
+function M.worldReach(c, ctx, cwId, noSteer)
   local p = ctx.player
   if not (p and p.x and ctx.posOf) then return huge end
   cwId = cwId or c.cwId
   local now = ctx.now
   local wc = c.wrC
-  if now and wc and wc.now == now and wc.cw == cwId then return wc.r end
+  if not noSteer and now and wc and wc.now == now and wc.cw == cwId then return wc.r end
   local v = config.v
   local x, y, _, dx, dy = ctx.posOf(c, cwId)
   local r = huge
@@ -265,8 +267,12 @@ function M.worldReach(c, ctx, cwId)
     local cx, cy = 1, 0
     if cn > 1e-6 then cx, cy = dx / cn, dy / cn end
     -- the car's velocity: along its heading, plus its lane-change rate (micro lat is m right of travel)
+    -- (a soft body is pinned every frame: its rate over the real time between pins, contrarian on the round 2 code #7)
     local vl = 0
-    if c.lat and c.latPrev then vl = max(-3, min(3, (c.lat - c.latPrev) * (v.microHz or 5))) end
+    if c.lat and c.latPrev then
+      local dtl = c.pinned and c.latDt and c.latDt > 1e-3 and c.latDt or 1 / (v.microHz or 5)
+      vl = max(-6, min(6, (c.lat - c.latPrev) / dtl))
+    end
     local cvx, cvy = cx * (c.v or 0) + cy * vl, cy * (c.v or 0) - cx * vl
     local rx, ry = x - p.x, y - p.y
     local qa, qb = rx * ux + ry * uy, rx * nx + ry * ny
@@ -278,19 +284,32 @@ function M.worldReach(c, ctx, cwId)
     local cl, cw = c.len or 4.6, c.width or 1.9
     local HA = plen / 2 + cl / 2 * ca + cw / 2 * sa + v.contactPad_m
     local HB = pw / 2 + cl / 2 * sa + cw / 2 * ca + v.contactPadSide_m
-    local ea, xa = axis(qa, wa, HA, 0, v.pullAway_ms2)
-    local eb, xb = axis(qb, wb, HB, v.steerMargin_ms, 0)
+    -- behind him, "pulling away" toward it would be reversing: only when he is moving (braking back onto it)
+    local pv2 = (p.wvx or 0) ^ 2 + (p.wvy or 0) ^ 2
+    local ea, xa = axis(qa, wa, HA, 0, (qa >= 0 or pv2 > 1) and v.pullAway_ms2 or 0)
+    local eb, xb = axis(qb, wb, HB, noSteer and 0 or v.steerMargin_ms, 0)
     local e = max(ea, eb)
     if e < huge and e <= min(xa, xb) then r = e end
   end
+  if noSteer then return r end
   c.wrC = c.wrC or {}
   c.wrC.now, c.wrC.cw, c.wrC.r = now, cwId, r
   return r
 end
 
+-- May soft body c be handed back to the model for a fault of its own (stalled, slewed off the road)? Not while the
+-- player touches it or is about to (contact-noon 2026-12-04: a stalled soft body against the stopped player went back
+-- and came in again 0.08 s later, 6 frames of a model inside him). Uses the last update's context.
+function M.handBackOk(T, c)
+  local ctx = T.ctx
+  if not ctx then return true end
+  return M.worldReach(c, ctx, c.cwId, true) > config.v.giveWayClear_s
+end
+
 function M.update(T, ctx)
   local v, tg = config.v, config.t
   local now = ctx.now
+  T.ctx = ctx
   T.promote, T.demote = {}, {}
   local p = ctx.player
   local pc = p and p.car
@@ -300,7 +319,9 @@ function M.update(T, ctx)
   -- cars that gave way (hidden, see below) come back once the player is clear of them, or they are real / gone
   for _, ms in pairs(ctx.lists or {}) do
     for _, c in ipairs(ms.cars or {}) do
-      if c.gaveWay and (c.tier == 'real' or c.removed or not p or M.worldReach(c, ctx, c.cwId) > v.giveWayClear_s) then
+      -- (without the steering margin: a car pacing him in the next lane is not about to be driven through, contrarian
+      -- on the round 2 code #2)
+      if c.gaveWay and (c.tier == 'real' or c.removed or not p or M.worldReach(c, ctx, c.cwId, true) > v.giveWayClear_s) then
         c.gaveWay = nil
         c.gaveWayEnded = now
       end
@@ -606,7 +627,10 @@ function M.update(T, ctx)
       -- Last resort (round 2): the cap and the priorities left this must car no slot (or its bind keeps failing) and
       -- the player is about to drive through it (model cars have no collision): it gives way, hidden at once (no
       -- fade inside him), until he is clear of it. Counted and logged: a give-way is a visible blink, not a pass
-      if must and not promotedNow and not c.gaveWay and (wr < v.giveWay_s or overlapForced[c]) then
+      -- (also when it was promoted again right after a failed bind: its spot overlaps him and the bind fails every
+      -- time, contrarian on the round 2 code #1)
+      local failing = c.bindFailAt and now - c.bindFailAt < 1.0
+      if must and (not promotedNow or failing) and not c.gaveWay and (wr < v.giveWay_s or overlapForced[c]) then
         c.gaveWay, c.gaveWayAt = true, now
         st.gaveWay = (st.gaveWay or 0) + 1
         diag.event('giveWay', { car = c.id, cw = c.cwId, reach = wr, nReal = T.nReal, slot = slot or nil,
@@ -643,6 +667,7 @@ end
 M.RETRY_BLOCKED_S = 0.3
 function M.onPromoteFailed(T, c, why, now)
   c.promoting = nil
+  c.bindFailAt = now
   if why and tostring(why):find('blocked', 1, true) and now then c.retryAt = now + M.RETRY_BLOCKED_S end
 end
 function M.onDemoted(T, c, now)

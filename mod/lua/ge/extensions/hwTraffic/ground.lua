@@ -308,12 +308,12 @@ M.limit = limit
 -- owner 2026-12-04; jitter-i405 trace on 0.9.3)
 function M.carZ(cw, car, x, y, zLine, refresh, now, sc)
   now = now or world.now()
-  return limit(car, M.rawCarZ(cw, car, x, y, zLine, refresh, sc), now)
+  return limit(car, M.rawCarZ(cw, car, x, y, zLine, refresh, sc, now), now)
 end
 
-M.ZR_EASE = 0.01      -- m per frame the drawn correction moves toward the measured one
+M.ZR_RATE = 0.5       -- m/s the drawn correction moves toward the measured one
 
-function M.rawCarZ(cw, car, x, y, zLine, refresh, sc)
+function M.rawCarZ(cw, car, x, y, zLine, refresh, sc, now)
   sc = sc or car.s - (car.len or 4.6) / 2
   local zp = cw and M.at(cw, sc)
   if not zp then
@@ -332,12 +332,16 @@ function M.rawCarZ(cw, car, x, y, zLine, refresh, sc)
       car.zr = car.zr or car.zrT
     end
   end
-  -- the drawn correction eases toward the measured one every frame (contrarian review 2 #10: it moved in one step
-  -- of up to 0.2 m at each refresh, a bob on the near models)
+  -- the drawn correction eases toward the measured one at ZR_RATE (contrarian review 2 #10: it moved in one step of
+  -- up to 0.2 m at each refresh, a bob on the near models), by the time since the last ease: the same at any frame
+  -- rate and however often a car is drawn in a frame (contrarian on the round 2 code #5)
+  now = now or world.now()
   local tgt = car.zrT or car.zr
-  if tgt ~= car.zr then
-    local dz = tgt - car.zr
-    car.zr = math.abs(dz) <= M.ZR_EASE and tgt or car.zr + (dz > 0 and M.ZR_EASE or -M.ZR_EASE)
+  local dt = car.zrEaseT and max(0, min(0.1, now - car.zrEaseT)) or 0
+  car.zrEaseT = now
+  if tgt ~= car.zr and dt > 0 then
+    local dz, step = tgt - car.zr, M.ZR_RATE * dt
+    car.zr = math.abs(dz) <= step and tgt or car.zr + (dz > 0 and step or -step)
   end
   return zp + car.zr
 end

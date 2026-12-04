@@ -374,7 +374,7 @@ local function tryInsert(ms, lane, s, vIns, bunched, by, car)
     local gap = s - d.len - foll.s
     if gap < foll.s0 + foll.v * foll.T * 0.6 then return nil end
   end
-  d.s, d.sPrev, d.lane, d.v = s, s, lane, max(0, vIns)
+  d.s, d.sPrev, d.lane, d.v = s, s, lane, max(0, vIns); d.kPrev = nil
   d.lat = M.laneLat(ms.cw, lane, s)
   d.latPrev = d.lat
   d.born = ms.t
@@ -689,7 +689,7 @@ function M.separate(ms)
           if o.pinned then break end
           if o.s - o.len < front + 1 and o.s > back - 1 then
             if o.s - o.len / 2 >= d.s - d.len / 2 then o.s = front + o.len + 1.5 else o.s = back - 1.5 end
-            o.sPrev = o.s; n = n + 1
+            o.sPrev, o.kPrev = o.s, nil; n = n + 1
           else break end
         end
         for j = i + 1, #arr do                          -- neighbours ahead
@@ -697,7 +697,7 @@ function M.separate(ms)
           if o.pinned then break end
           if o.s - o.len < front + 1 and o.s > back - 1 then
             if o.s - o.len / 2 >= d.s - d.len / 2 then o.s = front + o.len + 1.5 else o.s = back - 1.5 end
-            o.sPrev = o.s; n = n + 1
+            o.sPrev, o.kPrev = o.s, nil; n = n + 1
           else break end
         end
       end
@@ -713,6 +713,11 @@ function M.pin(ms, d, s, lat, vAlong, acc)
   -- lookups ("table index is NaN"). Keep the last good values instead.
   if s ~= s or lat ~= lat or vAlong ~= vAlong or math.abs(vAlong) > 200 then return end
   d.sPrev, d.latPrev = d.s, d.lat
+  -- the real time between pins (tiers.worldReach: a soft body's lateral rate)
+  local w = package.loaded['hwTraffic/world']
+  local t = w and w.now and w.now()
+  if t and d.pinT and t > d.pinT then d.latDt = t - d.pinT end
+  d.pinT = t
   d.s, d.lat, d.v, d.acc = s, lat, max(0, vAlong), acc or 0
   -- nearest lane from the lateral offset
   local n = lanesAt(ms.cw, s)
@@ -754,7 +759,8 @@ end
 -- (pose blends from it, so the heading has no step every 0.2 s: contrarian review 2, 2026-12-04)
 function M.advance(d)
   local ds = d.s - d.sPrev
-  if ds > 0.05 then d.kPrev = (d.lat - d.latPrev) / ds end
+  -- (standing still: no lateral rate to carry on, contrarian on the round 2 code #6)
+  d.kPrev = ds > 0.05 and (d.lat - d.latPrev) / ds or 0
   d.sPrev, d.latPrev = d.s, d.lat
 end
 
@@ -798,7 +804,7 @@ function M.spawnSlow(ms, lane, s, speedKmh)
   local lead, foll = neigh(by[lane], s, nil)
   if lead and lead.s - lead.len - s < 4 then s = lead.s - lead.len - 4 end
   if foll and s - d.len - foll.s < 4 then s = foll.s + d.len + 4 end
-  d.s, d.sPrev, d.lane, d.v = s, s, lane, d.slowV
+  d.s, d.sPrev, d.lane, d.v = s, s, lane, d.slowV; d.kPrev = nil
   d.lat = M.laneLat(ms.cw, lane, s); d.latPrev = d.lat
   d.cwId = ms.cw.id
   ms.cars[#ms.cars + 1] = d

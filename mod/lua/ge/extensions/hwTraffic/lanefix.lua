@@ -40,7 +40,7 @@ local floor, abs, sqrt, max, min = math.floor, math.abs, math.sqrt, math.max, ma
 
 function M.reset() M.state = {} end
 
-local sampleAB, mapG
+local sampleAB, mapG, choose
 
 -- A streamed reload replaces cw.line (stream.lua): the samples move to the new line where it runs over the old one,
 -- so drawn cars do not all jump back to the pack's lanes at once (contrarian review 2026-12-04). Every new grid point
@@ -160,11 +160,9 @@ local function edgeOf(m, n1, n2)
   return e.inPos or nin.pos, e.outPos or nout.pos, e.inRadius or nin.radius, e.outRadius or nout.radius, e.lanes, e.oneWay
 end
 
--- the map (a, b) at s, or false. ref: the shift the sample had (a re-measure) or its known neighbours show (a new
--- sample): the candidate (edge of the three probes, lane alignment) nearest it is taken, so a road of our direction
--- beside ours (a collector, a ramp) or an alignment that fits marginally better never moves a few samples a lane over
--- (contrarian review 2 #5). Without ref: the smallest shift, the median-side alignment preferred.
-local function measure(cw, s, zAt, ref)
+-- the map (a, b) at s, or false: the smallest shift (the median-side alignment preferred), and every candidate (edge of
+-- the three probes x lane alignment, a1, b1, a2, b2, ...) for the choice below
+local function measure(cw, s, zAt)
   local mp = rawget(_G, 'map')
   if not (mp and mp.findClosestRoad and mp.getMap) then return false end
   local okm, m = pcall(mp.getMap)
@@ -176,6 +174,7 @@ local function measure(cw, s, zAt, ref)
   end
   local n, w = ours(cw, s)
   local best, bestB, why
+  local cands = {}
   -- the closest edge to our centre, our rightmost and our leftmost lane: one of them is ours even where our line is a
   -- lane off and the other carriageway or a ramp lies nearer to it
   for _, k in ipairs({ 0, (n - 1) / 2, -(n - 1) / 2 }) do
@@ -194,19 +193,56 @@ local function measure(cw, s, zAt, ref)
       if pa and pb and not level then why = 'level' end
       if pa and pb and level then
         local a, b, all = M.fromEdge(x, y, dx, dy, n, w, pa, pb, ra, rb, lanes, oneWay)
-        if a and ref then
-          for _, ak in ipairs(all) do
-            if not best or abs(ak - ref) < abs(best - ref) then best, bestB = ak, b end
-          end
-        elseif a and (not best or abs(a) < abs(best)) then best, bestB = a, b
-        elseif not a then why = b end
+        if a then
+          for _, ak in ipairs(all) do cands[#cands + 1] = ak; cands[#cands + 1] = b end
+          if not best or abs(a) < abs(best) then best, bestB = a, b end
+        else why = b end
       end
     end
   end
-  if best then M.stats.used = M.stats.used + 1; return best, bestB end
+  if best then M.stats.used = M.stats.used + 1; return best, bestB, cands end
   if why == 'wrong way' then M.stats.wrongWay = M.stats.wrongWay + 1
   elseif why == 'far' then M.stats.far = M.stats.far + 1 else M.stats.none = M.stats.none + 1 end
   return false, why or 'no road'
+end
+
+-- Which candidate each sample takes (contrarian reviews 2 #5 and on the round 2 code #4): the one nearest the value most
+-- of the samples within +-VOTE agree on (each sample's smallest shift, within VOTE_M of each other). A road of our
+-- direction beside ours for a few samples (a collector, a ramp) is outvoted by the road on both sides of it, and one
+-- wrong first pick where our own road is missing from the graph does not spread along the road (a pick from the
+-- neighbours alone did). Small changes are noise: a sample keeps its target unless the choice moves over KEEP_M.
+M.VOTE, M.VOTE_M = 8, 1.0
+local function majority(g, i)
+  local vals = {}
+  for j = i - M.VOTE, i + M.VOTE do
+    local q = g.k[j]
+    if q and q.ok and q.free then vals[#vals + 1] = q.free end
+  end
+  local own = g.k[i].free
+  local bestV, bestN
+  for _, f in ipairs(vals) do
+    local c = 0
+    for _, h in ipairs(vals) do if abs(h - f) <= M.VOTE_M then c = c + 1 end end
+    if not bestN or c > bestN or (c == bestN and abs(f - own) < abs(bestV - own)) then bestV, bestN = f, c end
+  end
+  return bestV or own
+end
+
+function choose(g, measured)
+  local lo, hi
+  for _, i in ipairs(measured) do lo, hi = min(lo or i, i - M.VOTE), max(hi or i, i + M.VOTE) end
+  for i = lo, hi do
+    local smp = g.k[i]
+    if smp and smp.ok and smp.cands then
+      local m = majority(g, i)
+      local a, b
+      for c = 1, #smp.cands, 2 do
+        local ak = smp.cands[c]
+        if not a or abs(ak - m) < abs(a - m) then a, b = ak, smp.cands[c + 1] end
+      end
+      if a and (abs(a - smp.ta) > M.KEEP_M or abs(b - smp.tb) > 0.05) then smp.ta, smp.tb = a, b end
+    end
+  end
 end
 
 -- measure up to `budget` samples nearest sCentre first (new ones, then unknown ones due a retry), and ease every
@@ -221,6 +257,7 @@ function M.update(cw, sCentre, budget, zAt, dt)
   local used = 0
   local K = floor(M.RANGE_M / M.STEP)
   local stepA = M.EASE_MS * dt
+  local measured = {}
   for k = 0, K do
     for j = 1, (k == 0 and 1 or 2) do
       local i = (k == 0 and i0) or (j == 1 and i0 + k or i0 - k)
@@ -229,27 +266,17 @@ function M.update(cw, sCentre, budget, zAt, dt)
         if (not smp or now - smp.t >= (smp.ok and M.REMEASURE_S or M.RETRY_S)) and used < budget then
           used = used + 1
           M.stats.checks = M.stats.checks + 1
-          local ref = smp and smp.ok and smp.ta
-          if not ref then
-            for d = 1, 2 do
-              local p, q = g.k[i - d], g.k[i + d]
-              local hit = (p and p.ok and p) or (q and q.ok and q)
-              if hit then ref = hit.ta; break end
-            end
-          end
-          local a, b = measure(cw, i * M.STEP, zAt, ref)
+          local a, b, cands = measure(cw, i * M.STEP, zAt)
           if a then
-            if smp then smp.why = nil end
             if smp and smp.ok then
-              -- small changes are noise (another of the three probes' edges): keep the target
-              if abs(a - smp.ta) > M.KEEP_M or abs(b - smp.tb) > 0.05 then smp.ta, smp.tb = a, b end
-              smp.t = now
+              smp.free, smp.cands, smp.t, smp.why = a, cands, now, nil
             else
               -- first measurement: start from what the neighbours show, so nothing jumps
               local na, nb = M.mapAB(cw, i * M.STEP)
-              smp = { a = na, b = nb, ta = a, tb = b, ok = true, t = now }
+              smp = { a = na, b = nb, ta = a, tb = b, ok = true, t = now, free = a, cands = cands }
               g.k[i] = smp
             end
+            measured[#measured + 1] = i
           elseif not smp then
             g.k[i] = { ok = false, t = now, why = b }
           else
@@ -265,6 +292,7 @@ function M.update(cw, sCentre, budget, zAt, dt)
       end
     end
   end
+  if #measured > 0 then choose(g, measured) end
   return used
 end
 

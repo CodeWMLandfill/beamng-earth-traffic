@@ -128,7 +128,7 @@ local function pin(W, vid, veh, cwId, s, lat, vAlong)
     -- tier 'player': never drawn, never promoted, followed and yielded to like the player
     local car = cars.newPinned('player', world.vehLength(veh))
     car.guest = vid
-    car.s, car.sPrev, car.lat, car.latPrev = s + car.len / 2, s + car.len / 2, lat, lat
+    car.s, car.sPrev, car.lat, car.latPrev = s + car.len / 2, s + car.len / 2, lat, lat; car.kPrev = nil
     g = { car = car, cwId = cwId, ms = ms }
     M.guests[vid] = g
     micro.addPinned(ms, car)

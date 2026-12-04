@@ -252,4 +252,76 @@ function S.give_way_when_no_slot_can_be_freed()
   restore()
 end
 
+-- Contrarian on the round 2 code #1: a must car inside the player with a free slot was promoted every frame, its bind
+-- failed ("blocked by player") and it was promoted again: never hidden, drawn inside him. After a failed bind a car
+-- about to be driven through gives way.
+function S.give_way_after_a_failed_bind()
+  local W, Tt, player, real, x, now, restore = setup(20)
+  local ms = W.mic.test
+  for k, c in ipairs(real) do place(ms, c, 1800 - k * 10, 1, 20) end
+  place(ms, x, 2006, 1, 0)                     -- right on his bumper, stopped: about to be driven through
+  frame(Tt, W, player, 2000, 20, now, 1, 6)
+  T.ok(x.promoting, 'promoted into the free slot')
+  tiers.onPromoteFailed(Tt, x, 'blocked', now + 0.02)
+  x.lastBindFail = 'blocked by player'
+  frame(Tt, W, player, 2000.4, 20, now + 0.02, 1, 6)
+  T.ok(x.gaveWay, 'its bind failed with him on top of it: it gives way')
+  restore()
+end
+
+-- #2: a car that gave way and then runs beside him in the next lane came back only past 1.0 s of reach, and the
+-- steering margin keeps a next-lane car at ~0.9 s: hidden for good. Clearing ignores the steering margin.
+function S.gave_way_car_beside_him_comes_back()
+  local W, Tt, player, real, x, now, restore = setup(20)
+  local ms = W.mic.test
+  for k, c in ipairs(real) do place(ms, c, 1800 - k * 10, 1, 20) end
+  place(ms, x, 2000, 0, 20)                    -- beside him in the next lane, same speed
+  x.gaveWay, x.gaveWayAt = true, now - 1
+  frame(Tt, W, player, 2000, 20, now, 0, 5)
+  T.ok(not x.gaveWay, 'beside him in the next lane, not closing: shown again')
+  restore()
+end
+
+-- #3: the pull-away term jumped at +-2 m/s closing (0.9 s inside, 1.5 s outside), right at mustReach_s: must flipped
+-- frame to frame. Continuous now; and a car stopped behind a stopped player is not reached by "pulling away".
+function S.world_reach_is_continuous_in_closing_speed()
+  local c = { len = 4.6, width = 1.9 }
+  local prev
+  for k = 0, 60 do
+    local vRel = -1 + k * 0.05                  -- closing speed -1 .. 2 m/s across the old band edge
+    c.v = 0
+    local r = tiers.worldReach(c, wctx(0, 0, vRel, 0, { x = 4.6 + 0.5 + 3, y = 0 }))
+    if prev and r < 1e6 and prev < 1e6 then
+      T.ok(math.abs(r - prev) < 0.1, string.format('no jump at %.2f m/s: %.2f -> %.2f', vRel, prev, r))
+    end
+    prev = r
+  end
+  c.v = 0
+  local rb = tiers.worldReach(c, wctx(0, 0, 0, 0, { x = -(4.6 + 0.5 + 3), y = 0 }))
+  T.ok(rb > 5, 'a car stopped 3 m behind a stopped player is not about to be hit: ' .. tostring(rb))
+end
+
+-- #7: a soft body's lateral rate came from one frame's change x microHz (pinned every frame): a car swerving at
+-- 3 m/s read as 0.25 m/s at 60 fps
+function S.soft_body_lateral_rate_uses_real_time()
+  local c = { len = 4.6, width = 1.9, v = 20, pinned = true, lat = 0.05, latPrev = 0, latDt = 1 / 60 }   -- moving right, toward him
+  local r = tiers.worldReach(c, wctx(0, -3.65, 20, 0, { x = 0, y = 0 }))
+  -- it is 3.65 m to his left closing at 3 m/s + steering 1.5: (3.65 - 2.2) / 4.5 = 0.32 s
+  T.ok(r < 0.5, 'a soft body swerving toward him at 3 m/s: ' .. tostring(r))
+end
+
+-- contact-noon round 2 (2026-12-04): a soft body stopped against the stopped player was handed back to the model for
+-- "stalled" and swapped in again 0.08 s later: 6 frames of a model inside him. A soft body he touches or is about to
+-- is never handed back (stall, swap yaw); it waits.
+function S.no_hand_back_while_touching()
+  local W, Tt, player, real, _, now, restore = setup(0)
+  local ms = W.mic.test
+  place(ms, real[2], 2004.8, 1, 0)                -- against his front bumper
+  place(ms, real[3], 2200, 1, 0)                  -- far ahead
+  frame(Tt, W, player, 2000, 0, now, 0, 5)
+  T.ok(not tiers.handBackOk(Tt, real[2]), 'touching him: not handed back')
+  T.ok(tiers.handBackOk(Tt, real[3]), 'far away: handed back')
+  restore()
+end
+
 return S

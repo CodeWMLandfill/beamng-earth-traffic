@@ -1011,7 +1011,7 @@ function M.updateBound(e, ms, by, steerNow)
         now() - ck.t0, ck.rescues)
       diag.event('swapYaw', { vid = e.vid, deg = roadErr, t = now() - ck.t0, s = s, lat = lat, v = car.v,
         rescue = ck.rescues })
-      if ck.rescues > config.v.swapYawRetries then
+      if ck.rescues > config.v.swapYawRetries and not (M.canHandBack and not M.canHandBack(car)) then
         e.check = nil
         if M.onSwapFailed then M.onSwapFailed(car, e) end
         return true
@@ -1099,7 +1099,8 @@ function M.updateBound(e, ms, by, steerNow)
         e.stallReplanned = true
         e.routeKey = nil
         M.route(e, cw, true)
-      elseif t - e.stallSince > M.STALL_GIVEUP_S and M.onSwapFailed then
+      elseif t - e.stallSince > M.STALL_GIVEUP_S and M.onSwapFailed
+        and not (M.canHandBack and not M.canHandBack(car)) then
         M.stats.stalls = (M.stats.stalls or 0) + 1
         diag.log('W', 'real', 'car %d stood %.0f s with %.1f m/s asked: handed back to the model', e.vid,
           t - e.stallSince, target)

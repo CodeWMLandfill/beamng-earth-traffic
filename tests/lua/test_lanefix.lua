@@ -194,11 +194,11 @@ function S.a_road_beside_ours_does_not_pull_a_few_samples_over()
   end)
 end
 
--- ... and a re-measure does not flip a known sample to another road that streams in beside ours
+-- ... and a re-measure does not flip known samples to a short road (a ramp) that streams in beside ours
 function S.remeasure_keeps_the_road_it_had()
   local cw = ourCw(3)
   local roads = { { x = 3.0, r = 5.4, lanes = '+++', oneWay = true, north = true },
-                  { x = -0.8, r = 5.4, lanes = '+++', oneWay = true, north = true, hidden = true } }
+                  { x = -0.8, r = 5.4, lanes = '+++', oneWay = true, north = true, hidden = true, y0 = 440, y1 = 560 } }
   withStubs(graph(roads), function()
     local world = require('hwTraffic/world')
     local savedNow, t = world.now, 1000
@@ -245,6 +245,22 @@ function S.gap_between_known_samples_is_interpolated()
     prev = a
   end
   lanefix.reset()
+end
+
+-- Contrarian on the round 2 code #4: the nearest-to-neighbour pick had no bound, so one wrong first pick spread along
+-- the road for good. A candidate far from the plain best (the smallest shift) is not taken for continuity alone, and
+-- a re-measure now and then looks without the reference.
+function S.wrong_first_pick_does_not_spread()
+  local cw = ourCw(3)
+  -- at y 450..550 only a parallel road 3 m to the left is found (a gap in our own edges); ours is centred at 0.4
+  local roads = { { x = 0.4, r = 5.4, lanes = '+++', oneWay = true, north = true, y0 = 560 },
+                  { x = 0.4, r = 5.4, lanes = '+++', oneWay = true, north = true, y1 = 440 },
+                  { x = -3.4, r = 5.4, lanes = '+++', oneWay = true, north = true } }
+  withStubs(graph(roads), function()
+    settle(cw, 500)
+    T.near(drawnX(cw, 1, 700), 0.4, 0.05, 'beyond the gap: on our own road')
+    T.near(drawnX(cw, 1, 300), 0.4, 0.05, 'and before it')
+  end)
 end
 
 return S
