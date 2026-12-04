@@ -121,9 +121,9 @@ M.v = {
   nearCap = 20,                   -- set by the preset
   nearRange_m = 160,              -- in view; scaled by offscreenWeight / opposingWeight like the puppets
   nearHysteresis = 0.15,          -- a near car keeps its model until 15 % past the range
-  swapLead_s = -0.07,             -- a soft body swapped in is placed this far along (x its speed; - = back). LOD-cycle
-                                  -- trace, landing ahead of the model car by speed x: lead 0 -> +0.15 s, +0.13 -> +0.30 s,
-                                  -- -0.15 -> -0.12 s; -0.07 is the interpolated zero (not yet run)
+  swapLead_s = -0.11,             -- a soft body swapped in is placed this far along (x its speed; - = back). LOD-cycle
+                                  -- trace, landing ahead of the model car by speed x: lead +0.13 -> +0.30 s, 0 -> +0.15 s,
+                                  -- -0.07 -> +0.10 s, -0.15 -> -0.12 s; -0.11 sits between the last two (not yet run)
   nearHold_s = 1.0,               -- a car stays in LOD 0 (and LOD 1) this long once there, and does not come back sooner
                                   -- after leaving (lod-cycle flaps)
   matchNearBonus = 2.0,           -- swap cost bonus for the soft-body car of exactly the near car's model and config
