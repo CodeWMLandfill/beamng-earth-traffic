@@ -247,6 +247,34 @@ wrote heights in 0.1 m steps) and skipping road rays that hit an overpass (> 1.5
   probes (P2, P1, P3, P4, P7, P9, P10) completed; P4 "NO: the AI drove into the puppet" (closest gap 93 m).
 - **Contrarian pass** before every test from 3:40 PM on (owner's rule): notes per item above.
 
+## Only what changed (2026-12-04)
+
+Owner: "when changes are made, only run tests related to said change. When we do a full version release we can
+re-run all tests before launch."
+
+- `python tools/check.py`: luacheck, then the Python and Lua tests whose inputs changed, then the in-game suites the
+  change needs (listed, with `--why` reasons). `--release`: everything.
+- Offline (`run_tests.py --changed`, `run_pytests.py --changed`, tools/testsel.py): each test file that passes in full
+  records every repo file it read (Lua: require candidates, dofile, loadfile, io.open, io.lines; Python: open audit
+  events, imports, folder listings) with content hashes in `.testcache/`. It runs again when one of them changes, is
+  removed or appears, when it failed or had skipped tests last time, when it starts a process (always), or when the
+  runner or runtime changes (everything). Files saved during a run are not recorded (it runs again).
+- In game (`run.py --changed [SINCE] --asked`, tools/harness/pick.py): every suite loads the whole mod, so this is a
+  hand-made map, files -> areas -> suites, built to pick too much: an unmapped file picks every suite; any mod change
+  picks `smoke`; any change in an area that moves, swaps or draws cars picks the never-touch checks (`contact-i405`,
+  `phase`); a suite whose built steps differ from the base (suites.py, probe files) runs; config.lua changes count
+  the areas of the modules that read each changed tunable (at the base and now). `run.py --release` runs every
+  suite but the look-round `setup` ones.
+- CI: pull requests run the changed offline tests (records from the Actions cache) and list the in-game suites in
+  the job summary; main, `release/**`, `v*` tags and a manual run run everything.
+- Contrarian pass (2026-12-04) folded in: hashes could be taken after an edit made mid-run (now: not recorded);
+  capture.lua and scenarios.lua run every frame (no longer "ui"); Python tests rebuild golden files the Lua tests
+  read (Python runs first); no mod file reached the perf suites (main, micro, tiers, real, puppets, nearmodels,
+  impostors now do); git-ignored US data is invisible to the diff (tools/build_*.py, tools/usdata/ map to data);
+  skipped Python tests (missing package) are not recorded; several tunables on one config line all count.
+  Known limits: environment variables, the clock and randomness inside a test, and packages outside the repo beyond
+  their versions are not tracked. Release runs cover them.
+
 ## The loop
 
 ```
