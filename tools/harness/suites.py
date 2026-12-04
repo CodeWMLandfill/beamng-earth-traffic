@@ -1014,13 +1014,13 @@ _PHASE = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'phase_pr
 
 
 def phase_steps():
-    steps = [{'do': 'lua', 'code': _PHASE % ('install', 0, 0), 'timeout': 30, 'save': 'phase_install'},
+    steps = [{'do': 'lua', 'code': _PHASE % ('install', 0, 0, -0.2), 'timeout': 30, 'save': 'phase_install'},
              {'do': 'freeze', 'on': False}, {'mark': 'phase'},
              {'do': 'autopilot', 'on': True, 'speed_kmh': 105, 'launch': True}, {'sleep': 20}]
     for k, (lane, v) in enumerate([(0, 30), (1, 40), (2, 30), (1, 30), (0, 40), (2, 40)]):
         steps += [{'do': 'autopilot', 'on': False},
-                  {'do': 'lua', 'code': _PHASE % ('launch', lane, v), 'timeout': 30, 'save': f'phase_launch_{k}'},
-                  {'sleep': 6}, {'do': 'lua', 'code': _PHASE % ('summary', 0, 0), 'timeout': 30, 'save': f'phase_{k}'},
+                  {'do': 'lua', 'code': _PHASE % ('launch', lane, v, 0), 'timeout': 30, 'save': f'phase_launch_{k}'},
+                  {'sleep': 6}, {'do': 'lua', 'code': _PHASE % ('summary', 0, 0, 0), 'timeout': 30, 'save': f'phase_{k}'},
                   {'do': 'lua', 'code': _CHAOS['unpark'], 'timeout': 30},
                   {'do': 'autopilot', 'on': True, 'speed_kmh': 105, 'launch': True}, {'sleep': 12}]
     return steps + [{'do': 'autopilot', 'on': False}, {'mark': 'end'}]
@@ -1100,4 +1100,101 @@ SUITES['stall-i405'] = {
         {'do': 'autopilot', 'on': True, 'speed_kmh': 105, 'launch': True}] +
         [s for k in range(8) for s in ({'sleep': 30}, {'do': 'lua', 'code': _STALL, 'timeout': 30, 'save': f'stall_{k:02d}'})] +
         [{'do': 'autopilot', 'on': False}, {'mark': 'end'}],
+}
+
+
+# Hard rule (Aidan, 2026-12-04): the player must NEVER touch a model car (anything that is not a soft body). Pass /
+# fail: phase_probe with no padding (pad 0: any overlap of the player's box with a model car's box is a failure).
+# The test car drives fast without following anyone (autopilot ram: it holds its lane at the set speed whatever is
+# ahead), in lanes and on both shoulders, with the physics cap at 5 (Aidan: "even 10/5 is too many").
+_RESET_PLAYER = ("local v = be:getPlayerVehicle(0); v:queueLuaCommand('obj:requestReset(RESET_PHYSICS)'); "
+                 "return true")
+
+
+def contact_steps(phase_s=35):
+    if QUICK:
+        phase_s = 30
+    steps = [{'do': 'config', 'v': {'realSlots': 5}},
+             {'do': 'lua', 'code': _PHASE % ('install', 0, 0, 0.0), 'timeout': 30, 'save': 'contact_install'},
+             {'do': 'freeze', 'on': False}, {'mark': 'contact'}]
+    plan = [('lane', 160), ('right', 150), ('lane', 200), ('left', 140), ('lane', 130)]
+    for k, (how, kmh) in enumerate(plan):
+        steps += [{'do': 'autopilot', 'on': False},
+                  {'do': 'lua', 'code': _RESET_PLAYER, 'timeout': 30}, {'sleep': 1}]
+        if how == 'lane':
+            steps += [{'do': 'autopilot', 'on': True, 'speed_kmh': kmh, 'launch': True, 'ram': True}]
+        else:
+            steps += [{'do': 'teleport', 's': 'here', 'shoulder': True}, {'sleep': 1},
+                      {'do': 'lua', 'code': _CHAOS['unpark'], 'timeout': 30},
+                      {'do': 'autopilot', 'on': True, 'speed_kmh': kmh, 'shoulder': how}]
+        steps += [{'sleep': phase_s},
+                  {'do': 'lua', 'code': _PHASE % ('summary', 0, 0, 0), 'timeout': 30, 'save': f'contact_{k}'}]
+    return steps + [{'do': 'autopilot', 'on': False}, {'mark': 'end'}]
+
+
+SUITES['contact-i405'] = {
+    'earth': True,
+    'steps': earth_start(**I405_BUSY_US) + [{'do': 'config', **_PLAYER}] + _WARM + contact_steps(),
+}
+SUITES['contact-noon'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=12.5)) + [{'do': 'config', **_PLAYER}] + _WARM + contact_steps(),
+}
+
+
+# LOD models jitter frame to frame (Aidan, 2026-12-04). jitter_probe.lua measures, every frame, how unevenly each
+# LOD 0 / LOD 1 object within 80 m moves (world and relative to the player), while the test car drives with the flow.
+# Phases: the shipped settings, then without the pixel skip (puppetPixelSkip 0), to tell the two causes apart.
+_JITTER = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'jitter_probe.lua'), encoding='utf-8').read()
+
+
+def jitter_steps(phase_s=40):
+    steps = [{'do': 'lua', 'code': _JITTER % 'install', 'timeout': 30, 'save': 'jitter_install'},
+             {'do': 'freeze', 'on': False}, {'mark': 'jitter'},
+             {'do': 'autopilot', 'on': True, 'speed_kmh': 105, 'launch': True}, {'sleep': 10}]
+    for k, cfg in enumerate([{}, {'puppetPixelSkip': 0}]):
+        if cfg:
+            steps += [{'do': 'config', 'v': cfg}]
+        steps += [{'do': 'lua', 'code': _JITTER % 'reset', 'timeout': 30}, {'sleep': phase_s},
+                  {'do': 'lua', 'code': _JITTER % 'summary', 'timeout': 30, 'save': f'jitter_{k}'}]
+    steps += [{'do': 'config', 'v': {'puppetPixelSkip': 0}},
+              {'do': 'lua', 'code': _JITTER % 'trace', 'timeout': 30}, {'sleep': 10},
+              {'do': 'lua', 'code': _JITTER % 'tracedump', 'timeout': 30, 'save': 'jitter_trace'}]
+    return steps + [{'do': 'autopilot', 'on': False}, {'mark': 'end'}]
+
+
+SUITES['jitter-i405'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=12.5)) + [{'do': 'config', **_PLAYER}] + _WARM + jitter_steps(),
+}
+
+
+# Cars on the game's lanes (Aidan, 2026-12-04: "cars still don't line up with lanes"). lanecheck_probe.lua compares
+# every drawn model car within 250 m with the nearest lane centre of the game's road graph (the AI's lanes), every 2 s
+# while the test car drives with the flow. Pass: p95 under 0.5 m.
+_LANECHECK = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lanecheck_probe.lua'),
+                  encoding='utf-8').read()
+
+
+def lanecheck_steps(n=25, every=2):
+    steps = [{'do': 'lua', 'code': "rawset(_G, '__hwtLanes', nil) return true", 'timeout': 30},
+             {'do': 'freeze', 'on': False}, {'mark': 'lanes'},
+             {'do': 'autopilot', 'on': True, 'speed_kmh': 100, 'launch': True}, {'sleep': 8}]
+    for _ in range(n):
+        steps += [{'do': 'lua', 'code': _LANECHECK % 'sample', 'timeout': 30}, {'sleep': every}]
+    return steps + [{'do': 'lua', 'code': _LANECHECK % 'summary', 'timeout': 30, 'save': 'lanecheck'},
+                    {'do': 'autopilot', 'on': False}, {'mark': 'end'}]
+
+
+SUITES['lanes-i405'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=12.5)) + [{'do': 'config', **_PLAYER}] + _WARM + lanecheck_steps(),
+}
+SUITES['lanes-ut-i80'] = {
+    'earth': True,
+    'steps': earth_start(**I80_SLC) + [{'do': 'config', **_PLAYER}] + _WARM + lanecheck_steps(),
+}
+SUITES['lanes-i5'] = {
+    'earth': True,
+    'steps': earth_start(**I5_DOWNTOWN_US) + [{'do': 'config', **_PLAYER}] + _WARM + lanecheck_steps(),
 }

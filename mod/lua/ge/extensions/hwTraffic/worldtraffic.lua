@@ -28,6 +28,7 @@ local config = require('hwTraffic/config')
 local diag = require('hwTraffic/diag')
 local world = require('hwTraffic/world')
 local geo = require('hwTraffic/geo')
+local lanefix = require('hwTraffic/lanefix')
 local micro = require('hwTraffic/micro')
 local cars = require('hwTraffic/cars')
 
@@ -80,6 +81,7 @@ function M.onHighway(cor, x, y, hx, hy, hint)
   for _, id in ipairs(cor.order) do
     local cw = cor.cways[id]
     local s, lat = geo.project(cw.line, x, y, hint and hint[id], 300)
+    if s then lat = lanefix.unmap(cw, s, lat) end      -- the drawn (game) lanes into ours
     if s and s > 1 and s < cw.line.length - 1 then           -- past either end: not on the loaded stretch
       local n = cw.cells.lanes[math.max(1, math.min(cw.cells.n, math.floor(s / cw.cells.len) + 1))]
       local half = n * v.laneWidth_m / 2 + v.worldLaneMargin_m

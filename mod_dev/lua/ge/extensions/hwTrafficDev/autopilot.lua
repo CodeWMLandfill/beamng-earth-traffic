@@ -36,6 +36,8 @@ local function pursue(veh, S1, dt)
   else
     latT = micro.laneLat(cw, M.lane, sT)
   end
+  local lf = P('lanefix')
+  if lf and lf.map then latT = lf.map(cw, sT, latT) end      -- the game's lanes, as the cars are drawn
   local x, y = geo.sample(cw.line, sT, latT)
   local p = veh:getPosition()
   local d = veh:getDirectionVector()
@@ -45,7 +47,7 @@ local function pursue(veh, S1, dt)
   -- car following (I-405 drive 2026-12-03: the test car drove into the back of a queue and rolled): the nearest
   -- model car ahead in our lane sets a speed that keeps 1.5 s + 8 m behind it
   local vT, gapMin = M.speed, nil
-  for _, c in ipairs(M.shoulder and {} or S1.W.mic[S1.playerCw].cars) do
+  for _, c in ipairs((M.shoulder or M.ram) and {} or S1.W.mic[S1.playerCw].cars) do
     if c ~= S1.player and c.lane == M.lane and c.s > S1.player.s then
       local gap = c.s - (c.len or 4.6) / 2 - (S1.player.s + 2.4)
       if not gapMin or gap < gapMin then gapMin = gap; M.leadV = c.v end
@@ -167,8 +169,9 @@ local function launch(veh, S1, v)
   return { lane = best.lane, s = math.floor(best.s), gap = math.floor(best.gap), v = math.floor(v * 3.6) }
 end
 
-function M.start(path, openAny, speed_kmh, doLaunch, shoulder)
+function M.start(path, openAny, speed_kmh, doLaunch, shoulder, ram)
   M.stop()
+  M.ram = ram
   M.file = (openAny or io.open)(path, 'a')
   M.on, M.speed, acc, planT, wpEnd, lastKey = true, (speed_kmh or 105) / 3.6, 0, -1e9, nil, nil
   M.stats = { plans = 0, offT = 0, lastWhy = nil }

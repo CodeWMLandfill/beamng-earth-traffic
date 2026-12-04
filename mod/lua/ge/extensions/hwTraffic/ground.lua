@@ -303,13 +303,16 @@ local function limit(car, z, now)
 end
 M.limit = limit
 
-function M.carZ(cw, car, x, y, zLine, refresh, now)
+-- sc: the centre's s where the car is drawn this frame (micro.pose: interpolated between model steps). Without it
+-- the model's step position (5 Hz): on a grade the drawn car stood still in height and jumped every 0.2 s (jitter,
+-- owner 2026-12-04; jitter-i405 trace on 0.9.3)
+function M.carZ(cw, car, x, y, zLine, refresh, now, sc)
   now = now or world.now()
-  return limit(car, M.rawCarZ(cw, car, x, y, zLine, refresh), now)
+  return limit(car, M.rawCarZ(cw, car, x, y, zLine, refresh, sc), now)
 end
 
-function M.rawCarZ(cw, car, x, y, zLine, refresh)
-  local sc = car.s - (car.len or 4.6) / 2
+function M.rawCarZ(cw, car, x, y, zLine, refresh, sc)
+  sc = sc or car.s - (car.len or 4.6) / 2
   local zp = cw and M.at(cw, sc)
   if not zp then
     local zn = cw and (M.near(cw, sc) or M.farAt(cw, sc) or M.farGuess(cw, sc))

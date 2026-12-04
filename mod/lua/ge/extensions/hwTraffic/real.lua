@@ -418,18 +418,23 @@ end
 -- forcedSpacing_m, the stand-in still never lands inside another car
 function M.blockedAt(x, y, dx, dy, len, width, self, spacing)
   local v = config.v
+  local forced = spacing ~= nil and spacing < v.realSpacing_m
   spacing = spacing or v.realSpacing_m
+  -- a forced bind (the player about to touch the car) also has less room beside it: a stand-in in the next lane to a
+  -- shoulder driver was refused every frame until he hit the model (contrarian review 2026-12-04)
+  local side = forced and v.forcedSideGap_m or v.realSideGap_m
   local function test(veh, l, w, sp)
     local c = world.vehCentre(veh)
     local rx, ry = c.x - x, c.y - y
     if rx * rx + ry * ry > 900 then return false end
     local along = rx * dx + ry * dy
     local across = -rx * dy + ry * dx
-    return math.abs(along) < (len + l) / 2 + (sp or spacing) and math.abs(across) < (width + w) / 2 + v.realSideGap_m
+    return math.abs(along) < (len + l) / 2 + (sp or spacing) and math.abs(across) < (width + w) / 2 + side
   end
   local pv = world.playerVehicle()
-  -- the player always keeps the full spacing (a stand-in set down 0.5 m from him crashed, UT run 20261204_003442)
-  if pv and test(pv, world.vehLength(pv), 2.0, v.realSpacing_m) then return 'player' end
+  -- the player keeps the full spacing (a stand-in set down 0.5 m from him crashed, UT run 20261204_003442), except for
+  -- a forced bind: then the car is about to be touched, and a model car must never be (owner 2026-12-04, hard rule)
+  if pv and test(pv, world.vehLength(pv), 2.0, forced and spacing or v.realSpacing_m) then return 'player' end
   for _, o in ipairs(M.pool) do
     if o ~= self and o.state == 'bound' then
       local veh = world.getObj(o.vid)
@@ -523,7 +528,7 @@ function M.finishBind(e)
     local sC = car.s - car.len / 2
     local lat = micro.laneLat(cw, math.max(0, car.lane), sC)
     if car.lane == -1 then lat = car.lat end
-    x, y, z, dx, dy = geo.sample(cw.line, sC, lat + lanefix.at(cw, sC))
+    x, y, z, dx, dy = geo.sample(cw.line, sC, lanefix.map(cw, sC, lat))
     car.lat, car.latPrev, car.lcT = lat, lat, nil
   end
   -- road height from the profile, refined by a short ray (never a long ray that can land on an overpass)
@@ -536,7 +541,7 @@ function M.finishBind(e)
   if withTrailer then
     car.len = e.len
     local sT = car.s - e.tractorLen / 2
-    x, y, z, dx, dy = geo.sample(cw.line, sT, lat0 + lanefix.at(cw, sT))
+    x, y, z, dx, dy = geo.sample(cw.line, sT, lanefix.map(cw, sT, lat0))
   end
   local zp = cw and ground.at(cw, car.s - car.len / 2)
   local g = zp and (ground.probe(x, y, zp, 1.5, 1.5) or zp) or world.groundZ(x, y, z + 2) or z
@@ -586,7 +591,7 @@ function M.finishBind(e)
       local fw, kp = e.fifth, e.trailer.kingpin
       if fw and kp then sR = car.s - e.tractorLen / 2 + fw.along - kp.along
       else M.askCouplers(e, veh, tr) end
-      local rx, ry, rz, rdx, rdy = geo.sample(cw.line, sR, lat0 + lanefix.at(cw, sR))
+      local rx, ry, rz, rdx, rdy = geo.sample(cw.line, sR, lanefix.map(cw, sR, lat0))
       local zrp = ground.at(cw, sR)
       local zr = zrp and (ground.probe(rx, ry, zrp, 1.5, 1.5) or zrp) or world.groundZ(rx, ry, rz + 2) or rz
       local clr = M.clearOf(e.trailer, tr)
@@ -881,13 +886,13 @@ function M.updateBound(e, ms, by, steerNow)
       if pv then near('player', pv) end
       local s0, lat0 = geo.project(cw.line, c.x, c.y, car.s - car.len / 2, 120)
       diag.event('wreck', { vid = e.vid, damage = dmg, x = c.x, y = c.y, v = car.v, hit = hit, hitD = hd, hitDv = hv,
-        lane = car.lane, lcT = car.lcT, lat = lat0 and (lat0 - lanefix.at(cw, s0)), laneLat = s0 and car.lane and
+        lane = car.lane, lcT = car.lcT, lat = lat0 and (lanefix.unmap(cw, s0, lat0)), laneLat = s0 and car.lane and
         micro.laneLat(cw, math.max(0, car.lane), s0), s = s0, sinceBind = now() - (e.since or 0) })
     end
   end
   local s, lat = geo.project(cw.line, c.x, c.y, car.s - car.len / 2, 120)
   if not s then return true end
-  lat = lat - lanefix.at(cw, s)
+  lat = lanefix.unmap(cw, s, lat)
   local _, _, _, dx, dy = geo.sample(cw.line, s, 0)
   local vAlong = vel.x * dx + vel.y * dy
   micro.pin(ms, car, s + car.len / 2, lat, vAlong, 0)
@@ -982,7 +987,7 @@ function M.updateBound(e, ms, by, steerNow)
         return true
       end
       local laneLat = micro.laneLat(cw, math.max(0, car.lane or 0), s)
-      local x, y, _, tdx, tdy = geo.sample(cw.line, s, laneLat + lanefix.at(cw, s))
+      local x, y, _, tdx, tdy = geo.sample(cw.line, s, lanefix.map(cw, s, laneLat))
       local zp = ground.at(cw, s)
       local g = zp and (ground.probe(x, y, zp, 1.5, 1.5) or zp) or c.z
       local okT = pcall(M.teleVel, veh, vec3(x, y, g), vec3(tdx, tdy, 0):normalized(), car.v, M.clearOf(e, veh))
@@ -1106,6 +1111,7 @@ function M.footprintLanes(cw, x, y, hx, hy, len, width, hint)
     local py = y + hy * len / 2 * k[1] + sy * width / 2 * k[2]
     local s, lat = geo.project(cw.line, px, py, hint, 120)
     if not s then return nil end
+    lat = lanefix.unmap(cw, s, lat)                 -- the drawn (game) lanes into ours
     local ns = micro.lanesSmooth(cw, s)
     local u = (ns - 1) / 2 - lat / w
     s0, s1 = math.min(s0 or s, s), math.max(s1 or s, s)

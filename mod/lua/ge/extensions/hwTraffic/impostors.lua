@@ -7,6 +7,7 @@ local config = require('hwTraffic/config')
 local world = require('hwTraffic/world')
 local geo = require('hwTraffic/geo')
 local micro = require('hwTraffic/micro')
+local lanefix = require('hwTraffic/lanefix')
 local ground = require('hwTraffic/ground')
 local shapes = require('hwTraffic/shapes')
 local paints = require('hwTraffic/paints')
@@ -258,7 +259,7 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
                 local sc = math.min(1, frac / M.CELL_FADE, (1 - frac) / M.CELL_FADE)
                 if k == n then sc = sc * (nf - math.floor(nf)) end
                 local s = (i - 1) * c.len + frac * c.len
-                local x, y, z, dx, dy = geo.sample(line, s, micro.laneLat(cw, lane, s))
+                local x, y, z, dx, dy = geo.sample(line, s, lanefix.map(cw, s, micro.laneLat(cw, lane, s)))
                 local d = math.sqrt((x - cam.x) ^ 2 + (y - cam.y) ^ 2)
                 cur.vr, cur.col = pseudoLook(i, k)
                 local zg = d < range and d > 30 and ground.zShown(cw, s, z)     -- none past the loaded ground

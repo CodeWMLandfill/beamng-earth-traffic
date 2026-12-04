@@ -504,13 +504,13 @@ end
 
 -- Pose one object for a car (or a ghost): returns true when drawn.
 local function drawOne(it, car, box, poseOf, cam, flip, frameT, cwOf, dt, v)
-  local x, y, z, dx, dy = poseOf(car)
+  local x, y, z, dx, dy, sC = poseOf(car)
   if not x then
     if not it.x then return false end
     x, y, z, dx, dy = it.x, it.y, it.z, it.dx, it.dy      -- a ghost whose car is gone: fades where it was
   else
     local refresh = frameT and (car.id + frameT) % 20 == 0
-    z = ground.carZ(cwOf and cwOf(car), car, x, y, z, refresh)
+    z = ground.carZ(cwOf and cwOf(car), car, x, y, z, refresh, nil, sC)
   end
   local o = scenetree.findObjectById(it.id)
   if not o then return false end

@@ -5,7 +5,7 @@
 --            overlapping is a real contact.
 --   launch   puts the player on the other carriageway's lane LANE, facing against its traffic, at SPEED m/s
 --   summary  counts
-local MODE, LANE, SPEED = '%s', %d, %f
+local MODE, LANE, SPEED, PAD = '%s', %d, %f, %f
 local P = function(n) return package.loaded['hwTraffic/' .. n] end
 local fade, micro, tiers, geo, ground, real = P('fade'), P('micro'), P('tiers'), P('geo'), P('ground'), P('real')
 local main = rawget(_G, 'hwTraffic_main')
@@ -34,7 +34,7 @@ if MODE == 'install' then
           local x, y, _, dx, dy = micro.pose(ms, car, S.W.alpha)
           if x and (x - c.x) ^ 2 + (y - c.y) ^ 2 < 400 then
             local cb = { x = x, y = y, dx = dx, dy = dy, len = car.len or 4.6, width = car.width or 1.9 }
-            if tiers.overlap(pb, cb, -0.2) then
+            if tiers.overlap(pb, cb, PAD) then
               if car.vid then
                 if not T.contactCars[car] then T.contactCars[car] = true; T.nContact = T.nContact + 1 end
               else
@@ -45,7 +45,10 @@ if MODE == 'install' then
                     T.worst[#T.worst + 1] = { id = car.id, tier = car.tier, cw = id, playerCw = S.playerCw,
                       kmh = math.floor(spd * 3.6), carKmh = math.floor((car.v or 0) * 3.6), bubble = car.bubble or false,
                       reach = car.reachT and math.floor(car.reachT * 100) / 100 or nil, promoting = car.promoting or false,
-                      offRoad = S.player.offRoad or false, shoulder = S.player.shoulder or false }
+                      offRoad = S.player.offRoad or false, shoulder = S.player.shoulder or false,
+                      gap = car.gap and math.floor(car.gap * 10) / 10 or nil, retry = car.retryAt and true or nil,
+                      noMatch = car.noMatch, lastFail = car.lastBindFail, nReal = S.T and S.T.nReal,
+                      lane = car.lane, pLane = S.player.lane, guard = car.guardUntil and true or nil }
                   end
                 end
               end

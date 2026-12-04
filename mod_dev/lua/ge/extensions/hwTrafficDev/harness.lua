@@ -382,7 +382,7 @@ end
 function C.autopilot(a)
   if a.on == false then return autopilot.stop() end
   mkdirs('runs/' .. (st.key or 'nokey'))
-  return autopilot.start(M.path('runs/' .. (st.key or 'nokey') .. '/drive.jsonl'), openAny, a.speed_kmh, a.launch, a.shoulder)
+  return autopilot.start(M.path('runs/' .. (st.key or 'nokey') .. '/drive.jsonl'), openAny, a.speed_kmh, a.launch, a.shoulder, a.ram)
 end
 
 function C.screenshot(a)

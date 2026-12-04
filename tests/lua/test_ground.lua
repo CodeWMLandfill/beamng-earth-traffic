@@ -398,4 +398,34 @@ function S.far_cars_follow_the_terrain_not_the_flat_line()
   if not savedVec then vec3 = nil end
 end
 
+-- Jitter (owner 2026-12-04: "LOD models jitter frame to frame"). In-game trace (jitter-i405 on 0.9.3): the drawn
+-- height of a LOD car was looked up at the model's step position (5 Hz), so on a grade it stood still for 0.2 s
+-- and then jumped 5 cm over 3 frames, every step. The height must follow the drawn (interpolated) position.
+function S.drawn_height_follows_the_interpolated_position()
+  local saved = rawget(_G, 'be')
+  local savedVec = rawget(_G, 'vec3')
+  be = { getSurfaceHeightBelow = function(_, p) return surfaceBelow(p) end }
+  if not savedVec then vec3 = function(x, y, z) return { x = x, y = y, z = z } end end
+  local pts = {}
+  for y = 0, 2000, 50 do pts[#pts + 1] = { 0, y, roadZ(y) } end
+  local cw = { id = 'NB', line = geo.polyline(pts) }
+  ground.reset()
+  local i0 = ground.seed(cw, 300, roadZ(300), 0)
+  for _ = 1, 20 do ground.update(cw, i0, 400, 400, 0, 1000) end
+  -- a car between two model steps: sPrev 300, s 304 (20 m/s at 5 Hz), drawn at alpha 0.1 .. 0.9
+  local car = { id = 7, s = 304 + 2.3, sPrev = 300 + 2.3, len = 4.6, v = 20 }
+  local last
+  for k = 1, 9 do
+    local a = k / 10
+    local sC = car.sPrev + (car.s - car.sPrev) * a - car.len / 2
+    local z = ground.carZ(cw, car, 0, sC, roadZ(sC), false, k * 0.017, sC)
+    if last then
+      T.near(z - last, 0.04 * 0.4, 0.004, 'height moves with the drawn car every frame (step ' .. k .. ')')
+    end
+    last = z
+  end
+  be = saved
+  if not savedVec then vec3 = nil end
+end
+
 return S

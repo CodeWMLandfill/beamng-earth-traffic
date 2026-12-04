@@ -373,7 +373,7 @@ local function locatePlayer()
     local hint = (id == S.playerCw and S.player and S.player.s - S.player.len / 2) or nil
     local s, lat = geo.project(cw.line, c.x, c.y, hint, 300)
     if s then
-      lat = lat - lanefix.at(cw, s)
+      lat = lanefix.unmap(cw, s, lat)
       local _, _, _, dx, dy = geo.sample(cw.line, s, 0)
       local along = math.abs(mx * dx + my * dy)
       local n = cw.cells.lanes[math.max(1, math.min(cw.cells.n, math.floor(s / cw.cells.len) + 1))]
@@ -640,6 +640,7 @@ local bindFailT = setmetatable({}, { __mode = 'k' })
 real.onBindFailed = function(car, err)
   local now, b = world.now(), bindFailT[car]
   tiers.onPromoteFailed(S.T, car, err, now)
+  car.lastBindFail = tostring(err)
   if not b then b = { t = -1e9, n = 0 }; bindFailT[car] = b end
   b.n = b.n + 1
   if now - b.t >= 5 then

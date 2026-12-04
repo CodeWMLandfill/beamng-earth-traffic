@@ -229,7 +229,7 @@ end
 -- set = { [car] = true } from tiers.updatePuppets (plus forced ones); poseOf(car) -> x, y, z, dx, dy (centre)
 -- cam for the pixel-skip rule
 local function drawOne(it, car, vr, poseOf, cam, flip, frameT, cwOf, dt, v)
-  local x, y, z, dx, dy = poseOf(car)
+  local x, y, z, dx, dy, sC = poseOf(car)
   if not x then
     if not it.x then return false end
     x, y, z, dx, dy = it.x, it.y, it.z, it.dx, it.dy      -- a ghost whose car is gone: fades where it was
@@ -237,7 +237,7 @@ local function drawOne(it, car, vr, poseOf, cam, flip, frameT, cwOf, dt, v)
     -- ground: the road profile under the car (ground.lua) plus a small per-car correction refreshed now and
     -- then (round robin by id). Never a free ray from high up: that found overpasses and gantries.
     local refresh = frameT and (car.id + frameT) % 20 == 0
-    z = ground.carZ(cwOf and cwOf(car), car, x, y, z, refresh)
+    z = ground.carZ(cwOf and cwOf(car), car, x, y, z, refresh, nil, sC)
   end
   local o = scenetree.findObjectById(it.id)
   if not o then return false end

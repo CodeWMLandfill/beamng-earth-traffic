@@ -1,81 +1,282 @@
--- hwTraffic lanefix: our lanes onto the game's painted lanes (owner 2026-12-04: "cars not lined up in the lanes";
--- models drove half a lane off the paint). Our carriageway line comes from the US data, BeamNG.Earth draws its road
--- from its own road graph; the two lie up to ~1.5 m apart, varying along the road (lane probe, UT I-80 2026-12-04:
--- mean -0.2 m, samples -1.5 .. +1.0 m). Every STEP m round the player the game road's centre is found under our line
--- (map.findClosestRoad, an edge running along it, within MAX_M in plan), and the offset (m right of travel) is kept;
--- M.at(cw, s) interpolates it, fading to 0 where nothing is known. Drawn cars, swap-ins and the pinned cars (player
--- and soft bodies) all use it, so the model's lanes are the painted ones. M.ON = false turns it off.
+-- hwTraffic lanefix: our lanes onto the game's own lanes, the ones BeamNG's AI drives (owner 2026-12-04: "cars not
+-- lined up in the lanes"; "snap cars to Earth's lanes - use the same lane data BeamNG's own AI drives on").
+--
+-- Our lanes come from the traffic pack: lanes x laneWidth_m centred on the pack's line. BeamNG.Earth's road graph
+-- (map.getMap(), the graph the game AI drives) carries, per edge, its half width (inRadius / outRadius) and its lanes
+-- string ('+' along in -> out, '-' against, left to right in that direction); the AI drives the centre of one of the
+-- 2r / #lanes wide strips, and Earth paints its lane lines on the same strips (server navgraph.py driving_width /
+-- markings.lane_plan). Every STEP m round the player the edge under our line that runs our way is found and the
+-- affine map from our lateral offset to the game's is stored:
+--   latGame = a + b x lat     (b = game lane width / ours; our leftmost lane on the game's leftmost lane of our
+--                              direction: the median side is the steady edge, extra lanes are added on the right)
+-- M.map / M.unmap convert at any s (interpolated between samples, the nearest known sample's map where one is
+-- missing, no change where nothing is known). A sample is measured again while the graph is missing (Earth streams
+-- it in round the player), and a new value is eased in at EASE_MS so no drawn car jumps sideways.
+--
+-- 0.9.3's version only shifted our centre line onto the edge's centre (any lane count, any lane width), took the
+-- nearest edge whichever way it ran (the opposite carriageway, a ramp beside us), and a sample looked at before the
+-- graph had loaded stayed "unknown" for good: the cars kept the pack's lanes.
 local geo = require('hwTraffic/geo')
+local config = require('hwTraffic/config')
 
 local M = {}
 
 M.ON = true
 M.STEP = 25
-M.RANGE_M = 300
-M.MAX_M = 2.5          -- an offset larger than this is another road or a bad sample: not used
-M.state = {}           -- cwId -> { line, off = { [i] = m | false } }
-M.stats = { checks = 0, used = 0 }
+M.RANGE_M = 450
+M.MAX_M = 4.0          -- a shift at our line larger than this is another road or a bad sample: not used
+M.B_MIN, M.B_MAX = 0.75, 1.35   -- game lane width / ours outside this: a bad sample
+M.RETRY_S = 1.5        -- an unknown sample is measured again after this long (the graph streams in)
+M.REMEASURE_S = 8.0    -- a known sample is measured again after this long (a graph rebuilt by Earth)
+M.EASE_MS = 0.8        -- m/s: how fast a sample's map moves to a new measurement (no sideways jump of drawn cars)
+M.ALIGN_PREF_M = 1.0  -- another lane alignment must fit our line this much better than the median-side one
+M.LEVEL_M = 3.5      -- an edge this far above or below our road is another level
+M.KEEP_M = 0.5       -- a re-measure moving a sample less than this keeps the old target
+M.ALONG = 0.95         -- the edge must run within ~18 deg of our line
+M.state = {}           -- cwId -> { line, k = { [i] = sample } }; sample = { a, b (shown), ta, tb (target), ok, t }
+M.stats = { checks = 0, used = 0, wrongWay = 0, far = 0, none = 0 }
 
-local floor, abs = math.floor, math.abs
+local floor, abs, sqrt, max, min = math.floor, math.abs, math.sqrt, math.max, math.min
 
 function M.reset() M.state = {} end
 
+-- A streamed reload replaces cw.line (stream.lua): the samples move to the new line where it runs over the old one,
+-- so drawn cars do not all jump back to the pack's lanes at once (contrarian review 2026-12-04)
 local function st(cw)
   local g = M.state[cw.id]
-  if not g or g.line ~= cw.line then g = { line = cw.line, off = {} }; M.state[cw.id] = g end
+  if not g or g.line ~= cw.line then
+    local old = g
+    g = { line = cw.line, k = {} }
+    M.state[cw.id] = g
+    if old and old.line and old.line.length then
+      for i, smp in pairs(old.k) do
+        if smp.ok then
+          local x, y = geo.sample(old.line, i * M.STEP, 0)
+          local sN, lN = geo.project(cw.line, x, y)
+          if sN and lN and abs(lN) < 0.5 then
+            local j = floor(sN / M.STEP + 0.5)
+            if abs(j * M.STEP - sN) < 2 and not g.k[j] then g.k[j] = smp end
+          end
+        end
+      end
+    end
+  end
   return g
 end
 
--- the signed plan offset (m right of travel) of the game road's centre from our line at s, or false
+local function clock()
+  local w = package.loaded['hwTraffic/world']
+  if w and w.now then local ok, t = pcall(w.now); if ok and t then return t end end
+  return os.clock()
+end
+
+-- our lane count at s (the through lanes, blended at a change) and our lane width
+local function ours(cw, s)
+  local micro = package.loaded['hwTraffic/micro']
+  local n = micro and micro.lanesSmooth and micro.lanesSmooth(cw, s)
+  if not n and cw.cells then
+    local c = cw.cells
+    local i = max(1, min(c.n, floor(s / c.len) + 1))
+    n = (c.lanesRef or c.lanes)[i]
+  end
+  return n or 3, config.v.laneWidth_m or 3.65
+end
+
+-- Pure: the map (a, b) for our line point (x, y, travel dx, dy) and lane count n of width w, from graph edge
+-- (pa, pb: its in / out positions, ra, rb: radii there, lanes string, oneWay). nil + why when unusable.
+function M.fromEdge(x, y, dx, dy, n, w, pa, pb, ra, rb, lanes, oneWay)
+  local ex, ey = pb.x - pa.x, pb.y - pa.y
+  local l2 = ex * ex + ey * ey
+  if l2 < 1 then return nil, 'short' end
+  local l = sqrt(l2)
+  local cosA = (ex * dx + ey * dy) / l
+  if abs(cosA) < M.ALONG then return nil, 'crossing' end
+  local fwd = cosA > 0
+  if oneWay and not fwd then return nil, 'wrong way' end
+  lanes = lanes or ''
+  local N = #lanes
+  if N == 0 then return nil, 'no lanes' end
+  local mine = fwd and '+' or '-'
+  -- left to right in our direction of travel
+  local seq = fwd and lanes or lanes:reverse()
+  local idx = seq:find(mine, 1, true)
+  if not idx then return nil, 'wrong way' end
+  local t = max(0, min(1, ((x - pa.x) * ex + (y - pa.y) * ey) / l2))
+  local r = (ra or 0) + ((rb or ra or 0) - (ra or 0)) * t
+  if r <= 0.5 then return nil, 'no width' end
+  local cx, cy = pa.x + ex * t, pa.y + ey * t
+  local c = (cx - x) * dy - (cy - y) * dx            -- the edge's centre, m right of our line
+  local wE = 2 * r / N
+  local nE = 0
+  for k = 1, #seq do if seq:sub(k, k) == mine then nE = nE + 1 end end
+  if nE < math.floor(n + 0.5) then return nil, 'fewer lanes' end   -- the game has fewer lanes than we draw: not used
+  local b = wE / w
+  if b < M.B_MIN or b > M.B_MAX then return nil, 'width' end
+  -- which of the game's lanes ours sit on: left-aligned (the median side, k = 0) unless lining up k lanes further
+  -- right fits our line clearly better (an HOV or left-exit lane on the left: contrarian review 2026-12-04)
+  local bestA
+  for k = 0, nE - math.floor(n + 0.5) do
+    local left = c - r + (idx - 1 + k) * wE          -- left edge of the lanes ours sit on, m right of our line
+    local a = left + n / 2 * w * b                    -- latGame = left + (lat + n w / 2) b
+    if not bestA or abs(a) < abs(bestA) - M.ALIGN_PREF_M then bestA = a end
+  end
+  if abs(bestA) > M.MAX_M then return nil, 'far' end
+  local a = bestA
+  return a, b
+end
+
+local function edgeOf(m, n1, n2)
+  local A, B = m.nodes[n1], m.nodes[n2]
+  if not (A and B) then return nil end
+  local e = (A.links and A.links[n2]) or (B.links and B.links[n1])
+  if not e then return nil end
+  local inN = e.inNode
+  if inN ~= n1 and inN ~= n2 then inN = n1 end
+  local outN = inN == n1 and n2 or n1
+  local nin, nout = m.nodes[inN], m.nodes[outN]
+  return e.inPos or nin.pos, e.outPos or nout.pos, e.inRadius or nin.radius, e.outRadius or nout.radius, e.lanes, e.oneWay
+end
+
+-- the map (a, b) at s, or false
 local function measure(cw, s, zAt)
   local mp = rawget(_G, 'map')
   if not (mp and mp.findClosestRoad and mp.getMap) then return false end
-  local x, y, z, dx, dy = geo.sample(cw.line, s, 0)
-  local ok, n1, n2 = pcall(mp.findClosestRoad, vec3(x, y, (zAt and zAt(cw, s) or z) + 1))
-  if not (ok and n1 and n2) then return false end
   local okm, m = pcall(mp.getMap)
-  local a, b = okm and m and m.nodes and m.nodes[n1], okm and m and m.nodes and m.nodes[n2]
-  if not (a and b and a.pos and b.pos) then return false end
-  local ex, ey = b.pos.x - a.pos.x, b.pos.y - a.pos.y
-  local l2 = ex * ex + ey * ey
-  if l2 < 1 then return false end
-  if abs((ex * dx + ey * dy) / math.sqrt(l2)) < 0.95 then return false end      -- a ramp or a crossing road
-  local t = math.max(0, math.min(1, ((x - a.pos.x) * ex + (y - a.pos.y) * ey) / l2))
-  local cx, cy = a.pos.x + ex * t, a.pos.y + ey * t
-  local off = (cx - x) * dy - (cy - y) * dx
-  if abs(off) > M.MAX_M then return false end
-  return off
+  if not (okm and m and m.nodes) then return false end
+  local x, y, z, dx, dy = geo.sample(cw.line, s, 0)
+  if zAt then
+    z = zAt(cw, s)
+    if not z then return false end          -- no road height here yet: another level could not be told apart
+  end
+  local n, w = ours(cw, s)
+  local best, bestB, why
+  -- the closest edge to our centre, our rightmost and our leftmost lane: one of them is ours even where our line is a
+  -- lane off and the other carriageway or a ramp lies nearer to it
+  for _, k in ipairs({ 0, (n - 1) / 2, -(n - 1) / 2 }) do
+    local px, py = x + dy * k * w, y - dx * k * w
+    local ok, n1, n2 = pcall(mp.findClosestRoad, vec3(px, py, z + 1))
+    if ok and n1 and n2 then
+      local pa, pb, ra, rb, lanes, oneWay = edgeOf(m, n1, n2)
+      -- another level (stacked carriageways, I-5 express lanes under the mainline): not ours
+      local level = true
+      if pa and pb and pa.z and pb.z then
+        local ex, ey = pb.x - pa.x, pb.y - pa.y
+        local l2 = ex * ex + ey * ey
+        local t = l2 > 0 and max(0, min(1, ((x - pa.x) * ex + (y - pa.y) * ey) / l2)) or 0
+        level = abs(pa.z + (pb.z - pa.z) * t - z) < M.LEVEL_M
+      end
+      if pa and pb and not level then why = 'level' end
+      if pa and pb and level then
+        local a, b = M.fromEdge(x, y, dx, dy, n, w, pa, pb, ra, rb, lanes, oneWay)
+        if a and (not best or abs(a) < abs(best)) then best, bestB = a, b elseif not a then why = b end
+      end
+    end
+  end
+  if best then M.stats.used = M.stats.used + 1; return best, bestB end
+  if why == 'wrong way' then M.stats.wrongWay = M.stats.wrongWay + 1
+  elseif why == 'far' then M.stats.far = M.stats.far + 1 else M.stats.none = M.stats.none + 1 end
+  return false
 end
 
--- check up to `budget` unknown samples nearest sCentre first
-function M.update(cw, sCentre, budget, zAt)
+-- measure up to `budget` samples nearest sCentre first (new ones, then unknown ones due a retry), and ease every
+-- known sample in range towards its measurement (dt: s since the last call)
+function M.update(cw, sCentre, budget, zAt, dt)
   if not M.ON then return 0 end
   local g = st(cw)
+  local now = clock()
+  if not dt then dt = g.lastT and min(0.25, max(0, now - g.lastT)) or 0; g.lastT = now end
   local i0 = floor(sCentre / M.STEP + 0.5)
   local n = floor(cw.line.length / M.STEP)
   local used = 0
-  for k = 0, floor(M.RANGE_M / M.STEP) do
-    for _, i in ipairs(k == 0 and { i0 } or { i0 + k, i0 - k }) do
-      if i >= 0 and i <= n and g.off[i] == nil then
-        if used >= budget then return used end
-        used = used + 1
-        M.stats.checks = M.stats.checks + 1
-        g.off[i] = measure(cw, i * M.STEP, zAt)
+  local K = floor(M.RANGE_M / M.STEP)
+  local stepA = M.EASE_MS * dt
+  for k = 0, K do
+    for j = 1, (k == 0 and 1 or 2) do
+      local i = (k == 0 and i0) or (j == 1 and i0 + k or i0 - k)
+      if i >= 0 and i <= n then
+        local smp = g.k[i]
+        if (not smp or now - smp.t >= (smp.ok and M.REMEASURE_S or M.RETRY_S)) and used < budget then
+          used = used + 1
+          M.stats.checks = M.stats.checks + 1
+          local a, b = measure(cw, i * M.STEP, zAt)
+          if a then
+            if smp and smp.ok then
+              -- small changes are noise (another of the three probes' edges): keep the target
+              if abs(a - smp.ta) > M.KEEP_M or abs(b - smp.tb) > 0.05 then smp.ta, smp.tb = a, b end
+              smp.t = now
+            else
+              -- first measurement: start from what the neighbours show, so nothing jumps
+              local na, nb = M.mapAB(cw, i * M.STEP)
+              smp = { a = na, b = nb, ta = a, tb = b, ok = true, t = now }
+              g.k[i] = smp
+            end
+          elseif not smp then
+            g.k[i] = { ok = false, t = now }
+          else
+            smp.t = now
+          end
+        elseif smp and smp.ok and (smp.a ~= smp.ta or smp.b ~= smp.tb) then
+          local da = smp.ta - smp.a
+          smp.a = abs(da) <= stepA and smp.ta or smp.a + (da > 0 and stepA or -stepA)
+          local db = smp.tb - smp.b
+          local stepB = stepA / 6
+          smp.b = abs(db) <= stepB and smp.tb or smp.b + (db > 0 and stepB or -stepB)
+        end
       end
     end
   end
   return used
 end
 
--- the offset at s: interpolated between known samples; an unknown or bad sample counts as 0
-function M.at(cw, s)
-  if not M.ON or not cw or s ~= s then return 0 end
+-- a sample's shown (a, b); where it is unknown the nearest known one, held for HOLD samples and then eased to no change
+-- over FADE samples (contrarian review 2026-12-04: a hard edge after 2 samples moved cars up to 4 m at once)
+M.HOLD, M.FADE = 4, 8
+local function sampleAB(g, i)
+  local smp = g.k[i]
+  if smp and smp.ok then return smp.a, smp.b end
+  for d = 1, M.HOLD + M.FADE do
+    local p, q = g.k[i - d], g.k[i + d]
+    local hit = (p and p.ok and p) or (q and q.ok and q)
+    if hit then
+      local f = d <= M.HOLD and 1 or 1 - (d - M.HOLD) / M.FADE
+      return hit.a * f, 1 + (hit.b - 1) * f
+    end
+  end
+  return nil
+end
+
+-- the map at s: (a, b) with latGame = a + b lat; (0, 1) where nothing is known
+function M.mapAB(cw, s)
+  if not M.ON or not cw or s ~= s then return 0, 1 end
   local g = M.state[cw.id]
-  if not g or g.line ~= cw.line then return 0 end
+  if not g or g.line ~= cw.line then return 0, 1 end
   local u = s / M.STEP
   local i = floor(u)
-  local a, b = g.off[i] or 0, g.off[i + 1] or 0
-  return a + (b - a) * (u - i)
+  local a0, b0 = sampleAB(g, i)
+  local a1, b1 = sampleAB(g, i + 1)
+  if not a0 and not a1 then return 0, 1 end
+  a0, b0 = a0 or a1, b0 or b1
+  a1, b1 = a1 or a0, b1 or b0
+  local f = u - i
+  return a0 + (a1 - a0) * f, b0 + (b1 - b0) * f
+end
+
+-- our lateral offset (m right of our line, micro's lat) -> the game's (m right of our line, where it is drawn)
+function M.map(cw, s, lat)
+  local a, b = M.mapAB(cw, s)
+  return a + b * (lat or 0)
+end
+
+-- the inverse: where the game's lateral offset (e.g. the player's) falls in our lanes
+function M.unmap(cw, s, latGame)
+  local a, b = M.mapAB(cw, s)
+  return ((latGame or 0) - a) / b
+end
+
+-- 0.9.3 API: the shift at our centre line
+function M.at(cw, s)
+  local a = M.mapAB(cw, s)
+  return a
 end
 
 return M
