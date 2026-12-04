@@ -1074,9 +1074,11 @@ SUITES['bridge-ramps'] = {
 # 4-10 m off, swap-ins on the wrong level). Churn: tools/harness/churn_report.py runs/<run>
 I80_SLC = {'lat': 40.76442, 'lon': -111.97132, 's': 'here', 'cw': None, 'hour': 8.0, 'us': True}
 I215_EAST = {'lat': 40.65778, 'lon': -111.80698, 's': 'here', 'cw': None, 'hour': 8.0, 'us': True}
+_LANES = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lane_probe.lua'), encoding='utf-8').read()
 SUITES['drive-ut-i80'] = {
     'earth': True,
-    'steps': earth_start(**I80_SLC) + [{'do': 'config', **_PLAYER}] + _WARM + drive_steps(minutes=5),
+    'steps': earth_start(**I80_SLC) + [{'do': 'config', **_PLAYER}] + _WARM
+    + [{'do': 'lua', 'code': _LANES, 'timeout': 30, 'save': 'lanes'}] + drive_steps(minutes=5),
 }
 SUITES['drive-ut-i215'] = {
     'earth': True,

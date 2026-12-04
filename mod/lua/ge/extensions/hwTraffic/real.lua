@@ -418,16 +418,17 @@ end
 function M.blockedAt(x, y, dx, dy, len, width, self, spacing)
   local v = config.v
   spacing = spacing or v.realSpacing_m
-  local function test(veh, l, w)
+  local function test(veh, l, w, sp)
     local c = world.vehCentre(veh)
     local rx, ry = c.x - x, c.y - y
     if rx * rx + ry * ry > 900 then return false end
     local along = rx * dx + ry * dy
     local across = -rx * dy + ry * dx
-    return math.abs(along) < (len + l) / 2 + spacing and math.abs(across) < (width + w) / 2 + v.realSideGap_m
+    return math.abs(along) < (len + l) / 2 + (sp or spacing) and math.abs(across) < (width + w) / 2 + v.realSideGap_m
   end
   local pv = world.playerVehicle()
-  if pv and test(pv, world.vehLength(pv), 2.0) then return 'player' end
+  -- the player always keeps the full spacing (a stand-in set down 0.5 m from him crashed, UT run 20261204_003442)
+  if pv and test(pv, world.vehLength(pv), 2.0, v.realSpacing_m) then return 'player' end
   for _, o in ipairs(M.pool) do
     if o ~= self and o.state == 'bound' then
       local veh = world.getObj(o.vid)
