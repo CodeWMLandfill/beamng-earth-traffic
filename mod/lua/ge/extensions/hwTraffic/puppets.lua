@@ -195,6 +195,8 @@ end
 local LAMP_BRAKE, LAMP_TAIL, LAMP_AMBER, LAMP_HEAD = { 1, 0.05, 0.02, 1 }, { 0.6, 0.02, 0.02, 0.9 }, { 1, 0.55, 0.0, 1 },
   { 1, 0.95, 0.8, 1 }
 
+M.BLINK_S = 0.75
+
 -- Lamps drawn with the debug drawer (puppets and LOD 0 models): brake (decelerating > 1 m/s2), indicators while
 -- changing lane, head and tail lights at night. x, y, z = centre on the ground, dx, dy = direction of travel.
 function M.drawLights(car, x, y, z, dx, dy, len, width, tailZ, headZ, night, frameT)
@@ -208,7 +210,8 @@ function M.drawLights(car, x, y, z, dx, dy, len, width, tailZ, headZ, night, fra
     world.drawSphere(bx + rx * half, by + ry * half, h, 0.09, c)
     world.drawSphere(bx - rx * half, by - ry * half, h, 0.09, c)
   end
-  if car.lcT and ((frameT or 0) % 40) < 20 then
+  -- blink by the clock, not the frame count (40 frames was 0.3 s at 120 fps, 1.3 s at 30); M.BLINK_S a cycle
+  if car.lcT and (world.now() % M.BLINK_S) < M.BLINK_S / 2 then
     local side = car.lcDir or 1
     local fx2, fy2 = x + dx * back, y + dy * back
     local amber = LAMP_AMBER

@@ -262,9 +262,73 @@ function M.updateBeams(cam, night, poseOf)
   for i = used + 1, #beams do beamOff(i) end
   M.stats.beams = used
 end
+-- ------------------------------------------------------------------ indicator lights (0.9.3)
+-- Owner 2026-12-04: "blinkers don't use the in-game light". The amber spheres light nothing round them. The
+-- BLINKERS nearest LOD 0 cars changing lane within BLINK_RANGE_M of the camera get one pooled PointLight each, at the
+-- rear corner on the side they move to, on for the lit half of the blink (puppets.BLINK_S, the spheres' clock).
+-- Small radius, no shadows. Same engine calls as the beams, pcall'd: a failure turns them off for the session.
+M.BLINKERS, M.BLINK_RANGE_M = 4, 80
+local blinks, blinksBroken = {}, false
+local function blinkObj(i)
+  local b = blinks[i]
+  if b then return scenetree.findObjectById(b) end
+  if blinksBroken then return nil end
+  local ok, o = pcall(function()
+    local l = createObject('PointLight')
+    l:setField('radius', 0, '3.5')
+    l:setField('brightness', 0, '1.2')
+    l:setField('color', 0, '1 0.55 0.05 1')
+    l:setField('castShadows', 0, 'false')
+    l.canSave = false
+    l:registerObject('')
+    group():addObject(l)
+    return l
+  end)
+  if not ok or not o then blinksBroken = true; M.stats.blinkErr = tostring(o); return nil end
+  blinks[i] = o:getID()
+  return o
+end
+local blinkCand = {}
+function M.updateBlinkers(cam)
+  local n = 0
+  local lit = (world.now() % puppets.BLINK_S) < puppets.BLINK_S / 2
+  if cam and lit and not blinksBroken then
+    for car, it in pairs(M.byCar) do
+      if car.lcT and it.x then
+        local d = math.sqrt((it.x - cam.x) ^ 2 + (it.y - cam.y) ^ 2)
+        if d < M.BLINK_RANGE_M then n = n + 1; blinkCand[n] = car; car.blinkD = d end
+      end
+    end
+    for i = n + 1, #blinkCand do blinkCand[i] = nil end
+    table.sort(blinkCand, function(a, b) return a.blinkD < b.blinkD end)
+  end
+  local used = math.min(n, M.BLINKERS)
+  for i = 1, used do
+    local car = blinkCand[i]
+    local it = M.byCar[car]
+    local o = blinkObj(i)
+    if o and it then
+      local back, side = (car.len or 4.5) / 2 + 0.1, ((car.width or 1.9) / 2) * (car.lcDir or 1)
+      local rx, ry = it.dy, -it.dx
+      local px, py = it.x - it.dx * back + rx * side, it.y - it.dy * back + ry * side
+      pcall(function()
+        o:setPosition(vec3(px, py, it.z + 0.9))
+        o:setField('isEnabled', 0, 'true')
+      end)
+    end
+  end
+  for i = used + 1, #blinks do
+    local o = scenetree.findObjectById(blinks[i])
+    if o then pcall(function() o:setField('isEnabled', 0, 'false') end) end
+  end
+  M.stats.blinkers = used
+end
+
 local function clearBeams()
   for _, id in ipairs(beams) do local o = scenetree.findObjectById(id); if o then pcall(function() o:delete() end) end end
   beams = {}
+  for _, id in ipairs(blinks) do local o = scenetree.findObjectById(id); if o then pcall(function() o:delete() end) end end
+  blinks = {}
 end
 
 -- Called every frame by main: LOD 0 starts once one of our soft-body cars is a simple_traffic vehicle (its model's
@@ -572,7 +636,7 @@ M.newLeft = math.huge
 function M.update(set, poseOf, cam, night, frameT, cwOf)
   M.newLeft = config.v.newObjectsPerFrame or math.huge
   M.stats.shown = updateLevel(M.levels[1], set, poseOf, cam, night, frameT, cwOf)
-  if config.t.puppetLights then M.updateBeams(cam, night, poseOf) end
+  if config.t.puppetLights then M.updateBeams(cam, night, poseOf); M.updateBlinkers(cam) end
 end
 
 -- LOD 1 cars that have a model made from their LOD 0 model
