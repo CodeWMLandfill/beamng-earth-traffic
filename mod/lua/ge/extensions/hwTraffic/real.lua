@@ -685,7 +685,7 @@ end
 -- demote: the model car takes over from the vehicle's current state (already pinned), the vehicle parks
 M.LEAN_M = 0.6
 M.PULL_MS = 2.5
-M.STALL_REPLAN_S, M.STALL_GIVEUP_S = 6, 15
+M.STALL_REPLAN_S, M.STALL_GIVEUP_S, M.STALL_WRECK_M = 6, 15, 40
 M.REAL_T, M.REAL_S0_M = 1.3, 1.5
 M.STUCK_DEG = 60
 M.STUCK_S = 4
@@ -1026,8 +1026,8 @@ function M.updateBound(e, ms, by, steerNow)
     local horizon = (a > 0 and car.v < 3) and 3.0 or 1.0
     local target = math.max(0, math.min(v0, car.v + a * horizon))
     -- stall-i405 2026-12-04: a queue head asked 0.9 m/s (a = 0.3) and the game AI never pulled away at it. From a
-    -- stop with room to go (a > 0.2) the limit is at least PULL_MS; the longer soft-body gap (REAL_S0_M) is the margin
-    if a > 0.2 and car.v < M.PULL_MS then target = math.max(target, math.min(v0, M.PULL_MS)) end
+    -- stop with room to go (a > 0.5) the limit is at least PULL_MS; the longer soft-body gap (REAL_S0_M) is the margin
+    if a > 0.5 and car.v < M.PULL_MS then target = math.max(target, math.min(v0, M.PULL_MS)) end
     local t = now()
     local stuck = target > 0.5 and math.abs(vAlong) < 0.3 and t - (e.lastSpeedT or -1e9) > 2
     -- 2026-12-04 drive: soft bodies looked ~14 km/h slower than the drawn cars. Every 5 s per car: the speed asked and
@@ -1045,7 +1045,15 @@ function M.updateBound(e, ms, by, steerNow)
     -- ahead (speed asked 3-6 m/s) stood still for 20 minutes, and every car behind them with them; being near the
     -- stopped player, none was ever handed back. A car that should go but has not moved for STALL_REPLAN_S gets its
     -- route planned afresh; still standing after STALL_GIVEUP_S it goes back to the model, which moves it
+    -- (not a car held up by a wreck: stall-i405 2026-12-04, a pile-up across all lanes; those wait like the player)
+    local wreckAhead = false
     if target > 1 and math.abs(vAlong) < 0.3 then
+      for _, o in ipairs(M.pool) do
+        if o ~= e and o.state == 'bound' and o.car and o.car.wrecked and o.car.cwId == car.cwId
+          and o.car.s > car.s and o.car.s - car.s < M.STALL_WRECK_M then wreckAhead = true; break end
+      end
+    end
+    if target > 1 and math.abs(vAlong) < 0.3 and not wreckAhead then
       e.stallSince = e.stallSince or t
       if t - e.stallSince > M.STALL_REPLAN_S and not e.stallReplanned then
         e.stallReplanned = true
