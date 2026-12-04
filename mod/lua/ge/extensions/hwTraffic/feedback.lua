@@ -2,7 +2,7 @@
 -- Builds a prefilled GitHub issue-form URL and opens it in the player's browser.
 -- No token or network call is involved: the player submits the issue themselves.
 
--- luacheck: globals be core_levels getMissionFilename readFile openWebBrowser log beamng_version beamng_versionb
+-- luacheck: globals be core_levels getMissionFilename readFile openWebBrowser log beamng_version beamng_versionb hwTraffic_main
 
 local M = {}
 
@@ -46,6 +46,9 @@ function M.buildIssueUrl(info)
       "vehicle=" .. urlencode(info.vehicle),
       "log=" .. urlencode(logText),
     }
+    if info.whatHappened and info.whatHappened ~= "" then
+      parts[#parts + 1] = "what-happened=" .. urlencode(info.whatHappened)
+    end
     return table.concat(parts, "&")
   end
   -- Drop the oldest log lines until the URL fits.
@@ -100,8 +103,20 @@ function M.collectInfo()
   }
 end
 
--- Called by the UI app's button.
+-- Called by the in-game report window when the helper is not running (report.lua): the same form, with what the
+-- player wrote filled in.
+function M.openIssue(whatHappened)
+  local info = M.collectInfo()
+  info.whatHappened = tostring(whatHappened or ""):sub(1, 1500)
+  local url = M.buildIssueUrl(info)
+  if openWebBrowser then openWebBrowser(url) end
+  return url
+end
+
+-- Called by the UI app's button: the in-game report window when the traffic mod is loaded, else the browser form.
 function M.reportBug()
+  local main = rawget(_G, "hwTraffic_main")
+  if main and type(main.openReport) == "function" then main.openReport(); return end
   local url = M.buildIssueUrl(M.collectInfo())
   log("I", "hwTraffic_feedback", "Opening bug report: " .. url:sub(1, 120) .. "...")
   if openWebBrowser then
