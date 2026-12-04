@@ -6,7 +6,7 @@ local out = { cws = {} }
 local main = rawget(_G, 'hwTraffic_main')
 local S = main and main.S
 local P = function(n) return package.loaded['hwTraffic/' .. n] end
-local geo, world, ground, micro, config = P('geo'), P('world'), P('ground'), P('micro'), P('config')
+local geo, world, ground, micro, config, lanefix = P('geo'), P('world'), P('ground'), P('micro'), P('config'), P('lanefix')
 if not (S and S.W and S.cor) then return require('hwTraffic/diag').json({ err = 'no corridor' }) end
 local pp = world.playerVehicle():getPosition()
 local m = map.getMap()
@@ -33,7 +33,7 @@ for _, id in ipairs(S.cor.order) do
         n = n + 1; sumW = sumW + 2 * rr; sumOff = sumOff + off; sumR = sumR + 2 * rr / math.max(1, lanes)
         if #rows < 12 then
           rows[#rows + 1] = { s = math.floor(s), lanes = r2(lanes), ourW = r2(lanes * config.v.laneWidth_m), gameW = r2(2 * rr),
-            off = r2(off), oneWay = a.oneWay or nil }
+            off = r2(off), fix = lanefix and r2(lanefix.at(cw, s)) or nil, oneWay = a.oneWay or nil }
         end
       end
     end

@@ -1080,6 +1080,11 @@ SUITES['drive-ut-i80'] = {
     'steps': earth_start(**I80_SLC) + [{'do': 'config', **_PLAYER}] + _WARM
     + [{'do': 'lua', 'code': _LANES, 'timeout': 30, 'save': 'lanes'}] + drive_steps(minutes=5),
 }
+SUITES['drive-i5-lanes'] = {
+    'earth': True,
+    'steps': earth_start(**I5_DOWNTOWN_US) + [{'do': 'config', **_PLAYER}] + _WARM + [{'sleep': 20}]
+    + [{'do': 'lua', 'code': _LANES, 'timeout': 30, 'save': 'lanes'}] + drive_steps(minutes=6),
+}
 SUITES['drive-ut-i215'] = {
     'earth': True,
     'steps': earth_start(**I215_EAST) + [{'do': 'config', **_PLAYER}] + _WARM + drive_steps(minutes=5),
