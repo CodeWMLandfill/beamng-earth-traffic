@@ -295,7 +295,11 @@ function M.update(T, ctx)
               -- queue; forced into the queue as soft bodies they crashed (25 in 6 min). A car more than guardLat_m to
               -- the side (two lanes over) is near only by the closest-approach test below
               local side = n > 1e-6 and abs(rx * dy - ry * dx) / n or 0
-              if sqrt(d2) < nearM + size and side < v.guardLat_m then hit = true
+              -- I-5 run 20261204_013448: on-ramp cars (lane -1) running past the player stopped in lane 0 were 'near'
+              -- at 3 m; forced in one after another they crashed 40 m on (5 in 10 s). A ramp car beside a player who is
+              -- not on the ramp is guarded by the closest-approach test only
+              local rampBy = c.lane == -1 and cwId == p.cw and not (pc and pc.lane == -1)
+              if sqrt(d2) < nearM + size and side < v.guardLat_m and not rampBy then hit = true
               elseif tca <= v.guard_s then
                 local mx, my = rx + vx * tca, ry + vy * tca
                 hit = sqrt(mx * mx + my * my) < v.guardMiss_m + size * 0.5
