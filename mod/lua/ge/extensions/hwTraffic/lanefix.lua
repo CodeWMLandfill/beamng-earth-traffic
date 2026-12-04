@@ -31,6 +31,8 @@ M.REMEASURE_S = 8.0    -- a known sample is measured again after this long (a gr
 M.EASE_MS = 0.8        -- m/s: how fast a sample's map moves to a new measurement (no sideways jump of drawn cars)
 M.ALIGN_PREF_M = 1.0  -- another lane alignment must fit our line this much better than the median-side one
 M.LEVEL_M = 3.5      -- an edge this far above or below our road is another level
+M.STICK_M = 0.6      -- a re-measure keeps a sample's own pick while the game still offers it within this
+M.SWITCH_M = 2.5     -- ... unless the new pick is this much nearer our line (a wrong first pick: another road)
 M.KEEP_M = 0.5       -- a re-measure moving a sample less than this keeps the old target
 M.ALONG = 0.95         -- the edge must run within ~18 deg of our line
 M.state = {}           -- cwId -> { line, k = { [i] = sample } }; sample = { a, b (shown), ta, tb (target), ok, t }
@@ -76,7 +78,9 @@ local function st(cw)
             local a, b = mapG(old, sO)
             if a then
               local smp = old.k[floor(sO / M.STEP + 0.5)]
-              g.k[j] = { a = a - lO, b = b, ta = a - lO, tb = b, ok = true, t = smp and smp.t or 0, k = smp and smp.k }
+              -- (its own pick too, so the next re-measure keeps it: contrarian on the stickiness plan #3)
+              g.k[j] = { a = a - lO, b = b, ta = a - lO, tb = b, ok = true, t = smp and smp.t or 0, k = smp and smp.k,
+                free = smp and smp.free and smp.free - lO }
             end
           end
         end
@@ -314,6 +318,17 @@ function M.update(cw, sCentre, budget, zAt, dt)
           local a, b, cands = measure(cw, i * M.STEP, zAt)
           if a then
             if smp and smp.ok then
+              -- a re-measure keeps the sample's own pick while the game still offers it: at a lane-count taper on
+              -- I-405 the closest-road probes found another edge of the game's road at every other re-measure and
+              -- whole stretches flipped a game lane and back (lanes-i405, round 13 run)
+              if smp.free and cands then
+                local keep, kb
+                for c = 1, #cands, 2 do
+                  if abs(cands[c] - smp.free) <= M.STICK_M and (not keep or abs(cands[c] - smp.free) < abs(keep - smp.free))
+                  then keep, kb = cands[c], cands[c + 1] end
+                end
+                if keep and abs(a) > abs(keep) - M.SWITCH_M then a, b = keep, kb end
+              end
               smp.free, smp.cands, smp.t, smp.why = a, cands, now, nil
             else
               -- first measurement: start from what the neighbours show, so nothing jumps

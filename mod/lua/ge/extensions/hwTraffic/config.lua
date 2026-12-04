@@ -2,7 +2,7 @@
 -- change all of them. Values follow the v1 plan (Traffic mod v1: programming plan, 2026-12-01).
 local M = {}
 
-M.VERSION = '0.9.3-test+drive17'
+M.VERSION = '0.9.3-test+drive18'
 M.seed = nil          -- fixed traffic seed (test harness); nil = from the clock
 M.GIT_SHA = nil       -- set by the test harness (tools/harness) to the installed commit
 
@@ -65,6 +65,7 @@ M.v = {
   giveWay_s = 0.5,                -- last resort: a must car with no slot reached within this is hidden (it has no collision)
   giveWayClear_s = 1.0,           -- ... shown again once the player is this far from reaching it
   giveWayHold_s = 2.0,            -- ... but one within the forced spacing of him stays hidden (one behind him: while he moves and this long after he stops)
+  giveWayHoldAhead_s = 10.0,     -- ... one ahead of him in his lane this long into a stop (it is shown in the end if it cannot be bound)
   stallForce_s = 30,              -- a stalled soft body against the player is handed back (hidden) after this long
   stallSeenForce_s = 120,         -- ... and also while he looks at it, after this long
   gapOverride_s = 2.0,            -- a must car the player reaches within this is swapped in even next to a road-graph gap

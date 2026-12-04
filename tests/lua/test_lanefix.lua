@@ -343,4 +343,52 @@ function S.majority_between_two_alignments_keeps_the_own_pick()
   T.near(g.k[8].ta, -1.6, 0.01, 'a candidate within VOTE_M of the majority is taken')
 end
 
+-- lanes-i405 2026-12-04 (round 13 run): at a lane-count taper whole stretches flipped a game lane and back between
+-- re-measures (the closest-road probes found another edge of the game's road): a re-measure keeps the alignment a
+-- sample has while the game still offers it
+function S.remeasure_keeps_its_alignment_along_a_whole_stretch()
+  local cw = ourCw(3)
+  local roads = { { x = 3.0, r = 5.4, lanes = '+++', oneWay = true, north = true },
+                  { x = -0.8, r = 5.4, lanes = '+++', oneWay = true, north = true, hidden = true } }
+  withStubs(graph(roads), function()
+    local world = require('hwTraffic/world')
+    local savedNow, t = world.now, 1000
+    world.now = function() return t end
+    settle(cw, 500)
+    local before = drawnX(cw, 1, 500)
+    lanefix.jumps = nil
+    roads[2].hidden = false
+    t = t + lanefix.REMEASURE_S + 0.1
+    settle(cw, 500)
+    local during = drawnX(cw, 1, 500)
+    roads[2].hidden = true
+    t = t + lanefix.REMEASURE_S + 0.1
+    settle(cw, 500)
+    world.now = savedNow
+    T.near(before, 3.0, 0.05, 'on the game road first')
+    T.near(during, 3.0, 0.05, 'kept while the other edge is found')
+    T.near(drawnX(cw, 1, 500), 3.0, 0.05, 'still there (no flip and back)')
+    T.ok(#(lanefix.jumps or {}) == 0, 'no jumps logged')
+  end)
+end
+
+-- ... but a first pick on another road (ours not streamed in yet) is still corrected once ours is found (contrarian on
+-- the stickiness plan #2)
+function S.remeasure_still_corrects_a_first_pick_on_another_road()
+  local cw = ourCw(3)
+  local roads = { { x = 0.0, r = 5.4, lanes = '+++', oneWay = true, north = true, hidden = true },
+                  { x = -3.6, r = 5.4, lanes = '+++', oneWay = true, north = true } }
+  withStubs(graph(roads), function()
+    local world = require('hwTraffic/world')
+    local savedNow, t = world.now, 1000
+    world.now = function() return t end
+    settle(cw, 500)
+    roads[1].hidden = false
+    t = t + lanefix.REMEASURE_S + 0.1
+    settle(cw, 500)
+    world.now = savedNow
+    T.near(drawnX(cw, 1, 500), 0.0, 0.05, 'moved to our road')
+  end)
+end
+
 return S

@@ -492,7 +492,7 @@ function M.bindPose(car, cw, pl)
       end
       local x2, y2, dx2, dy2 = at(M.FORCED_SLIDE_M)
       -- blocking by him only falls as the slide grows: the full slide must clear him, then the least one that does
-      -- (bisection, 1.6 cm), plus 2 cm
+      -- (bisection, 1.6 cm), plus 10 cm
       if x2 and not blockedHim(x2, y2, dx2, dy2) then
         local lo, hi = 0, M.FORCED_SLIDE_M
         for _ = 1, 6 do
@@ -500,7 +500,8 @@ function M.bindPose(car, cw, pl)
           local x3, y3, dx3, dy3 = at(mid)
           if x3 and blockedHim(x3, y3, dx3, dy3) then lo = mid else hi = mid end
         end
-        local ds = math.min(M.FORCED_SLIDE_M, hi + 0.02)
+        -- (+10 cm: room for what is left of the swap offset after the lead, contrarian on the round 13b code #3)
+        local ds = math.min(M.FORCED_SLIDE_M, hi + 0.10)
         x2, y2, dx2, dy2 = at(ds)
         if x2 and not blockedHim(x2, y2, dx2, dy2) and not M.blockedByReal(x2, y2, dx2, dy2, car.len, w, nil, v.forcedSpacing_m) then
           return x2, y2, dx2, dy2, lat, dir * ds

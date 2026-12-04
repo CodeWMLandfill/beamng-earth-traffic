@@ -60,6 +60,12 @@ function S.slide_holds_when_he_sits_at_an_angle()
       local x = real.bindPose(X, ctx.lists.test.cw, { x = ctx.player.x, y = ctx.player.y, len = 4.6, width = 2.0,
         dx = ctx.player.dx, dy = ctx.player.dy })
       T.ok(x - (X.s - 2.3) <= real.FORCED_SLIDE_M + 1e-6, 'never slid more than FORCED_SLIDE_M')
+      -- (a margin for the swap-lead residual: contrarian on the round 13b code #3)
+      if math.abs(x - (X.s - 2.3)) > 1e-6 then
+        local _, y = real.bindPose(X, ctx.lists.test.cw)
+        T.ok(not real.blockedByPlayer(x, y, 1, 0, 4.6, 1.9, config.v.forcedSpacing_m + 0.08, ctx.player.x, ctx.player.y,
+          ctx.player.dx, ctx.player.dy, 4.6, 2.0), string.format('%d deg, %.1f m: 8 cm to spare', deg, gap))
+      end
     end
   end
 end
@@ -195,6 +201,81 @@ function S.car_behind_him_shows_in_a_long_stop()
   end
   config.v.realSlots = saved
   T.ok(not X.gaveWay, 'shown again')
+end
+
+-- Contrarian on the round 13b code:
+-- #1 a held car ahead (0.8-1.0 m off his nose, both stopped) was not a must car: with every slot a bubble car it was
+--    never bound, and held hidden for the whole stop. A held car may take the lowest-priority soft body.
+function S.held_car_ahead_takes_a_soft_body()
+  local saved = config.v.realSlots; config.v.realSlots = 1
+  local X, ctx, ms, W, player, l0 = setup(0.9, 0)
+  local Tt = tiers.new()
+  -- one soft body: stopped 25 m behind him in his lane (bubble, far less urgent than the car on his nose)
+  local R = cars.newPinned('real')
+  local sR = 2000 - 4.6 - 25
+  R.s, R.sPrev, R.v, R.lane, R.lat, R.latPrev, R.len, R.width, R.cwId = sR, sR, 0, 0, l0, l0, 4.6, 1.9, 'test'
+  micro.addPinned(ms, R)
+  tiers.onPromoted(Tt, R, 50)
+  X.gaveWay = true
+  Tt.heMovedAt = 100
+  ctx.freeSlots, ctx.slotCap, ctx.cam = 0, 1, { x = 2000, y = 0, z = 2, fx = 1, fy = 0, fz = 0, cosHalfFov = 0.5 }
+  tiers.update(Tt, ctx)
+  config.v.realSlots = saved
+  local freed = false
+  for _, c in ipairs(Tt.demote) do if c == R then freed = true end end
+  T.ok(freed, 'the soft body far behind is given up for the hidden car on his nose')
+end
+
+-- ... and one that cannot be bound at all is shown after giveWayHoldAhead_s of standing still
+function S.held_car_ahead_shows_in_a_long_stop()
+  local saved = config.v.realSlots; config.v.realSlots = 5
+  local X, ctx, ms, W, player, l0 = setup(0.3, 0)
+  X.gaveWay = true
+  local Tt = tiers.new()
+  Tt.heMovedAt = 100
+  local shownAt
+  for f = 0, 15 * 60 do
+    ctx.now = 100 + f / 60
+    ctx.freeSlots, ctx.slotCap, ctx.cam = 0, 5, { x = 2000, y = 0, z = 2, fx = 1, fy = 0, fz = 0, cosHalfFov = 0.5 }
+    tiers.update(Tt, ctx)
+    if not X.gaveWay and not shownAt then shownAt = f / 60 end
+  end
+  config.v.realSlots = saved
+  T.ok(shownAt and shownAt > 4 and shownAt <= config.v.giveWayHoldAhead_s + 0.1,
+    'shown after the hold ahead, not before (' .. tostring(shownAt) .. ')')
+end
+
+-- #2 "ahead" had no lane check: a car diagonally ahead half in the next lane was held for the whole stop
+function S.car_diagonally_ahead_in_the_next_lane_shows_in_a_stop()
+  local saved = config.v.realSlots; config.v.realSlots = 5
+  local X, ctx, ms, W, player, l0 = setup(0.5, 0)
+  local sgn = micro.laneLat(ms.cw, 1, 2000) > l0 and 1 or -1
+  X.lat, X.latPrev = l0 + sgn * 1.5, l0 + sgn * 1.5
+  X.gaveWay = true
+  local Tt = tiers.new()
+  Tt.heMovedAt = 100
+  for f = 0, 4 * 60 do
+    ctx.now = 100 + f / 60
+    ctx.freeSlots, ctx.slotCap, ctx.cam = 0, 5, { x = 2000, y = 0, z = 2, fx = 1, fy = 0, fz = 0, cosHalfFov = 0.5 }
+    tiers.update(Tt, ctx)
+  end
+  config.v.realSlots = saved
+  T.ok(not X.gaveWay, 'shown 2 s into the stop like a car behind him')
+end
+
+-- #4 the plain-bind check used the drawn pose: a car mid lane change drawn clear of him is set down on its lane centre
+function S.car_mid_lane_change_is_judged_at_its_bind_spot()
+  local saved = config.v.realSlots; config.v.realSlots = 5
+  local savedF = config.v.forceAt_s; config.v.forceAt_s = 0
+  local X, ctx, ms = setup(1.5, 0, 20)
+  local sgn = micro.laneLat(ms.cw, 1, 2000) > micro.laneLat(ms.cw, 0, 2000) and 1 or -1
+  X.v = 20
+  X.lat, X.latPrev = X.lat + sgn * 2.7, X.lat + sgn * 2.7     -- drawn 2.7 m over, its lane still his
+  local Tt = tiers.new()
+  ctx.freeSlots, ctx.slotCap, ctx.cam = 1, 5, { x = 2000, y = 0, z = 2, fx = 1, fy = 0, fz = 0, cosHalfFov = 0.5 }
+  tiers.update(Tt, ctx)
+  config.v.realSlots, config.v.forceAt_s = saved, savedF
+  T.ok(X.promoteForced, 'a forced bind: a plain one would be refused for him at its lane centre')
 end
 
 return S
