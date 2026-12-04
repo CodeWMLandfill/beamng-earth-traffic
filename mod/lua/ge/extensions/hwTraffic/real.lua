@@ -259,6 +259,20 @@ function M.clearOf(r, veh)
   return r.clear or 0.5
 end
 
+-- the refnode spot that puts the middle of this vehicle's box at (x, y), heading (dx, dy); measured once per pool car
+function M.refCentre(r, veh, x, y, dx, dy)
+  if r.refOff == nil then
+    local a, sd = world.vehRefOffset(veh)
+    r.refOff = a and { a, sd } or false
+  end
+  if not r.refOff then return x, y end
+  local n = math.sqrt(dx * dx + dy * dy)
+  if n < 1e-6 then return x, y end
+  local fx, fy = dx / n, dy / n
+  local a, sd = r.refOff[1], r.refOff[2]
+  return x - fx * a - fy * sd, y - fy * a + fx * sd
+end
+
 -- teleport keeping the physics state + set the velocity (the swap fast path)
 function M.teleVel(veh, pos, dir, speed, clear)
   local up = vec3(0, 0, 1)
@@ -546,6 +560,9 @@ function M.finishBind(e)
   local dir, zMid = M.roadDir(cw, x, y, g, dx, dy, withTrailer and e.tractorLen or car.len)
   if zMid then g = math.max(g, zMid) end
   local speed = car.v
+  -- the body's middle on the model car's middle, not the refnode (0.9.3: soft-body swap-ins moved 0.5-2 m)
+  -- (not a semi with its trailer: the hitch is measured from the tractor's refnode)
+  if not withTrailer then x, y = M.refCentre(e, veh, x, y, dx, dy) end
   local ok, err = pcall(M.teleVel, veh, vec3(x, y, g), dir, speed, M.clearOf(e, veh))
   if ok and withTrailer then
     -- the trailer behind it, on the same lane at the same speed, then hitched (UNVERIFIED: hwTrafficVE.couple)

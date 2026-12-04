@@ -160,6 +160,31 @@ function S.swap_uses_the_model_ride_height()
     0.5, 1e-6, 'no box: the old clearance')
 end
 
+-- 0.9.3 (owner: soft-body swap-ins jump; LOD-cycle trace L0>R moved 0.5-2 m in about half the swaps): the swap puts the
+-- middle of the car's box on the model car's middle, not its reference node (here 1.3 m ahead of the middle, 0.2 m left)
+function S.swap_puts_the_box_middle_on_the_model_car()
+  require('engine_stub')
+  local real = require('hwTraffic/real')
+  local world = require('hwTraffic/world')
+  local E = require('engine_stub')
+  -- facing +y: refnode at (0, 0), box middle 1.3 m behind it and 0.2 m to its right (+x)
+  local veh = E.newVehicle(vec3(0, 0, 100), vec3(0, 1, 0), 0)
+  veh.getSpawnWorldOOBB = function()
+    return { getCenter = function() return vec3(0.2, -1.3, 100.5) end, getHalfExtents = function() return vec3(1, 2.4, 0.7) end }
+  end
+  local a, sd = world.vehRefOffset(veh)
+  T.near(a, -1.3, 1e-6, 'box middle 1.3 m behind the refnode')
+  T.near(sd, 0.2, 1e-6, 'and 0.2 m to its right')
+  -- placed heading east (+x) with the middle at (500, 40): refnode 1.3 m ahead (east), 0.2 m left of the middle (north)
+  local e = {}
+  local x, y = real.refCentre(e, veh, 500, 40, 1, 0)
+  T.near(x, 501.3, 1e-6, 'refnode ahead of the middle')
+  T.near(y, 40.2, 1e-6, 'refnode left of the middle')
+  local e2 = {}
+  local x2, y2 = real.refCentre(e2, { getSpawnWorldOOBB = function() error('no box') end }, 500, 40, 1, 0)
+  T.eq(x2, 500, 'no box: unchanged'); T.eq(y2, 40, 'no box: unchanged y')
+end
+
 -- BeamNG.Earth, I-405 harness run 2026-12-02: every puppet drawn at height 0, 47 m under the road. The player was
 -- set down before the terrain streamed in, so the first profile was measured on the flat placeholder at z 0 (every
 -- ray hits it). Measured samples were never measured again, so after the terrain loaded (and the player was put on
