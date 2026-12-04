@@ -86,6 +86,38 @@ function S.profile_takes_the_deck_the_road_graph_is_on()
   if not savedVec then vec3 = nil end
 end
 
+-- 2026-12-04 drive (I-5 WA s 5400): a crossing road on an overpass is the closest graph edge under it; its height
+-- must not be taken (the profile jumped to the deck every remeasure and the cars with it)
+function S.profile_ignores_a_crossing_overpass_in_the_graph()
+  local saved, savedVec, savedMap = rawget(_G, 'be'), rawget(_G, 'vec3'), rawget(_G, 'map')
+  local function deck(y) return (y >= 990 and y <= 1010) and 7 or nil end
+  be = { getSurfaceHeightBelow = function(_, p)
+    local d = deck(p.y)
+    if d and d <= p.z then return d end
+    return 0
+  end }
+  if not savedVec then vec3 = function(x, y, z) return { x = x, y = y, z = z } end end
+  -- our road along y on the ground (nodes every 50 m); the crossing road runs along x at y 1000, 7 m up
+  local nodes = { cA = { pos = { x = -100, y = 1000, z = 7 } }, cB = { pos = { x = 100, y = 1000, z = 7 } } }
+  for y = 0, 2000, 50 do nodes[y] = { pos = { x = 0, y = y, z = 0 } } end
+  map = { getMap = function() return { nodes = nodes } end,
+    findClosestRoad = function(p)
+      if math.abs(p.y - 1000) < 12 then return 'cA', 'cB', 0 end    -- our edge is farther (offset, missing)
+      local a = math.max(0, math.min(1950, math.floor(p.y / 50) * 50))
+      return a, a + 50, 0
+    end }
+  local pts = {}
+  for y = 0, 2000, 50 do pts[#pts + 1] = { 0, y, 0 } end
+  local cw = { id = 'NB', line = geo.polyline(pts) }
+  ground.reset()
+  ground.seed(cw, 500, 0, 0)
+  local i0 = 50
+  for t = 1, 20 do ground.update(cw, i0, 700, 700, t * 3, 200) end
+  T.near(ground.at(cw, 1000), 0, 0.6, 'under the overpass: our road, not the crossing deck')
+  be, map = saved, savedMap
+  if not savedVec then vec3 = nil end
+end
+
 -- of the profile a car keeps the nearest profile height instead of dropping to the line height 30 m below.
 function S.car_height_is_steady()
   local saved = rawget(_G, 'be')

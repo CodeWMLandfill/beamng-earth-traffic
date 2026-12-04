@@ -46,6 +46,7 @@ M.v = {
   guard_s = 4.0, guardMiss_m = 2.5, guardNear_m = 7.0, guardRange_m = 260,      -- (guard_s 3 until 0.9.3)
   realSpacing_m = 2.0,            -- a swap-in needs this much clear road ahead and behind (other vehicles, player)
   realSideGap_m = 0.6,            -- ... and this much beside it
+  forcedSpacing_m = 0.5,          -- ... a forced swap (the player about to touch the car) only this much (0.9.3)
   hiddenDist_m = 30,              -- a swap farther than this counts as hidden
   incumbentBonus_s = 0.3,
   bubbleKeep_s = 3.0,             -- a soft body this new is not displaced by a bubble car (tiers.lua: in jams they

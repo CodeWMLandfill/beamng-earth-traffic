@@ -1067,3 +1067,18 @@ SUITES['bridge-ramps'] = {
     'earth': True,
     'steps': earth_start(**I405_I90) + [{'do': 'config', **_PLAYER}] + _WARM + structure_drive('ramps', 4),
 }
+
+
+# 2026-12-04 drive findings (Utah, owner's drive notes hwTraffic-drive-notes-2026-12-04.md): I-80 eastbound into Salt
+# Lake City (the corridor loaded one carriageway: only oncoming traffic), and I-215 on the east bench (road heights
+# 4-10 m off, swap-ins on the wrong level). Churn: tools/harness/churn_report.py runs/<run>
+I80_SLC = {'lat': 40.76442, 'lon': -111.97132, 's': 'here', 'cw': None, 'hour': 8.0, 'us': True}
+I215_EAST = {'lat': 40.65778, 'lon': -111.80698, 's': 'here', 'cw': None, 'hour': 8.0, 'us': True}
+SUITES['drive-ut-i80'] = {
+    'earth': True,
+    'steps': earth_start(**I80_SLC) + [{'do': 'config', **_PLAYER}] + _WARM + drive_steps(minutes=5),
+}
+SUITES['drive-ut-i215'] = {
+    'earth': True,
+    'steps': earth_start(**I215_EAST) + [{'do': 'config', **_PLAYER}] + _WARM + drive_steps(minutes=5),
+}

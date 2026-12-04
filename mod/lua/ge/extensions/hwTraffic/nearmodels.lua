@@ -217,6 +217,20 @@ local function beamOff(i)
   if o then pcall(function() o:setField('isEnabled', 0, 'false') end) end
 end
 local cand = {}
+
+-- owner 2026-12-04: "load roads outward from the player, nearest first, so traffic doesn't snap in all at once".
+-- New objects are made newObjectsPerFrame a frame: the set is walked nearest the camera first (car.camD from
+-- tiers.updatePuppets), so the cars next to the player get theirs first. Reused array, no garbage.
+local nearestBuf = {}
+local function byCamD(a, b) return (a.camD or 1e9) < (b.camD or 1e9) end
+local function nearestFirst(set)
+  local n = 0
+  for car in pairs(set) do n = n + 1; nearestBuf[n] = car end
+  for i = n + 1, #nearestBuf do nearestBuf[i] = nil end
+  table.sort(nearestBuf, byCamD)
+  return nearestBuf, n
+end
+
 function M.updateBeams(cam, night, poseOf)
   local n = 0
   if night and cam and not beamsBroken then
@@ -479,7 +493,9 @@ local function updateLevel(L, set, poseOf, cam, night, frameT, cwOf)
   if L.level == 0 then M.countClaims(set) end
   local horizon = config.v.promoteHorizonFree_s + 2
   local nowT = frameT or 0
-  for car in pairs(set) do
+  local order, nOrder = nearestFirst(set)
+  for oi = 1, nOrder do
+    local car = order[oi]
     -- close to its swap and its soft body is taken: another config of its look, while out of view
     if L.level == 0 and car.near and (car.reachT or math.huge) < horizon and cam and (car.relookAt or 0) <= nowT then
       car.relookAt = nowT + 30           -- frames: about twice a second
@@ -519,9 +535,13 @@ local function updateLevel(L, set, poseOf, cam, night, frameT, cwOf)
       if ok then
         shown = shown + 1
         if config.t.puppetLights then
+          -- owner 2026-12-04: "fake lights not on the right spots of the LOD models". The lamps went at the model
+          -- car's length and our lookalike's lamp heights; the mesh drawn is the game's model, measured (box): its
+          -- own length, width, and the lamp heights scaled to its height
           local vr = car.variant or {}
-          puppets.drawLights(car, x, y, z, dx, dy, car.len or box.len, car.width or box.width, vr.tailZ or 0.9,
-            vr.headZ or 0.8, night, frameT)
+          local hk = (box.height and vr.height and vr.height > 0) and box.height / vr.height or 1
+          puppets.drawLights(car, x, y, z, dx, dy, box.len or car.len, box.width or car.width, (vr.tailZ or 0.9) * hk,
+            (vr.headZ or 0.8) * hk, night, frameT)
         end
       end
     end

@@ -412,15 +412,19 @@ end
 -- Is the spot (centre x, y, heading dx, dy) too close to the player or a bound real car? Returns who, or nil.
 -- Clearance in the target's frame: realSpacing_m along the road, realSideGap_m across (cars in the next lane at
 -- 3.65 m are fine).
-function M.blockedAt(x, y, dx, dy, len, width, self)
+-- spacing: clear road ahead and behind (default realSpacing_m). 2026-12-04 drive: 753 binds "blocked by real" in one
+-- evening, the car about to be hit among them: a forced bind (the player about to touch it) needs only
+-- forcedSpacing_m, the stand-in still never lands inside another car
+function M.blockedAt(x, y, dx, dy, len, width, self, spacing)
   local v = config.v
+  spacing = spacing or v.realSpacing_m
   local function test(veh, l, w)
     local c = world.vehCentre(veh)
     local rx, ry = c.x - x, c.y - y
     if rx * rx + ry * ry > 900 then return false end
     local along = rx * dx + ry * dy
     local across = -rx * dy + ry * dx
-    return math.abs(along) < (len + l) / 2 + v.realSpacing_m and math.abs(across) < (width + w) / 2 + v.realSideGap_m
+    return math.abs(along) < (len + l) / 2 + spacing and math.abs(across) < (width + w) / 2 + v.realSideGap_m
   end
   local pv = world.playerVehicle()
   if pv and test(pv, world.vehLength(pv), 2.0) then return 'player' end
@@ -541,7 +545,8 @@ function M.finishBind(e)
     g = car.zSmooth
   end
   -- clear space: never teleport into another real car or the player
-  local blocker = M.blockedAt(x, y, dx, dy, withTrailer and e.tractorLen or car.len, car.width or 1.9, e)
+  local blocker = M.blockedAt(x, y, dx, dy, withTrailer and e.tractorLen or car.len, car.width or 1.9, e,
+    car.promoteForced and config.v.forcedSpacing_m or nil)
   if blocker then
     M.stats.blocked = M.stats.blocked + 1
     -- the stand-in has not moved yet (a standby car is still held out of sight, a parked one was woken where it

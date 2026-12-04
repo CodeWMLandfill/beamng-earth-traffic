@@ -272,6 +272,20 @@ end
 
 -- set = { [car] = true } from tiers.updatePuppets (plus forced ones); poseOf(car) -> x, y, z, dx, dy (centre)
 -- cam for the pixel-skip rule
+
+-- owner 2026-12-04: "load roads outward from the player, nearest first, so traffic doesn't snap in all at once".
+-- New objects are made newObjectsPerFrame a frame: the set is walked nearest the camera first (car.camD from
+-- tiers.updatePuppets), so the cars next to the player get theirs first. Reused array, no garbage.
+local nearestBuf = {}
+local function byCamD(a, b) return (a.camD or 1e9) < (b.camD or 1e9) end
+local function nearestFirst(set)
+  local n = 0
+  for car in pairs(set) do n = n + 1; nearestBuf[n] = car end
+  for i = n + 1, #nearestBuf do nearestBuf[i] = nil end
+  table.sort(nearestBuf, byCamD)
+  return nearestBuf, n
+end
+
 function M.update(set, poseOf, cam, night, frameT, cwOf)
   local v = config.v
   local shown = 0
@@ -284,7 +298,9 @@ function M.update(set, poseOf, cam, night, frameT, cwOf)
     if not set[car] or car.tier == 'real' or car.removed then letGo(car, it) end
   end
   local flip = config.t.puppetFlip
-  for car in pairs(set) do
+  local order, nOrder = nearestFirst(set)
+  for oi = 1, nOrder do
+    local car = order[oi]
     if car.tier ~= 'real' and not car.removed then
       local vr = M.variantOf(car)
       local shape = M.shapeFile(vr)
