@@ -15,7 +15,7 @@ local min, max, abs, floor, huge, sqrt = math.min, math.max, math.abs, math.floo
 
 function M.new(cw, seed)
   return { cw = cw, cars = {}, by = {}, t = 0, r = cars.rng(seed or 7), blocks = {}, slow = {},
-    sA = nil, sB = nil, wa = nil, wb = nil, ghost = {}, decided = {},
+    sA = nil, sB = nil, wa = nil, wb = nil, ghost = {}, eased = {}, decided = {},
     stats = { lc = 0, inserted = 0, rampIn = 0, exited = 0, leftWindow = 0, spawned = 0, returned = 0,
       capped = 0, insertFail = 0, forcedMerge = 0 },
     -- semi share from the road's data (usdata demand), else config.v.truckShare
@@ -48,7 +48,8 @@ M.rampZone = rampZone
 local function lanesSmooth(cw, s)
   local c = cw.cells
   local k = floor(s / c.len + 0.5)
-  local a, b = c.lanes[max(1, min(c.n, k))], c.lanes[max(1, min(c.n, k + 1))]
+  local L = c.lanesRef or c.lanes                  -- the through lanes stay put past an auxiliary lane (corridor)
+  local a, b = L[max(1, min(c.n, k))], L[max(1, min(c.n, k + 1))]
   if a == b then return a end
   local t = max(0, min(1, (s - (k * c.len - 60)) / 120))
   t = t * t * (3 - 2 * t)
@@ -57,6 +58,27 @@ end
 M.lanesSmooth = lanesSmooth
 
 -- Lateral offset of a lane at s (lane -1 is one lane right of lane 0).
+-- The player passing a slow edge lane fast, near its outer side, is beside it on the shoulder even where our line
+-- sits a metre or two off the game's road (in-game run 2026-12-03, I-405: the right shoulder was read as lane 0 and
+-- the queue he passed was swapped in and out, 19 soft-body crashes). Called after pin for the player only.
+M.PASS_MS = 8          -- faster than every car in the edge lane beside him by this much
+M.PASS_U = 0.25        -- and within this many lane widths of the outer line (or past it)
+function M.passingShoulder(ms, d)
+  if d.shoulder or not d.u or (d.v or 0) < M.PASS_MS then return d.shoulder end
+  local n = d.nLanes or 1
+  local edge
+  if d.u <= -0.5 + M.PASS_U then edge = 0 elseif d.u >= n - 0.5 - M.PASS_U then edge = n - 1 else return nil end
+  local seen = false
+  for _, c in ipairs(ms.cars) do
+    if c ~= d and c.lane == edge and not c.shoulder and abs(c.s - d.s) < 30 then
+      if c.v > d.v - M.PASS_MS then return nil end
+      seen = true
+    end
+  end
+  if seen then d.shoulder, d.lane = true, edge end
+  return d.shoulder
+end
+
 function M.laneLat(cw, lane, s)
   return corridor.laneOffset(lane, lanesSmooth(cw, s))
 end
@@ -78,9 +100,11 @@ function M.sortLanes(ms)
   local by = ms.by
   for k in pairs(by) do by[k] = nil end
   for _, c in ipairs(ms.cars) do
-    local l = by[c.lane]
-    if not l then l = {}; by[c.lane] = l end
-    l[#l + 1] = c
+    if not c.shoulder then                         -- a car on the shoulder is in no lane (M.pin)
+      local l = by[c.lane]
+      if not l then l = {}; by[c.lane] = l end
+      l[#l + 1] = c
+    end
   end
   for _, l in pairs(by) do table.sort(l, function(a, b) return a.s < b.s end) end
   return by
@@ -427,7 +451,7 @@ end
 M.macroSetWindow = macroSetWindow
 
 -- Spawn the cars of macro cell i into the micro window (cell just entered the window).
-local function spawnCell(ms, st, i, by, env)
+local function spawnCell(ms, st, i, by, env, fresh)
   local cw = ms.cw
   local c = cw.cells
   local n = st.k[i] * c.len
@@ -448,8 +472,16 @@ local function spawnCell(ms, st, i, by, env)
     local nl = floor(perLane + (l < spawnN - floor(perLane) * lanes and 1 or 0))
     for k = 1, nl do
       local s = s0 + (k - 0.5 + (ms.r() - 0.5) * 0.6) * c.len / max(nl, 1)
-      local d = tryInsert(ms, l, s, vCell, true, by)
-      if d then placed = placed + 1 end
+      -- after the first load (main.lua, env.noSpawnNear): nothing appears near the camera; the car stays a ghost
+      -- in its cell and the traffic around drives into the gap (owner 2026-12-03: "it should ease in")
+      -- only in a window that opens (fresh): cells entering at the edge of a moving window spawn as before
+      if fresh and env and env.noSpawnNear and env.noSpawnNear(cw, s) then
+        ms.stats.eased = (ms.stats.eased or 0) + 1
+        ms.eased[i] = (ms.eased[i] or 0) + 1
+      else
+        local d = tryInsert(ms, l, s, vCell, true, by)
+        if d then placed = placed + 1 end
+      end
     end
   end
   -- cars over the cap, cars that did not fit and the fractional rest stay as ghosts (conservation)
@@ -491,7 +523,7 @@ function M.setWindow(ms, st, sCenter, ahead, behind, _by, env)
       end
     end
     ms.cars = keep
-    for i = oa, ob do if i < wa or i > wb then ms.ghost[i] = nil end end
+    for i = oa, ob do if i < wa or i > wb then ms.ghost[i], ms.eased[i] = nil, nil end end
   end
   -- the entry queue: a window at the corridor start holds real queued cars in pendingIn
   if st then
@@ -504,7 +536,7 @@ function M.setWindow(ms, st, sCenter, ahead, behind, _by, env)
   local by = M.sortLanes(ms)
   if st then
     for i = wa, wb do
-      if not oa or i < oa or i > ob then spawnCell(ms, st, i, by, env) end
+      if not oa or i < oa or i > ob then spawnCell(ms, st, i, by, env, not oa) end
     end
     macroSetWindow(ms, st)
   end
@@ -520,6 +552,22 @@ function M.step(ms, st, dt, env)
   ms.t = ms.t + dt
   local by = M.sortLanes(ms)
   insertArrivals(ms, st, by, env)
+  -- eased cars (spawnCell) come back twice a second each where their spot is no longer near or in view
+  if next(ms.eased) and ((ms.t % 0.5) < dt) then
+    for i, n in pairs(ms.eased) do
+      if n >= 1 and (ms.ghost[i] or 0) >= 1 then
+        local c = cw.cells
+        local s = (i - 1 + ms.r()) * c.len
+        local lane = floor(ms.r() * c.lanes[i])
+        if not (env and env.noSpawnNear and env.noSpawnNear(cw, s)) and tryInsert(ms, lane, s, st and st.v[i] or 25, true, by) then
+          ms.eased[i], ms.ghost[i] = n - 1, ms.ghost[i] - 1
+          ms.stats.spawned = ms.stats.spawned + 1
+        end
+      else
+        ms.eased[i] = nil
+      end
+    end
+  end
   by = M.sortLanes(ms)
   -- lane-change decisions (each driver about once per second; urgent ones every step)
   for _, d in ipairs(ms.cars) do
@@ -672,10 +720,19 @@ function M.pin(ms, d, s, lat, vAlong, acc)
   -- hysteresis: keep the current lane until the car is 0.35 lane widths past the boundary (a car on a lane line
   -- flipped lanes every frame, and the cars around it re-planned each time)
   if d.lane and d.lane >= 0 and d.lane < n and lane ~= d.lane and math.abs(u - d.lane) < 0.85 then lane = d.lane end
-  if lane < 0 then lane = rampZone(ms.cw, s) and -1 or 0 end
+  -- 0.9.3 (owner: stutter driving fast on the shoulder beside stop-and-go traffic): a car past the outer line by more
+  -- than SHOULDER_U lane widths is on the shoulder, not in a lane. It was clamped into the edge lane as a car there:
+  -- the queue braked behind it, separate() pushed every car it passed along the lane, and the bubble took two lanes
+  -- of it (about 10 soft-body swaps a second). A shoulder car is now kept out of the lanes (sortLanes): nobody follows
+  -- it, nothing is pushed, and the bubble takes only cars it really comes near (tiers.inBubble).
+  local off = lane < 0 and not rampZone(ms.cw, s)
+  d.shoulder = d.offRoad or (off and u < -0.5 - M.SHOULDER_U) or (lane >= n and u > n - 0.5 + M.SHOULDER_U) or nil
+  d.u, d.nLanes = u, n
+  if lane < 0 then lane = off and 0 or -1 end
   if lane >= n then lane = n - 1 end
   d.lane = lane
 end
+M.SHOULDER_U = 0.3
 
 -- add / remove a pinned car (player or real) to this carriageway's model
 function M.addPinned(ms, d)

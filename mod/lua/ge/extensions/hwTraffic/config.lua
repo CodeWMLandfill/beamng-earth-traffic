@@ -2,7 +2,7 @@
 -- change all of them. Values follow the v1 plan (Traffic mod v1: programming plan, 2026-12-01).
 local M = {}
 
-M.VERSION = '0.9.2-test+data'
+M.VERSION = '0.9.2-test+playtest2+world+map'
 M.seed = nil          -- fixed traffic seed (test harness); nil = from the clock
 M.GIT_SHA = nil       -- set by the test harness (tools/harness) to the installed commit
 
@@ -16,6 +16,17 @@ M.modEnabled = true
 M.v = {
   -- real cars (tier 1)
   realSlots = 10,
+  -- the game's own traffic off the highways (worldtraffic.lua, config.t.worldTraffic). Aidan: physics cars are always
+  -- capped at 10, so our soft bodies and the game's active traffic cars share physicsCap (the mod first on highways)
+  physicsCap = 10,
+  worldMax = 8,                   -- the game's traffic cars active away from our highways
+  worldNearHighway = 2,           -- ... at most this many while the player is on or beside one of our highways
+  worldLaneMargin_m = 1.5,        -- a game car within the lanes + this of one of our carriageways is on our highway
+  worldAlongCos = 0.85,           -- ... when it heads along it (|cos| above this: not a bridge or a crossing road)
+  worldOnHighway_s = 1.0,         -- ... for this long: then it is parked (out of the game's traffic) at a hidden moment
+  worldRespawnDist_m = 150,       -- farther than this from the camera counts as hidden even in view
+  worldUnparkCool_s = 3,          -- away from our highways, one parked game car goes back to the game this often
+  worldPinRange_m = 400,          -- a game car on our highway this close is pinned into our model (model cars follow it)
   -- 0.8.2 (owner: "be more picky about what cars are loaded near the player"): LOD 0 is the soft body's own
   -- look now, so a car goes soft body later (7 -> 4.5 s, busy 4 -> 3 s) and back sooner (9 -> 6 s): fewer
   -- soft bodies running physics at once (~0.2 ms each), the pool stays 24 for the variety
@@ -27,11 +38,25 @@ M.v = {
   -- bubbleBase_m + closing speed x bubbleTime_s, MUST be real. It goes first, ignores the hidden-moment rule, may
   -- take the slot of any real car outside the bubble at once, and up to bubblePromotionsPerFrame swap per frame.
   bubbleAhead_m = 35, bubbleBehind_m = 20, bubbleTime_s = 2.5, bubblePromotionsPerFrame = 3,
+  -- contact guard (0.9.3, owner: "if I fly into oncoming at high speed i phase through cars", "the swap to softbody HAS
+  -- to happen if a player is directly in bound"): any model car on ANY carriageway (oncoming too, the player beside the
+  -- road or on the shoulder too) whose closest approach to the player, from both world velocities, comes within
+  -- guardMiss_m inside guard_s, or that is within guardNear_m now, MUST be real (like the bubble)
+  guard_s = 3.0, guardMiss_m = 2.5, guardNear_m = 7.0, guardRange_m = 260,
   realSpacing_m = 2.0,            -- a swap-in needs this much clear road ahead and behind (other vehicles, player)
   realSideGap_m = 0.6,            -- ... and this much beside it
   hiddenDist_m = 30,              -- a swap farther than this counts as hidden
   incumbentBonus_s = 0.3,
   bubbleKeep_s = 3.0,             -- a soft body this new is not displaced by a bubble car (tiers.lua: in jams they
+  besideRange_m = 500,            -- off the lanes but this near a carriageway: still traffic round the player (main)
+  shoulderClear_m = 0.8,          -- a player on the shoulder: bubble only cars within this side gap (tiers.inBubble)
+  auxRun_m = 1600,                -- a wider stretch this short is auxiliary lanes on the right (corridor.anchorLanes)
+  besideMax_s = 30,               -- ... for at most this long at a time (main.locatePlayer)
+  easeNear_m = 120,               -- after the first load, no car is spawned this close to the camera (micro.spawnCell)
+  easeView_m = 300,               -- ... nor this close inside the camera's view: traffic drives in instead
+  wreckDamage = 4000,             -- a soft body with more damage than this is a wreck (map.objects damage, real.updateBound)
+  wreckKeep_m = 300,              -- a wreck stays a soft body until the player is this far away (tiers.update)
+  wreckYield_m = 30,              -- ... but a car the player is about to hit takes its slot when it is farther than this
   bubbleKeepBelow_ms = 8,         -- (bubbleKeep_s only while the player is slower than this: queues)
   displacedCool_s = 2.0,          -- churned every second); a displaced one waits this long before it may come back
   minResidency_s = 0.5,
@@ -60,6 +85,8 @@ M.v = {
                                   -- (17: 58 %, 32: 92 %; offline, parked player, 10 min). Parked cars cost no physics
   matchSemiMismatch = 20,         -- cost of a semi for a car or a car for a semi: only ever taken when forced
   poolSpawnGap_s = 0.5,           -- one spawn at a time (a spawn stalls the game 0.2-1 s)
+  coverBuildMs = 40,              -- LOD 1 model building per frame while the pool's loading screen is up (main.lua)
+  newObjectsPerFrame = 4,         -- new LOD 0 / LOD 1 static objects made a frame (each module); the first corridor wanted ~60 at once
   semiOverlap_m = 2.4,            -- how far the trailer's front sits over the tractor (hitch geometry, tune in game)
   -- the player's motion (motion.lua) and how tiers use it: everything follows the motion vector, not the heading
   motionMinSpeed_ms = 1.5,        -- below this the body heading stands in for the direction of travel
@@ -97,9 +124,15 @@ M.v = {
   -- same look as the soft-body cars) drawn as static meshes on rails, between the soft-body cars and LOD 1. The
   -- nearest nearCap cars by screen size within nearRange_m (x the puppet weights) get one. Under load the RANGE
   -- shrinks with config.rangeScale(), never the count (Aidan: shrink range, not near-player counts).
-  nearCap = 20,                   -- set by the preset
-  nearRange_m = 160,              -- in view; scaled by offscreenWeight / opposingWeight like the puppets
+  nearCap = 20,                   -- set by the preset (0.9.3, owner: "the lod zero cars need to be more active near the
+                                  -- player": Low 8 -> 10, Medium 14 -> 20, High 20 -> 28, range 160 -> 220 m)
+  nearRange_m = 220,              -- in view; scaled by offscreenWeight / opposingWeight like the puppets
   nearHysteresis = 0.15,          -- a near car keeps its model until 15 % past the range
+  swapLead_s = -0.11,             -- a soft body swapped in is placed this far along (x its speed; - = back). LOD-cycle
+                                  -- trace, landing ahead of the model car by speed x: lead +0.13 -> +0.30 s, 0 -> +0.15 s,
+                                  -- -0.07 -> +0.10 s, -0.15 -> -0.12 s; -0.11 sits between the last two (not yet run)
+  nearHold_s = 1.0,               -- a car stays in LOD 0 (and LOD 1) this long once there, and does not come back sooner
+                                  -- after leaving (lod-cycle flaps)
   matchNearBonus = 2.0,           -- swap cost bonus for the soft-body car of exactly the near car's model and config
   -- LOD 1 from LOD 0 (0.9): each LOD 0 model simplified on the player's PC (meshlod.lua) to this many triangles,
   -- this many ms of each frame while it works (once per config: the files are kept)
@@ -116,7 +149,7 @@ M.v = {
   offscreenWeight = 0.35,
   opposingWeight = 0.7,
   puppetHysteresis = 0.15,
-  puppetPixelSkip = 1.0,          -- skip a pose push while screen motion stays under this many pixels
+  puppetPixelSkip = 0.35,         -- skip a pose push while screen motion stays under this many pixels
   screenPxPerRad = 1663,          -- 1080p, 60 degree FOV (1 m at d metres ~ 1663/d px)
   laneChangeDur_s = 4.0,          -- 3 to 5 s lateral profile
   lcCooldown_s = 10,              -- pause after a lane change before the next discretionary one (x0.7..1.3)
@@ -179,7 +212,8 @@ M.v = {
   demandPoisson = true,           -- entry and on-ramp flows scatter like Poisson arrivals (PeMS D8: 5-min CV 6%)
   usAhead_m = 15000,              -- US data: corridor length ahead of the player ...
   usBehind_m = 5000,              -- ... and behind
-  usFollowMargin_m = 3000,        -- reload the corridor when the player is this close to its end (only if a move failed)
+  usDeferMin_m = 4000,            -- a move whose warm-up is not done waits for it while this much window is left ahead
+  usFollowMargin_m = 3000,       -- reload the corridor when the player is this close to its end (only if a move failed)
   usChunk_m = 1000,               -- the corridor moves on in chunks this long (stream.lua): one added ahead, one dropped
   usStreamMax_m = 4000,           -- a jump further than this (a teleport) reloads the corridor instead
   usPrewarmLead_m = 900,          -- start warming the next chunk this far before the move ... (0.8.1: 400; at
@@ -227,9 +261,9 @@ M.SIMPLE_SKIP = { '_parked', 'police', 'ambulance', 'fire', 'interceptor', 'sher
 
 -- Presets: the counts that scale per PC.
 M.PRESETS = {
-  Low = { nearCap = 8, puppetCap = 50, impostorCap = 1000, impostorRangeDay_m = 3000, impostorRangeNight_m = 6000 },
-  Medium = { nearCap = 14, puppetCap = 100, impostorCap = 2000, impostorRangeDay_m = 6000, impostorRangeNight_m = 10000 },
-  High = { nearCap = 20, puppetCap = 150, impostorCap = 3000, impostorRangeDay_m = 10000, impostorRangeNight_m = 10000 },
+  Low = { nearCap = 10, puppetCap = 50, impostorCap = 1000, impostorRangeDay_m = 3000, impostorRangeNight_m = 6000 },
+  Medium = { nearCap = 20, puppetCap = 100, impostorCap = 2000, impostorRangeDay_m = 6000, impostorRangeNight_m = 10000 },
+  High = { nearCap = 28, puppetCap = 150, impostorCap = 3000, impostorRangeDay_m = 10000, impostorRangeNight_m = 10000 },
 }
 M.preset = 'High'
 
@@ -241,11 +275,16 @@ M.t = {
   -- player who had the window on gets it off once; ESC > Traffic > Debug turns it back on.
   debugMode = false,
   showUI = true,                 -- the debug window, when debugMode is on (console: hwTraffic_main.toggleUI())
+  showMap = false,               -- the traffic map in a window of its own, when debugMode is on (debugmap.lua)
   autoLoad = true,               -- load the first corridor pack when BeamNG.Earth is ready
-  autoTakeover = true,           -- take over the game's traffic cars once the player is on the corridor
+  autoTakeover = true,           -- take over the game's traffic cars once the player is on the corridor (never while
+                                 -- worldTraffic runs with our own pool: those cars are the game's traffic off highways)
+  worldTraffic = true,           -- the game's own traffic on every road that is not one of our highways (worldtraffic.lua)
   adaptiveRange = true,          -- LOD 2 range shrinks while its count cap is full (nearest first), up to the max
   viewCull = true,               -- LOD 2 cars off screen (beyond 400 m) are not drawn: more range for the same time
   ownPool = true,                -- spawn our own pool (fleet.lua) when the mod turns on; off = only the game's traffic
+  poolCover = true,              -- spawn the pool behind the loading screen (level start, mod on, respawn): no spawn stalls while driving
+  earthHidePool = true,          -- parked pool cars count as props for BeamNG.Earth (earthcompat.lua): not deleted as far player cars
   recolourSoftBody = true,       -- the stand-in soft body takes the puppet's paint at the swap (real.repaint)
   matchCars = true,              -- pick the stand-in by look (match.lua); off = the first free vehicle (0.5 behaviour)
   -- how the game AI drives a real car (A/B for lane weaving, debug window > Config > Switches):
@@ -259,6 +298,8 @@ M.t = {
   puppetLights = true,
   simplePool = true,             -- our pool spawns simplified traffic configs (config.POOL[*].bodies); off = full models
   nearTier = true,               -- LOD 0: the game's simplified traffic models on rails (nearmodels.lua); off = LOD 1 only
+  loadShapesAnytime = false,     -- true: a LOD 0 / LOD 1 model file loads the frame a car needs it (a 100-500 ms hitch
+                                  -- the first time mid-drive); false: behind the loading screen or at a calm moment
   nearFlip = false,              -- near models face the other way (the game's vehicles face -Y; probe P11 checks)
   lod1FromNear = true,           -- LOD 1 = the car's LOD 0 model simplified (meshlod.lua); off = the hand-built lookalikes
   fadeMode = 'auto',             -- 'auto' = cross-fade every LOD change (fade.lua), 'off' = instant changes

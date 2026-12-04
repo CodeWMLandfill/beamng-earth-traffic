@@ -3,9 +3,10 @@
   <BngCard class="hw-card">
     <BngCardHeading type="ribbon">Debug</BngCardHeading>
     <div class="hw-body" v-if="state">
-      <BngSwitch :modelValue="!!v.debugMode" @update:modelValue="x => set('debugMode', x)">Debug mode (costs frame time; off for normal play)</BngSwitch>
+      <BngSwitch :modelValue="!!v.debugMode" @update:modelValue="x => set('debugMode', x)">Debug mode (costs frame time; off: no cost at all)</BngSwitch>
       <template v-if="v.debugMode">
         <BngSwitch :modelValue="!!v.showUI" @update:modelValue="x => set('showUI', x)">Debug window (all tabs and tunables)</BngSwitch>
+        <BngSwitch :modelValue="!!v.showMap" @update:modelValue="x => set('showMap', x)">Traffic map window (everything simulated round you)</BngSwitch>
         <BngSwitch :modelValue="!!v.showOverlays" @update:modelValue="x => set('showOverlays', x)">World overlays (LODs, swaps)</BngSwitch>
       </template>
 

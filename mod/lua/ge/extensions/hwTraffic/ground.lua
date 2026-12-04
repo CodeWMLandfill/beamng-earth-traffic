@@ -110,6 +110,32 @@ local function reacquire(x, y, zExp, band)
   return g
 end
 
+-- Bridges and stacked roads (structures run 2026-12-03, I-5 Ship Canal Bridge / I-90 floating bridge): where the road
+-- has two levels, the profile could follow the wrong one. The game's road graph (map.getMap, what the AI drives on;
+-- BeamNG.Earth has it some 450 m round the player) is the tie-break: where an edge of it lies within GRAPH_XY m of
+-- the line in plan and more than GRAPH_DZ m off the height the profile expects, the sample is measured at the
+-- graph's height instead, if a ray finds the road there. M.GRAPH = false turns it off.
+M.GRAPH = true
+M.GRAPH_XY = 6
+M.GRAPH_DZ = 3
+function M.graphZ(x, y, z)
+  local mp = rawget(_G, 'map')
+  if not (mp and mp.findClosestRoad and mp.getMap) then return nil end
+  local ok, n1, n2 = pcall(mp.findClosestRoad, vec3(x, y, z))
+  if not ok or not n1 or not n2 then return nil end
+  local okm, m = pcall(mp.getMap)
+  local nodes = okm and m and m.nodes
+  local a, b = nodes and nodes[n1], nodes and nodes[n2]
+  if not (a and b and a.pos and b.pos) then return nil end
+  local ax, ay, bx, by = a.pos.x, a.pos.y, b.pos.x, b.pos.y
+  local dx, dy = bx - ax, by - ay
+  local l2 = dx * dx + dy * dy
+  local t = l2 > 0 and max(0, min(1, ((x - ax) * dx + (y - ay) * dy) / l2)) or 0
+  local px, py = ax + dx * t, ay + dy * t
+  if (px - x) ^ 2 + (py - y) ^ 2 > M.GRAPH_XY ^ 2 then return nil end
+  return a.pos.z + (b.pos.z - a.pos.z) * t
+end
+
 local function fill(cw, p, i, from, dirn, now)
   local zPrev = p.z[from]
   local zPrev2 = p.z[from - dirn]
@@ -122,7 +148,22 @@ local function fill(cw, p, i, from, dirn, now)
   p.run = p.run or {}
   if s < 0 or s > cw.line.length then p.z[i], p.est[i], p.t[i], p.run[i] = zExp, true, now, run + 1; return end
   local x, y = geo.sample(cw.line, s, 0)
-  local g = probe(x, y, zExp, M.UP, M.DOWN)
+  local g
+  if M.GRAPH then
+    local gz = M.graphZ(x, y, zExp)
+    if gz and math.abs(gz - zExp) > M.GRAPH_DZ then
+      g = probe(x, y, gz, M.UP, M.DOWN)
+      if g then
+        M.stats.graphFix = (M.stats.graphFix or 0) + 1
+        if not M.graphLogged then
+          M.graphLogged = true
+          require('hwTraffic/diag').log('I', 'ground', '%s s=%.0f: road height %.1f m from the game road graph (profile expected %.1f)',
+            tostring(cw.id), s, g, zExp)
+        end
+      end
+    end
+  end
+  g = g or probe(x, y, zExp, M.UP, M.DOWN)
   if not g and run > 0 then
     g = reacquire(x, y, zExp, min(M.GAP_MAX, M.UP + run * M.GAP_WIDEN))
     if g then M.stats.reacquired = (M.stats.reacquired or 0) + 1 end
@@ -306,10 +347,12 @@ function M.updateFar(cw, sCam, range, now, budget)
         if M.farOk(g, zRef, math.abs(i * M.FAR_STEP - sCam)) then
           if f.z[i] ~= g then f.gc = nil end
           f.z[i] = g; M.stats.farHits = (M.stats.farHits or 0) + 1
-        elseif f.z[i] == nil then
+        else
+          -- owner 2026-12-03: cars "visible past the map load distance". 0.8.2 kept a hit after BeamNG.Earth
+          -- unloaded the ground there (behind the player), and LOD 2 cars drove on in the void: now a miss drops it
+          if f.z[i] then f.gc = nil end
           f.z[i] = false
         end
-        -- a hit is kept (BeamNG.Earth unloads the ground behind the player: the road driven stays measured)
         f.t[i] = now
       end
     end
@@ -362,6 +405,27 @@ function M.farGuess(cw, s)
   if not c then return nil end
   local D = math.abs(s - c[1])
   return c[2] + c[3] * (s - c[1]) * max(0, 1 - D / (2 * M.FAR_FADE_M))
+end
+
+-- Height for a drawn LOD 2 car, or nil where there is no ground to put it on (owner 2026-12-03: cars "visible past
+-- the map load distance"; BeamNG.Earth has ground only some 600 m round the player). Only a measured profile sample
+-- (not an estimate), a far sample hit on the last ray, or the far guess within one FAR_STEP of such a sample. A
+-- carriageway never measured at all (no rays yet, or a test without an engine) keeps the line height zLine.
+function M.zShown(cw, s, zLine)
+  if not cw or s ~= s then return nil end
+  local p = M.prof[cw.id]
+  if not p and not M.far[cw.id] then return zLine end
+  if p and p.line == cw.line then
+    local i = floor(s / M.STEP + 0.5)
+    if p.z[i] and not p.est[i] then return M.at(cw, s) end
+  end
+  local z = M.farAt(cw, s)
+  if z then return z end
+  local f = M.far[cw.id]
+  if not f or f.line ~= cw.line then return nil end
+  local i = floor(s / M.FAR_STEP + 0.5)
+  if f.z[i] or f.z[i - 1] or f.z[i + 1] then return M.farGuess(cw, s) end
+  return nil
 end
 
 -- Profile height, else the far height, else the far guess, else the line height (no ray).

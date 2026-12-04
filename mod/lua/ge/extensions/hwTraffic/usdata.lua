@@ -373,7 +373,7 @@ end
 -- The chain under (lat, lon) going the way `heading` points (any way when heading is nil): within maxDist m.
 function M.pick(lat, lon, heading, maxDist)
   local best, bestD, bestS, bestE
-  for _, c in ipairs(M.chainsNear(lat, lon, 0.003)) do
+  for _, c in ipairs(M.chainsNear(lat, lon, math.max(0.003, (maxDist or 30) / 70000))) do
     local ch = M.chain(c.st, c.e)
     if ch then
       local s, d, b = M.project(ch, lat, lon)
@@ -464,6 +464,7 @@ end
 -- player is on, plus the opposite carriageway over the same stretch. h: the height (m over the ellipsoid) to give
 -- the points (the player's: the mod calibrates the height against the ground as it goes). opts.grid: snap the
 -- window (see M.snap).
+M.NEAR_M = 450
 function M.buildPack(lat, lon, heading, opts)
   opts = opts or {}
   local ok = M.available()
@@ -472,6 +473,10 @@ function M.buildPack(lat, lon, heading, opts)
   -- a car parked or set down facing the other way (BeamNG.Earth's teleport keeps the old heading) is still on this
   -- road: take the nearest carriageway, the other one comes with it (I-90 Vantage, 2026-12-03: no traffic at all)
   if not ch and heading then ch, s = M.pick(lat, lon, nil, opts.maxDist) end
+  -- 0.9.3 (owner: "getting on an on ramp, or near a highway but not on it, I can't see any traffic. Data should load
+  -- within a players render distance"): no motorway right under the player, so the nearest one within NEAR_M
+  if not ch then ch, s = M.pick(lat, lon, heading, M.NEAR_M) end
+  if not ch then ch, s = M.pick(lat, lon, nil, M.NEAR_M) end
   if not ch then return nil, 'no motorway in the US data under the player' end
   local L = ch.s[#ch.s]
   local s0, s1 = M.snap(L, s - (opts.behind or 5000), s + (opts.ahead or 15000), opts.grid)

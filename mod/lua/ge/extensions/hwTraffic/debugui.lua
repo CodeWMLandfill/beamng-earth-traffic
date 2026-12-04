@@ -1,19 +1,15 @@
--- hwTraffic debugui: the in-game debug window (ImGui). Tabs:
---   Overview   status, counts per tier, frame time and our budget per module, auto mode, API checks, actions
---   LODs       LOD Soft Body slots (real cars), the next candidates with reach times, promotion stats, the vehicle pool
---   Swaps      the last swaps (time, settle, heading error, spin-out, prime log) and the swap A/B switches
---   Macro      per carriageway: demand tier, entry flow, queues, conservation; the cells around the player
---   Data       where the traffic numbers come from: source, resolution, year and quality grade of the road you are
---              on, the data runs along each carriageway, ramp volumes from the data, the installed US states
---   Micro      window, counts, lane changes, blocks; car inspector (nearest car or by id)
---   Config     every tunable and switch, presets, save
---   Overlays   world overlay layers, isolate / freeze switches
---   Scenarios  one-click test situations
---   Probes     the M0 probe pack (P1 to P9) and their verdicts
---   Recorder   last 10 min of the model: save, load, replay as ghosts
---   Capture    top-down GIF frames of one spot at several times of day (capture.lua, tools/make_gifs.py)
---   Models     the puppet mesh variants (lookalikes of the stock traffic cars): lineup in the world, LOD switch
---   Log        recent log lines and events
+-- hwTraffic debugui: the in-game debug window (ImGui), shown only in debug mode (ESC > Traffic > Debug). Tabs:
+--   Map        top-down map of everything simulated round the player (debugmap.lua), the physics-car budget, legend
+--   Overview   status, cars per LOD with caps and ranges, frame time and our time per module, corridor actions
+--   LODs       soft-body slots, next candidates, swaps and the swap switches, the vehicle pool, car inspector
+--   Road       per carriageway: demand, queues, the macro cells round the player, the micro windows and blocks
+--   Data       where the traffic numbers come from (source, resolution, year, grade), the installed US states
+--   Tune       presets, every switch and tunable, world overlays, freeze / isolate / step
+--   Tools      one-click scenarios, the recorder (last 10 min, save / replay)
+--   Log        recent log lines and events, engine API checks
+-- 0.9.3 (owner 2026-12-03, "rebuild and clean up the debug UI"): 14 tabs regrouped into these 8; the M0 probe pack,
+-- the GIF capture and the mesh lineup left the window (console: hwTraffic_main.runProbe(id), captureStart(),
+-- lineup(d) / lineupClear()).
 local config = require('hwTraffic/config')
 local diag = require('hwTraffic/diag')
 local world = require('hwTraffic/world')
@@ -21,22 +17,17 @@ local model = require('hwTraffic/model')
 local macro = require('hwTraffic/macro')
 local micro = require('hwTraffic/micro')
 local real = require('hwTraffic/real')
-local impostors = require('hwTraffic/impostors')
 local recorder = require('hwTraffic/recorder')
 local scenarios = require('hwTraffic/scenarios')
 local corridorLoad = require('hwTraffic/corridorLoad')
-local capture = require('hwTraffic/capture')
-local shapes = require('hwTraffic/shapes')
-local puppets = require('hwTraffic/puppets')
-local lineup = require('hwTraffic/lineup')
 local usdata = require('hwTraffic/usdata')
+local debugmap = require('hwTraffic/debugmap')
 
 local M = {}
 
 local im
 local ptrs = {}
 local open
-local inspectId = nil
 local recFiles = nil
 local packList = nil
 
@@ -91,41 +82,23 @@ local function f2(x) return x and string.format('%.2f', x) or '-' end
 local GREEN, RED, YELLOW, GREY = { 0.3, 1, 0.4 }, { 1, 0.35, 0.3 }, { 1, 0.9, 0.3 }, { 0.65, 0.65, 0.65 }
 
 -- ------------------------------------------------------------------ tabs
-local function tierCounts(S)
-  local n = { real = 0, near = 0, puppet = 0, micro = 0 }
-  if S.W then
-    for _, id in ipairs(S.W.cor.order) do
-      for _, c in ipairs(S.W.mic[id].cars) do if n[c.tier] then n[c.tier] = n[c.tier] + 1 end end
-    end
-  end
-  return n
-end
-
--- the counts and the LOD table walk every car and build the whole ESC-menu state: 4 times a second is plenty
-local ovT, ovN, ovSt = -1, nil, nil
+-- the LOD table walks every car and builds the whole ESC-menu state: 4 times a second is plenty
+local ovT, ovSt = -1, nil
 local function overview(S, main)
   local f = diag.frame
   local tnow = os.clock()
-  if tnow - ovT > 0.25 or not ovN then ovT = tnow; ovN, ovSt = nil, nil end
+  if tnow - ovT > 0.25 then ovT = tnow; ovSt = nil end
   if im.Button('Turn the traffic mod off') then main.setEnabled(false); return end
   im.SameLine()
   txt('(hands the traffic back to the game and stops everything; the "Traffic: On/Off" app turns it back on)')
   ctxt(S.W and GREEN or YELLOW, 'Status: ' .. tostring(S.status))
   if S.W then
     local h = model.hour(S.W)
-    ovN = ovN or tierCounts(S)
-    local n = ovN
     txt(string.format('Model clock %02d:%02d %s%s   player %s   %s', math.floor(h), math.floor(h % 1 * 60), S.W.dayType,
       S.night and ' (night)' or '',
       S.onCorridor and ('on ' .. tostring(S.playerCw) .. string.format(' s=%.0f m lane %d', S.player.s, S.player.lane))
         or 'OFF the corridor',
       real.taken and ('pool ' .. #real.pool) or 'traffic not taken over'))
-    local L = config.LOD
-    txt(string.format('Cars: %s %d   %s %d (cap %d)   %s %d (budget %d, farthest %.0f m)   %s drawn %d%s   '
-      .. '%s (not drawn) %d',
-      L.real, n.real, L.near, n.near, config.nearBudget(), L.puppet, n.puppet, config.puppetBudget(),
-      S.T.puppetFarthest or 0, L.impostor, impostors.stats.drawn,
-      impostors.stats.capped and ' (capped)' or '', L.micro, n.micro))
     -- each LOD: cap, live range (the count fills nearest first, so the range shrinks in heavy traffic), max range
     ovSt = ovSt or main.uiState()
     local st = ovSt
@@ -177,6 +150,9 @@ local function overview(S, main)
     end
     endTable()
   end
+end
+
+local function apiChecks()
   if header('Engine API checks') then
     for k, v in pairs(world.api) do ctxt(v == 'ok' and GREEN or RED, k .. ': ' .. v) end
     txt('BeamNG.Earth API: ' .. (world.earth() and (world.earthReady() and 'ready' or 'present, not ready') or 'not found'))
@@ -264,14 +240,12 @@ end
 local function macroTab(S)
   if not S.W then txt('No corridor.'); return end
   local W = S.W
-  local tierP = bptr('ftier', false)
   local ft = config.t.forceDataTier
   txt(string.format('Data tier: %s', ft > 0 and ('forced to ' .. ft) or 'as built'))
   for k = 0, 4 do
     im.SameLine()
     if im.Button((k == 0 and 'as built' or ('tier ' .. k)) .. '##ft' .. k) then config.t.forceDataTier = k end
   end
-  local _ = tierP
   local ts = fptr('timeScale', config.v.timeScale)
   if im.SliderFloat('model time scale', ts, 0, 20, '%.1f') then config.v.timeScale = ts[0] end
   for _, id in ipairs(W.cor.order) do
@@ -429,41 +403,45 @@ local function nearestCar(S)
   return best
 end
 
-local function microTab(S)
-  if not S.W then txt('No corridor.'); return end
+local function microWindows(S)
   for _, id in ipairs(S.W.cor.order) do
     local ms = S.W.mic[id]
     local s = ms.stats
-    txt(string.format('%s: window %s, %d cars   in %d  ramp in %d  exits %d  out %d  spawned %d  returned %d'
+    txt(string.format('%s: micro window %s, %d cars   in %d  ramp in %d  exits %d  out %d  spawned %d  returned %d'
       .. '  lane changes %d  capped %d  forced merges %d',
       id, ms.sA and string.format('%.0f-%.0f m', ms.sA, ms.sB) or 'none', #ms.cars, s.inserted, s.rampIn, s.exited,
       s.leftWindow, s.spawned, s.returned, s.lc, s.capped, s.forcedMerge))
     for _, b in ipairs(ms.blocks) do txt(string.format('   block lane %d %.0f-%.0f m', b.lane, b.s0, b.s1)) end
   end
-  im.Separator()
-  if im.Button('Inspect the car nearest the camera') then local c = nearestCar(S); inspectId = c and c.id end
+end
+
+-- the inspected car (nearest the camera, or right-clicked on the map): every plain field, a marker over it
+local function inspector(S)
+  if not S.W then return end
+  if im.Button('Inspect the car nearest the camera') then local c = nearestCar(S); M.inspectId = c and c.id end
   im.SameLine()
-  if im.Button('Stop inspecting') then inspectId = nil end
-  if inspectId then
-    local car
-    for _, id in ipairs(S.W.cor.order) do
-      for _, c in ipairs(S.W.mic[id].cars) do if c.id == inspectId then car = c end end
-    end
-    if not car then txt('car ' .. inspectId .. ' has left the micro model'); return end
-    local keys = {}
-    for k, v in pairs(car) do if type(v) ~= 'table' or k == 'color' then keys[#keys + 1] = k end end
-    table.sort(keys)
-    if table_('insp', 2, { 'field', 'value' }) then
-      for _, k in ipairs(keys) do
-        local v = car[k]
-        if type(v) == 'number' then v = string.format('%.3f', v) elseif type(v) == 'table' then v = table.concat(v, ', ') end
-        row(k, tostring(v))
-      end
-      endTable()
-    end
-    local x, y, z = micro.pose(S.W.mic[car.cwId], car, S.W.alpha)
-    world.drawSphere(x, y, z + 3.5, 0.6, { 1, 0, 1, 0.9 })
+  if im.Button('Stop inspecting') then M.inspectId = nil end
+  im.SameLine()
+  ctxt(GREY, '(or right-click a car on the map)')
+  if not M.inspectId then return end
+  local car
+  for _, id in ipairs(S.W.cor.order) do
+    for _, c in ipairs(S.W.mic[id].cars) do if c.id == M.inspectId then car = c end end
   end
+  if not car then txt('car ' .. M.inspectId .. ' has left the micro model'); return end
+  local keys = {}
+  for k, v in pairs(car) do if type(v) ~= 'table' or k == 'color' then keys[#keys + 1] = k end end
+  table.sort(keys)
+  if table_('insp', 2, { 'field', 'value' }) then
+    for _, k in ipairs(keys) do
+      local v = car[k]
+      if type(v) == 'number' then v = string.format('%.3f', v) elseif type(v) == 'table' then v = table.concat(v, ', ') end
+      row(k, tostring(v))
+    end
+    endTable()
+  end
+  local x, y, z = micro.pose(S.W.mic[car.cwId], car, S.W.alpha)
+  world.drawSphere(x, y, z + 3.5, 0.6, { 1, 0, 1, 0.9 })
 end
 
 local ISOLATE_LABEL = { none = 'none', real = 'LOD Soft Body', near = 'LOD 0', puppets = 'LOD 1', impostors = 'LOD 2',
@@ -509,46 +487,6 @@ local function configTab(main)
   end
 end
 
-local function captureTab(S, main)
-  local o = capture.opts
-  txt('Top-down frames of the traffic at one spot for several times of day. Turn them into GIFs on your PC with')
-  txt('  python tools/make_gifs.py   (one GIF per time and a side-by-side comparison)')
-  txt('While it runs your car is hidden, every car is ' .. config.LOD.puppet .. ', and this window is hidden.')
-  txt('Stop early from the console: hwTraffic_main.captureCancel()')
-  im.Separator()
-  txt('Spot:')
-  for _, sp in ipairs(capture.SPOTS) do
-    im.SameLine()
-    if im.Button(sp.name .. (o.spot == sp.id and ' *' or '') .. '##spot') then o.spot = sp.id end
-  end
-  txt('Times of day:')
-  for _, sl in ipairs(o.slots) do im.SameLine(); check(sl.label .. '##sl', sl, 'on') end
-  for _, k in ipairs({ 'height_m', 'along_m', 'settle_s', 'frames', 'interval_s' }) do
-    local p = fptr('cap' .. k, o[k])
-    if im.InputFloat(k, p, 0, 0, '%.2f') then o[k] = (k == 'frames') and math.max(1, math.floor(p[0])) or p[0] end
-  end
-  local n = 0
-  for _, sl in ipairs(o.slots) do if sl.on then n = n + 1 end end
-  local each = o.settle_s / o.settleScale + o.frames * o.interval_s
-  txt(string.format('%d times x (settle %.0f s + %d frames) = about %.1f min. GIF: %.0f fps, %.1f s each.', n,
-    o.settle_s / o.settleScale, o.frames, n * each / 60 + 0.1, 1 / o.interval_s, o.frames * o.interval_s))
-  local cw, s = capture.findSpot(S)
-  if cw then txt(string.format('Camera over %s at %.2f km, %.0f m up', cw.name or cw.id, s / 1000, o.height_m))
-  else ctxt(YELLOW, 'Spot: ' .. tostring(s)) end
-  if capture.running() then
-    ctxt(YELLOW, 'Running: ' .. tostring(capture.progress()))
-    if im.Button('Cancel capture') then capture.cancel() end
-  elseif im.Button('Record times of day') then
-    main.captureStart()
-  end
-  local l = capture.last
-  if l then
-    ctxt(l.missing > 0 and YELLOW or GREEN, string.format('Last run %s (%s): %d frames, %d times of day, in %s', l.run, l.why,
-      l.shots, l.slots, l.dir))
-    if l.missing > 0 then ctxt(YELLOW, 'Frames were not found where expected: look in screenshots/ as well and send the log.') end
-  end
-end
-
 local function overlaysTab()
   for _, k in ipairs({ 'tiers', 'reach', 'swaps', 'macro', 'micro', 'routes', 'overlap', 'quality' }) do
     check(OVERLAY_LABEL[k] or k, config.o, k)
@@ -580,23 +518,6 @@ local function scenariosTab(main)
     ctxt(GREY, s.desc)
   end
   if M.lastScenario then txt(M.lastScenario) end
-end
-
-local function probesTab()
-  local probes = require('hwTraffic/probes')
-  txt('Empty straight road, traffic spawned (taken over by the mod). Results: settings/hwTraffic/probes/*.json')
-  if probes.running then
-    ctxt(YELLOW, string.format('Running %s (%.0f s)', probes.running.id, world.now() - probes.running.t0))
-    im.SameLine()
-    if im.Button('Cancel') then probes.cancel() end
-    for i = math.max(1, #probes.running.log - 5), #probes.running.log do txt('  ' .. probes.running.log[i]) end
-  end
-  for _, p in ipairs(probes.list) do
-    if im.Button(p.id .. ' ' .. p.name) then probes.start(p.id) end
-    im.SameLine()
-    local r = probes.results[p.id]
-    if r then ctxt(r.verdict:find('ERROR') and RED or GREEN, r.verdict) else ctxt(GREY, 'not run') end
-  end
 end
 
 local function recorderTab(S)
@@ -644,50 +565,132 @@ local function logTab()
   end
 end
 
--- ------------------------------------------------------------------ window
-local BODY_LABEL = { 'car', 'SUV', 'pickup', 'van', 'truck' }
+-- ------------------------------------------------------------------ Map
+local LAYER_LABEL = {
+  { 'roads', 'roads & cells' }, { 'ground', 'Earth ground' }, { 'rings', 'LOD ranges' }, { 'cars', 'model cars' },
+  { 'lod3', config.LOD.micro }, { 'pool', 'standby / parked' }, { 'world', 'game traffic' }, { 'swaps', 'swaps' },
+  { 'labels', 'labels' },
+}
 
-local function modelsTab()
-  txt('LOD 1 meshes (puppets): our own low-poly lookalikes of the stock traffic cars (tools/make_meshes.py). Put a lineup out')
-  txt('to check them: every variant beside you or across the road ahead; front row one detail level, back row two.')
-  check('puppetLodShapes (LOD 1 uses the 2-level files)', config.t, 'puppetLodShapes')
-  check('impostorShapes (LOD 2 by day in paint colour, with a cabin when near)', config.t, 'impostorShapes')
-  check('puppetFlip (meshes face backwards: cars point against the yellow arrows)', config.t, 'puppetFlip')
-  local mi = puppets.matInfo
-  ctxt((mi.missing > 0 or mi.err) and YELLOW or GREY, string.format(
-    'Materials: json %s%s, %d of 7 set%s', mi.loaded and 'loaded' or 'not loaded', mi.err and (' (' .. mi.err .. ')') or '',
-    mi.fixed, mi.staleRemoved and '; removed the grey stand-ins the game had written' or ''))
+local function legendDot(c)
+  local dl = im.GetWindowDrawList and im.GetWindowDrawList()
+  if dl and im.ImDrawList_AddCircleFilled and im.GetCursorScreenPos then
+    local p = im.GetCursorScreenPos()
+    im.ImDrawList_AddCircleFilled(dl, im.ImVec2(p.x + 5, p.y + 8), 4.5, debugmap.u32(c), 8)
+  end
+  if im.Dummy then im.Dummy(im.ImVec2(12, 14)) end
+  im.SameLine()
+end
+
+-- the map's controls and legend (above and below the map)
+local function mapControls()
+  txt('Zoom:')
+  for _, r in ipairs(debugmap.ZOOMS) do
+    im.SameLine()
+    local lbl = r >= 1000 and string.format('%g km', r / 1000) or string.format('%d m', r)
+    if im.Button(lbl .. (debugmap.radius == r and ' *' or '') .. '##z' .. r) then debugmap.radius = r end
+  end
+  im.SameLine()
+  if im.Button('all' .. (debugmap.radius == 0 and ' *' or '') .. '##zall') then debugmap.radius = 0 end
+  im.SameLine()
+  if im.Button('centre on me') then debugmap.panX, debugmap.panY = 0, 0 end
+  im.SameLine()
+  ctxt(GREY, 'wheel zoom, drag pan, double-click re-centre, right-click a car to inspect it')
+  for i, l in ipairs(LAYER_LABEL) do
+    if i > 1 then im.SameLine() end
+    check(l[2] .. '##ml', debugmap.layers, l[1])
+  end
+end
+
+local function mapLegend(S)
+  local sc = debugmap.scene
+  local b = sc.budget
+  if b.cap then
+    txt(string.format('Physics cars: %d of %d   (soft body %d, standby %d, game traffic %d%s; parked off %d; pool %d)',
+      b.active, b.cap, b.bound, b.standby, b.world, b.worldTarget and string.format(' of %d wanted', b.worldTarget) or '',
+      b.parked, b.pool))
+    debugmap.budgetBar(320)
+  end
+  local n = 0
+  for i, k in ipairs(debugmap.KINDS) do
+    if n > 0 then im.SameLine() end
+    n = n + 1
+    legendDot(k.col)
+    txt(string.format('%s %d', k.label, sc.count[i] or 0))
+    if n == 5 then n = 0 end
+  end
+  local sw = sc.swaps
+  local nIn, nOut = 0, 0
+  for i = 1, sw.n do if sw.dir[i] == 'in' then nIn = nIn + 1 else nOut = nOut + 1 end end
+  ctxt(GREY, string.format('Roads: colour = speed against free flow (green free, red stopped), width = density; pale band = '
+    .. 'micro window.  Swaps in the last %d s: %d to soft body (green rings), %d back (red).  Simulated area %.1f km round you.',
+    debugmap.SWAP_SHOW_S, nIn, nOut, sc.extent / 1000))
+  if sc.groundR then ctxt(GREY, string.format('Earth ground loaded out to %.0f m along the roads (green ticks; red = not loaded)', sc.groundR)) end
+  if not S.W then ctxt(YELLOW, 'No corridor loaded: only the player, our pool and the game traffic are on the map.') end
+end
+
+M.LEGEND_H = 112   -- px kept under the map for the legend
+
+local function mapTab(S)
+  mapControls()
+  local line, clicked = debugmap.drawIn(S, M.LEGEND_H)
+  if clicked then M.inspectId = clicked end
+  mapLegend(S)
+  return line
+end
+
+-- the map in a window of its own (Map tab > "own window", or hwTraffic_main.toggleMap())
+local mapOpen
+function M.drawMapWindow(S)
+  im = im or ui_imgui
+  if not im then return end
+  mapOpen = mapOpen or im.BoolPtr(true)
+  mapOpen[0] = true
+  if im.SetNextWindowSize and im.ImVec2 then im.SetNextWindowSize(im.ImVec2(620, 700), im.Cond_FirstUseEver or 4) end
+  if im.Begin('hwTraffic map###hwTrafficMap', mapOpen) then
+    openTables = 0
+    local ok, err = pcall(mapTab, S)
+    while openTables > 0 do endTable() end
+    if not ok then M.lastError = 'map: ' .. tostring(err); ctxt(RED, 'map error: ' .. tostring(err)) end
+  end
+  im.End()
+  if not mapOpen[0] then config.t.showMap = false end
+end
+
+-- ------------------------------------------------------------------ grouped tabs
+local function lodsTab(S)
+  tiersTab(S)
+  if header('Swaps') then swapsTab() end
+  if header('Car inspector') then inspector(S) end
+end
+
+local function roadTab(S)
+  if not S.W then txt('No corridor.'); return end
+  microWindows(S)
   im.Separator()
-  if im.Button('Lineup beside me') then lineup.show(nil) end
-  for _, d in ipairs({ 30, 80, 150, 300 }) do
-    im.SameLine()
-    if im.Button(string.format('Across the road at %d m', d)) then lineup.show(d) end
-  end
-  if lineup.count() > 0 then
-    if im.Button('Repaint') then lineup.repaint() end
-    im.SameLine()
-    if im.Button('Clear lineup') then lineup.clear() end
-    im.SameLine()
-    txt(string.format('%d meshes out%s', lineup.count(), lineup.distance and string.format(', %d m ahead', lineup.distance) or ' beside you'))
-  end
-  if lineup.error then ctxt(RED, 'lineup: ' .. lineup.error) end
-  lineup.update(world.camera())
-  im.Separator()
-  local using, objs = {}, {}
-  for car in pairs(puppets.byCar) do
-    local n = car.variant and car.variant.name or '?'
-    using[n] = (using[n] or 0) + 1
-  end
-  for shape, p in pairs(puppets.pool) do objs[shape] = #p end
-  if table_('variants', 8, { 'variant', 'type', 'length m', 'width m', 'height m', 'share', 'tris near/far', 'LOD 1 cars (objects)' }) then
-    for _, v in ipairs(shapes.VARIANTS) do
-      local nObj = (objs[puppets.shapeFile(v, false)] or 0) + (objs[puppets.shapeFile(v, true)] or 0)
-      row(v.name, BODY_LABEL[v.body] or tostring(v.body), f2(v.len), f2(v.width), f2(v.height),
-        string.format('%.0f%%', v.share * 100), string.format('%d / %d', v.tris, v.trisLow),
-        string.format('%d (%d)', using[v.name] or 0, nObj))
-    end
-    endTable()
-  end
+  macroTab(S)
+end
+
+local function tuneTab(main)
+  configTab(main)
+  if header('World overlays, freeze, isolate') then overlaysTab() end
+end
+
+local function toolsTab(S, main)
+  if header('Scenarios') then scenariosTab(main) end
+  if header('Recorder') then recorderTab(S) end
+end
+
+local function logAll()
+  logTab()
+  apiChecks()
+end
+
+local function mapInTab(S)
+  check('in its own window', config.t, 'showMap')
+  if config.t.showMap then txt('The map is in its own window.'); return end
+  im.SameLine()
+  mapTab(S)
 end
 
 local tabs, curS, curMain
@@ -701,13 +704,10 @@ function M.draw(S, main)
     if im.BeginTabBar('hwtabs') then
       curS, curMain = S, main
       tabs = tabs or {   -- built once (closures read curS / curMain): no table or closure garbage per frame
-        { 'Overview', function() overview(curS, curMain) end }, { 'LODs', function() tiersTab(curS) end },
-        { 'Swaps', swapsTab }, { 'Macro', function() macroTab(curS) end }, { 'Data', function() dataTab(curS, curMain) end },
-        { 'Micro', function() microTab(curS) end },
-        { 'Config', function() configTab(curMain) end }, { 'Overlays', overlaysTab },
-        { 'Scenarios', function() scenariosTab(curMain) end }, { 'Probes', probesTab },
-        { 'Recorder', function() recorderTab(curS) end }, { 'Capture', function() captureTab(curS, curMain) end },
-        { 'Models', modelsTab }, { 'Log', logTab },
+        { 'Map', function() mapInTab(curS) end }, { 'Overview', function() overview(curS, curMain) end },
+        { 'LODs', function() lodsTab(curS) end }, { 'Road', function() roadTab(curS) end },
+        { 'Data', function() dataTab(curS, curMain) end }, { 'Tune', function() tuneTab(curMain) end },
+        { 'Tools', function() toolsTab(curS, curMain) end }, { 'Log', logAll },
       }
       for _, t in ipairs(tabs) do
         if im.BeginTabItem(t[1]) then
@@ -715,7 +715,7 @@ function M.draw(S, main)
           local ok, err = pcall(t[2])
           -- an error inside a table must not leave it open (ImGui asserts on unbalanced Begin/End)
           while openTables > 0 do endTable() end
-          if not ok then ctxt(RED, 'tab error: ' .. tostring(err)) end
+          if not ok then M.lastError = t[1] .. ': ' .. tostring(err); ctxt(RED, 'tab error: ' .. tostring(err)) end
           im.EndTabItem()
         end
       end

@@ -49,6 +49,43 @@ end
 
 -- v1 test feedback: "cars jumping up and down, in and out of the ground". The per-car ray alternates between the
 -- road mesh and the terrain 0.5 m under it, and some rays miss: the drawn height must stay steady. Past the end
+
+-- structures run 2026-12-03 (I-90 floating bridge): the car set down on the ground under a bridge deck 10 m up, and
+-- the profile followed it there. The game's road graph runs on the deck: the profile is measured at its height.
+function S.profile_takes_the_deck_the_road_graph_is_on()
+  local saved, savedVec, savedMap = rawget(_G, 'be'), rawget(_G, 'vec3'), rawget(_G, 'map')
+  local function deck(y) return (y >= 400 and y <= 1600) and 10 or nil end
+  be = { getSurfaceHeightBelow = function(_, p)
+    local d = deck(p.y)
+    if d and d <= p.z then return d end
+    return 0
+  end }
+  if not savedVec then vec3 = function(x, y, z) return { x = x, y = y, z = z } end end
+  local nodes = {}
+  for y = 0, 2000, 50 do nodes[y] = { pos = { x = 0, y = y, z = deck(y) or 0 } } end
+  map = { getMap = function() return { nodes = nodes } end,
+    findClosestRoad = function(p)
+      local a = math.max(0, math.min(1950, math.floor(p.y / 50) * 50))
+      return a, a + 50, 0
+    end }
+  local pts = {}
+  for y = 0, 2000, 50 do pts[#pts + 1] = { 0, y, 0 } end
+  local cw = { id = 'EB', line = geo.polyline(pts) }
+  ground.reset()
+  local i0 = ground.seed(cw, 800, 0.5, 0)        -- on the ground under the deck
+  for _ = 1, 20 do ground.update(cw, i0, 700, 700, 0, 40) end
+  T.near(ground.at(cw, 1000), 10, 0.5, 'on the deck, not the ground under it')
+  T.near(ground.at(cw, 300), 0, 0.5, 'before the bridge: the ground road')
+  ground.GRAPH = false
+  ground.reset()
+  i0 = ground.seed(cw, 800, 0.5, 0)
+  for _ = 1, 20 do ground.update(cw, i0, 700, 700, 0, 40) end
+  T.near(ground.at(cw, 1000), 0, 0.5, 'without the graph: the old behaviour (under the deck)')
+  ground.GRAPH = true
+  be, map = saved, savedMap
+  if not savedVec then vec3 = nil end
+end
+
 -- of the profile a car keeps the nearest profile height instead of dropping to the line height 30 m below.
 function S.car_height_is_steady()
   local saved = rawget(_G, 'be')
@@ -121,6 +158,31 @@ function S.swap_uses_the_model_ride_height()
   local e2 = { clear = 0.5 }
   T.near(real.clearOf(e2, { getSpawnWorldOOBB = function() error('no box') end, getPosition = function() return vec3(0, 0, 0) end }),
     0.5, 1e-6, 'no box: the old clearance')
+end
+
+-- 0.9.3 (owner: soft-body swap-ins jump; LOD-cycle trace L0>R moved 0.5-2 m in about half the swaps): the swap puts the
+-- middle of the car's box on the model car's middle, not its reference node (here 1.3 m ahead of the middle, 0.2 m left)
+function S.swap_puts_the_box_middle_on_the_model_car()
+  require('engine_stub')
+  local real = require('hwTraffic/real')
+  local world = require('hwTraffic/world')
+  local E = require('engine_stub')
+  -- facing +y: refnode at (0, 0), box middle 1.3 m behind it and 0.2 m to its right (+x)
+  local veh = E.newVehicle(vec3(0, 0, 100), vec3(0, 1, 0), 0)
+  veh.getSpawnWorldOOBB = function()
+    return { getCenter = function() return vec3(0.2, -1.3, 100.5) end, getHalfExtents = function() return vec3(1, 2.4, 0.7) end }
+  end
+  local a, sd = world.vehRefOffset(veh)
+  T.near(a, -1.3, 1e-6, 'box middle 1.3 m behind the refnode')
+  T.near(sd, 0.2, 1e-6, 'and 0.2 m to its right')
+  -- placed heading east (+x) with the middle at (500, 40): refnode 1.3 m ahead (east), 0.2 m left of the middle (north)
+  local e = {}
+  local x, y = real.refCentre(e, veh, 500, 40, 1, 0)
+  T.near(x, 501.3, 1e-6, 'refnode ahead of the middle')
+  T.near(y, 40.2, 1e-6, 'refnode left of the middle')
+  local e2 = {}
+  local x2, y2 = real.refCentre(e2, { getSpawnWorldOOBB = function() error('no box') end }, 500, 40, 1, 0)
+  T.eq(x2, 500, 'no box: unchanged'); T.eq(y2, 40, 'no box: unchanged y')
 end
 
 -- BeamNG.Earth, I-405 harness run 2026-12-02: every puppet drawn at height 0, 47 m under the road. The player was
@@ -291,11 +353,15 @@ function S.far_cars_follow_the_terrain_not_the_flat_line()
   local zg = ground.zAt(cw, 3000, road(1500) - 1)
   T.ok(math.abs(zg - road(3000)) < 0.25 * math.abs(road(1500) - road(3000)),
     string.format('past the ground the road goes on at its grade: %.0f (road %.0f)', zg, road(3000)))
-  -- the player drives on: what was measured stays when the ground behind is unloaded
-  local zKept = ground.farAt(cw, 1500)
+  -- owner 2026-12-03: cars "visible past the map load distance". A LOD 2 car is drawn only on loaded ground
+  -- (zShown): on the far samples hit, not on the guess kilometres past them
+  T.ok(ground.zShown(cw, 1500) ~= nil, 'a car on the loaded ground is drawn')
+  T.eq(ground.zShown(cw, 3000), nil, 'no car drawn 1.5 km past the loaded ground')
+  -- the player drives on and the ground behind unloads: the far heights there go, and the cars on them
   be = { getSurfaceHeightBelow = function(_, p) return 0 <= p.z and 0 or -1e10 end }
   for _ = 1, 40 do ground.updateFar(cw, 4000, 6000, 100, 10) end
-  T.ok(zKept and ground.farAt(cw, 1500) == zKept, 'a measured far height is kept')
+  T.eq(ground.farAt(cw, 1500), nil, 'a far height is dropped once its ground is unloaded')
+  T.eq(ground.zShown(cw, 1500), nil, 'no car drawn on unloaded ground')
   be = saved
   if not savedVec then vec3 = nil end
 end

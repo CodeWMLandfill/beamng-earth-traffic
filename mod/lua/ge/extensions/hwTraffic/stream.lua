@@ -29,7 +29,7 @@ local floor, max, min, abs = math.floor, math.max, math.min, math.abs
 -- docs/CALIBRATION.md). Used to lay a queue held at a corridor end out onto road that joins the window.
 M.QUEUE_VPM = 0.030
 
-M.stats = { moves = 0, reloads = 0, lastMs = 0, lastWarmMs = 0, lastKm = 0, carried = 0, dropped = 0 }
+M.stats = { moves = 0, reloads = 0, deferred = 0, lastMs = 0, lastWarmMs = 0, lastKm = 0, carried = 0, dropped = 0 }
 
 local function clamp(x, a, b) if x < a then return a elseif x > b then return b end return x end
 
@@ -320,7 +320,9 @@ local function moveOne(W, cw, ncw, off, temps, env, out)
   for _, b in ipairs(ms.blocks or {}) do b.s0, b.s1 = b.s0 - off, b.s1 - off end
   local ghost = {}
   for i, g in pairs(ms.ghost) do if i - dc >= 1 and i - dc <= nc.n then ghost[i - dc] = g end end
-  ms.ghost, ms._cnt = ghost, nil
+  local eased = {}
+  for i, g in pairs(ms.eased or {}) do if i - dc >= 1 and i - dc <= nc.n then eased[i - dc] = g end end
+  ms.ghost, ms.eased, ms._cnt = ghost, eased, nil
   -- the carriageway itself: the new line, cells, ramps, links and data (same table)
   for key, val in pairs(ncw) do
     if key ~= 'id' and key ~= 'opposite' and key ~= 'capFit' then cw[key] = val end

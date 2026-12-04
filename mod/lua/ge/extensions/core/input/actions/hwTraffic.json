@@ -1,6 +1,8 @@
 {
   "hwTraffic_toggleUI": { "cat": "gameplay", "order": 90, "ctx": "tlua", "onDown": "if hwTraffic_main then hwTraffic_main.toggleUI() end",
     "title": "hwTraffic: show / hide the debug window", "desc": "Opens or closes the hwTraffic debug window" },
+  "hwTraffic_toggleMap": { "cat": "gameplay", "order": 92, "ctx": "tlua", "onDown": "if hwTraffic_main then hwTraffic_main.toggleMap() end",
+    "title": "hwTraffic: show / hide the traffic map", "desc": "Opens or closes the top-down map of the simulated traffic round you" },
   "hwTraffic_buildHere": { "cat": "gameplay", "order": 91, "ctx": "tlua", "onDown": "if hwTraffic_main then hwTraffic_main.buildHere() end",
     "title": "hwTraffic: build a corridor from the road here", "desc": "Traces the road under the player (8 km ahead, 3 km back) and starts the traffic model on it" }
 }

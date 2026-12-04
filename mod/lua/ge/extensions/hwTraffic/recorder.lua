@@ -6,6 +6,7 @@ local M = {}
 M.PERIOD_S = 0.5
 M.CELL_PERIOD_S = 5
 M.MAX = 1200                  -- 10 min of snapshots
+M.FIELDS = 7                  -- numbers per car in a snapshot's flat array
 M.on = true
 M.buf = {}
 M.replay = nil                -- { snaps, idx, t0 } when replaying
@@ -20,16 +21,20 @@ function M.update(W, T, dt, extra)
   acc, cellAcc = acc + dt, cellAcc + dt
   if acc < M.PERIOD_S then return end
   acc = 0
-  local snap = { t = W.t, hour = (W.hour0 + W.t / 3600) % 24, cars = {}, nReal = T and T.nReal or 0,
+  -- the cars as one flat array, FIELDS numbers a car (export() turns it into one array per car). Harness long-i405
+  -- 2026-12-03: a table per car per snapshot (300 cars twice a second) kept ~90 MB for the 10 minutes and gave the
+  -- garbage collector 600 new tables a second to sweep.
+  local flat = {}
+  local snap = { t = W.t, hour = (W.hour0 + W.t / 3600) % 24, flat = flat, nReal = T and T.nReal or 0,
     nPuppets = T and T.nPuppets or 0, frameMs = extra and extra.frameMs, ours = extra and extra.ours }
   local n = 0
   for ci, id in ipairs(W.cor.order) do
     for _, c in ipairs(W.mic[id].cars) do
-      n = n + 1
       local tier = TIER[c.tier] or 0
       if T and T.puppets and T.puppets[c] and tier == 0 then tier = 1 end
-      snap.cars[n] = { c.id, ci, math.floor(c.s * 10 + 0.5) / 10, c.lane, math.floor(c.v * 10 + 0.5) / 10, tier,
-        math.floor((c.lat or 0) * 100 + 0.5) / 100 }
+      flat[n + 1], flat[n + 2], flat[n + 3], flat[n + 4] = c.id, ci, math.floor(c.s * 10 + 0.5) / 10, c.lane or 0
+      flat[n + 5], flat[n + 6], flat[n + 7] = math.floor(c.v * 10 + 0.5) / 10, tier, math.floor((c.lat or 0) * 100 + 0.5) / 100
+      n = n + M.FIELDS
     end
   end
   if cellAcc >= M.CELL_PERIOD_S then
@@ -50,7 +55,16 @@ function M.clear() M.buf = {}; acc, cellAcc = 0, 0 end
 
 -- a table ready for jsonWriteFile
 function M.export(W, meta)
-  return { version = 1, corridor = W.cor.name, order = W.cor.order, meta = meta, snaps = M.buf,
+  local snaps = {}
+  for i, sn in ipairs(M.buf) do
+    local o = {}
+    for k, x in pairs(sn) do if k ~= 'flat' then o[k] = x end end
+    local cars, f = {}, sn.flat or {}
+    for j = 1, #f, M.FIELDS do cars[#cars + 1] = { f[j], f[j + 1], f[j + 2], f[j + 3], f[j + 4], f[j + 5], f[j + 6] } end
+    o.cars = sn.cars or cars
+    snaps[i] = o
+  end
+  return { version = 1, corridor = W.cor.name, order = W.cor.order, meta = meta, snaps = snaps,
     fields = { 'id', 'carriageway', 's', 'lane', 'v', 'tier(0 micro,1 puppet,2 real,3 player)', 'lat' } }
 end
 

@@ -78,7 +78,7 @@ M.list = {
         local keep = {}
         for _, c in ipairs(Ms.cars) do if c.pinned then keep[#keep + 1] = c elseif ctx.onRemove then ctx.onRemove(c, 'scenario') end end
         Ms.cars = keep
-        Ms.ghost = {}
+        Ms.ghost, Ms.eased = {}, {}
         for i = 1, S.n do S.k[i] = 0 end
         S.upQ, S.pendingIn = 0, 0
         for j in pairs(S.rampQ) do S.rampQ[j] = 0 end

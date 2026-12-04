@@ -13,6 +13,7 @@
 --     range 400 m in view (scaled by the same weights), count from the preset and auto mode.
 -- Pure Lua: the engine passes positions in and executes the promote / demote lists it gets back.
 local config = require('hwTraffic/config')
+local geo = require('hwTraffic/geo')
 
 local M = {}
 
@@ -40,6 +41,7 @@ function M.playerMotion(p, pc, pm)
   pm = pm or {}
   pm.s = pc.s - pc.len / 2
   pm.len, pm.width, pm.lane = pc.len, pc.width or 1.9, pc.lane or 0
+  pm.shoulder, pm.offRoad = pc.shoulder, pc.offRoad
   pm.lat = p.lat or pc.lat or 0
   pm.vs = p.vs or pc.v or 0
   pm.vl = p.vl or 0
@@ -86,6 +88,19 @@ M.predictContact = predictContact
 --     lanes, and cars the player is about to steer into).
 function M.reach(c, pm)
   local v = config.v
+  -- beside the road (main.locatePlayer): nothing is about to reach him. On the shoulder (in no lane): only a car on
+  -- the path he is steering (the stopped queue beside him is not "ahead" of him, contractor review 2026-12-03)
+  if pm.offRoad then return huge, huge end
+  if pm.shoulder then
+    local ds = (c.s - c.len / 2) - pm.s
+    local gap = abs(ds) - (c.len + pm.len) / 2 - v.contactGap_m
+    -- predictContact pads the side generously (a car in the next lane); beside a queue that is every car ahead,
+    -- 4.5 s out, swapped in and out as he passes (O1 probe 2026-12-03, 2.4 swaps/s): only within the shoulder side gap
+    local clear = (c.width or 1.9) / 2 + pm.width / 2 + v.shoulderClear_m
+    local side = c.lat and (abs(c.lat - pm.lat) < clear or (pm.lat1 and abs(c.lat - (pm.lat + pm.lat1)) < clear))
+    local tp = side and pm.path and predictContact(c, pm)
+    return tp or huge, gap
+  end
   local laneDiff = abs((c.lane or 0) - (pm.lane or 0))
   local extra = max(0, laneDiff - 1) * v.laneChange_s
   local ds = (c.s - c.len / 2) - pm.s
@@ -141,14 +156,21 @@ end
 --   lists = { [cwId] = { cars = {...} } },         -- micro states
 --   posOf = function(car, cwId) -> x, y, z, dx, dy  -- render pose
 --   freeSlots = number of real vehicles the engine can bind now (incl. standby)
+--   slotCap = at most this many real cars (the physics budget shared with the game's traffic; nil = realSlots)
 -- }
 -- The safety bubble: a model car in the player's lane or the next one, within bubbleAhead_m / bubbleBehind_m plus
 -- the closing speed x bubbleTime_s (bumper to bumper). Such a car must be real, or the player can hit a puppet.
 function M.inBubble(c, pm)
   local v = config.v
   local near = abs((c.lane or 0) - (pm.lane or 0)) <= 1
+  -- on the shoulder (micro.pin): only a car the player is about to touch sideways, now or within a second
+  if pm.offRoad then return false end      -- beside the road or crossing over it (main.locatePlayer): no soft bodies
+  if pm.shoulder then
+    local clear = (c.width or 1.9) / 2 + pm.width / 2 + v.shoulderClear_m
+    near = c.lat and (abs(c.lat - pm.lat) < clear or (pm.lat1 and abs(c.lat - (pm.lat + pm.lat1)) < clear)) or false
+  end
   -- sliding or steering across lanes: the lanes the player will be in within a second count too
-  if not near and pm.lat1 and c.lat then near = abs(c.lat - (pm.lat + pm.lat1)) < 1.5 * v.laneWidth_m end
+  if not near and not pm.shoulder and pm.lat1 and c.lat then near = abs(c.lat - (pm.lat + pm.lat1)) < 1.5 * v.laneWidth_m end
   if not near then return false end
   local ds = (c.s - c.len / 2) - pm.s
   local gap = abs(ds) - (c.len + pm.len) / 2
@@ -181,6 +203,16 @@ function M.preference(c, ctx, cwId)
   end
   return f
 end
+
+-- Owner 2026-12-03: crashed-into cars "should only be swapped out as a last ditch cause or once the player has left
+-- the area". A wreck (real.updateBound) stays a soft body while the player is within wreckKeep_m: no 'far', 'gone'
+-- or road-graph-gap demotion, and only a car about to touch the player may take its slot.
+local function keepWreck(c, p)
+  if not c.wrecked or c.removed or not p or not p.x or not c.wx then return false end
+  local dx, dy = c.wx - p.x, c.wy - p.y
+  return dx * dx + dy * dy < config.v.wreckKeep_m * config.v.wreckKeep_m
+end
+M.keepWreck = keepWreck
 
 function M.update(T, ctx)
   local v, tg = config.v, config.t
@@ -223,6 +255,63 @@ function M.update(T, ctx)
       end
     end
   end
+  -- 1b) the contact guard (config guard_s): world space, every carriageway, whatever the lane logic says
+  if p and p.x and p.wvx and ctx.posOf and ctx.lists then
+    local inCands = {}
+    for _, c in ipairs(cands) do inCands[c] = true end
+    local pvx, pvy = p.wvx, p.wvy
+    local plen = pc and pc.len or 4.6
+    local R2 = v.guardRange_m * v.guardRange_m
+    for cwId, ms in pairs(ctx.lists) do
+      for _, c in ipairs(ms.cars or {}) do
+        -- off the player's carriageway the bubble flag is the guard's alone: it lapses with its hold
+        if cwId ~= p.cw then c.bubble = (c.bubbleUntil or -huge) > now or nil end
+        if c ~= pc and not c.removed and (not c.pinned or c.tier == 'real') then
+          local x, y, _, dx, dy = ctx.posOf(c, cwId)
+          if x then
+            local rx, ry = x - p.x, y - p.y
+            local d2 = rx * rx + ry * ry
+            if d2 < R2 then
+              local n = sqrt((dx or 0) ^ 2 + (dy or 0) ^ 2)
+              local cvx, cvy = 0, 0
+              if n > 1e-6 then cvx, cvy = dx / n * (c.v or 0), dy / n * (c.v or 0) end
+              local vx, vy = cvx - pvx, cvy - pvy
+              local vv = vx * vx + vy * vy
+              local tca = vv > 1e-6 and max(0, -(rx * vx + ry * vy) / vv) or 0
+              local hit = false
+              local size = (c.len + plen) / 4
+              if sqrt(d2) < v.guardNear_m + size then hit = true
+              elseif tca <= v.guard_s then
+                local mx, my = rx + vx * tca, ry + vy * tca
+                hit = sqrt(mx * mx + my * my) < v.guardMiss_m + size * 0.5
+              end
+              if hit then
+                c.bubble, c.bubbleUntil, c.guardUntil = true, now + v.bubbleHold_s, now + v.bubbleHold_s + 1
+                if cwId ~= (p and p.cw) or not c.reachT then c.reachT, c.pref = tca, 1 end
+                if not inCands[c] then cands[#cands + 1] = c; inCands[c] = true; nBubble = nBubble + 1 end
+                st.guard = (st.guard or 0) + 1
+                -- off the player's carriageway the model has no player to brake for: a stand-in obstacle where he
+                -- is on this carriageway (used as yieldTo below), so a car that cannot swap yet stops instead of
+                -- driving through him
+                if cwId ~= p.cw and ms.cw and ms.cw.line then
+                  local sp, lp = geo.project(ms.cw.line, p.x, p.y, c.s, 200)
+                  if sp and lp and c.lat and abs(lp - c.lat) < 2.6 then
+                    local g = c.guardProxy or {}
+                    local _, _, _, ldx, ldy = geo.sample(ms.cw.line, sp, 0)
+                    g.s, g.len, g.v = sp + plen / 2, plen, max(0, (pvx * (ldx or 0) + pvy * (ldy or 0)))
+                    g.at = now
+                    c.guardProxy = g
+                  else
+                    c.guardProxy = nil
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
   T.nBubble = nBubble
   T.busy = nClose > v.busyCount
   T.horizon = T.busy and v.promoteHorizonBusy_s or v.promoteHorizonFree_s
@@ -231,6 +320,8 @@ function M.update(T, ctx)
   table.sort(cands, function(a, b) return key(a) < key(b) end)
   local want = {}
   local nWant = 0
+  -- ctx.slotCap: the soft bodies the physics budget leaves us (the game's traffic shares it, worldtraffic.lua)
+  local slotCap = math.min(v.realSlots, ctx.slotCap or v.realSlots)
   -- a gap in the game's road graph just ahead (navgap.lua): the game AI cannot drive there, the model can
   local gapNear = ctx.gapNear or function() return nil end
   local blocked = {}
@@ -238,17 +329,19 @@ function M.update(T, ctx)
     if gapNear(c, v.gapAhead_m) then blocked[c] = true end
   end
   for _, c in ipairs(cands) do
-    if (c.bubble or key(c) < T.horizon) and nWant < v.realSlots and not blocked[c] then nWant = nWant + 1; want[c] = nWant end
+    if (c.bubble or key(c) < T.horizon) and nWant < slotCap and not blocked[c] then nWant = nWant + 1; want[c] = nWant end
   end
+  T.nWant = nWant
   -- 2) demotions: real cars no longer wanted (min residency, out of the bubble, and at a hidden moment unless far
   -- in reach time), or cars that left the carriageway
   local nReal = 0
   for c in pairs(T.real) do
     nReal = nReal + 1
     c.yieldTo = nil
-    if not tg.noDemotions and not tg.freezeTiers then
+    if not tg.noDemotions and not tg.freezeTiers and not keepWreck(c, p) then
       local resident = now - (c.realSince or now) >= v.minResidency_s
-      local gone = not own or c.cwId ~= p.cw or c.removed
+      local guarded = (c.guardUntil or -huge) > now and not c.removed
+      local gone = not guarded and (not own or c.cwId ~= p.cw or c.removed)
       if gone then
         T.demote[#T.demote + 1] = c
         st.demGone = (st.demGone or 0) + 1; c.demWhy = 'gone'
@@ -310,7 +403,12 @@ function M.update(T, ctx)
           -- (only in slow traffic: at speed, a wrong-way player above all, the cars ahead must come first)
           local young = now - (r.realSince or -huge) < v.bubbleKeep_s and not overlapForced[c]
             and pm and abs(pm.vs or 0) < v.bubbleKeepBelow_ms
-          if not demoting[r] and not r.bubble and not (must and young) then
+          -- 0.9.3 (owner: phased through cars after crashes): wrecks kept soft round the player filled the 10 slots and
+          -- a car about to be hit could not swap in. A bubble / guard car may now take the slot of a wreck that is not
+          -- right beside the player (wreckYield_m)
+          local wreck = keepWreck(r, p) and not overlapForced[c]
+            and not (must and r.wx and p.x and (r.wx - p.x) ^ 2 + (r.wy - p.y) ^ 2 > v.wreckYield_m ^ 2)
+          if not demoting[r] and not r.bubble and not (must and young) and not wreck then
             local k
             if must then k = key(r) + (want[r] and 0 or 100)
             elseif now - (r.realSince or now) >= v.minResidency_s then
@@ -363,6 +461,14 @@ function M.update(T, ctx)
       end
     elseif c.yieldTo and not wanted then
       c.yieldTo = nil
+    end
+  end
+  -- guard cars on another carriageway yield to the player's stand-in there, not to his model car (other s)
+  if p then
+    for _, c in ipairs(cands) do
+      local g = c.guardProxy
+      if g and g.at == now and c.cwId ~= p.cw and c.tier ~= 'real' then c.yieldTo = g
+      elseif c.yieldTo and c.yieldTo == pc and c.cwId ~= p.cw then c.yieldTo = nil end
     end
   end
   T.nReal = nReal

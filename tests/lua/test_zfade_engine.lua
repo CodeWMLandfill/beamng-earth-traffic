@@ -14,6 +14,7 @@ function S.lod0_to_lod1_cross_fades_on_the_same_spot()
   config.t.fadeStatic = 'distance'      -- the mechanism (the engine ignores it, run 20261203; default is 'off')
   nearmodels.clear()
   nearmodels.materialsOk = true
+  config.t.loadShapesAnytime = true    -- shape loading gate: test_near.unloaded_shape_waits_for_a_calm_moment
   local l0, l1 = '/settings/hwTraffic/near/c1_x.dae', '/settings/hwTraffic/near/c1_x_l1v1.dae'
   nearmodels.byVariant = { [shapes.VARIANTS[1].name] = { { config = 'c1', shape = l0, model = 'simple_traffic' } } }
   nearbuild.lod1.c1 = { shape = l1, prof = { len = 4.6, width = 1.9, height = 1.4, cx = 0, cy = 0.1, minZ = 0 } }

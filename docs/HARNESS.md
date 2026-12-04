@@ -260,6 +260,17 @@ Suites: `smoke` (about 5 min), `swap-stress` (about 8 min), `i405-busy` (BeamNG.
 screenshot), `i405-nightly` (BeamNG.Earth, about 45 min, nightly), `lod0`, `lod1` (0.9: LOD 1 made from LOD 0 and the
 fades; about 9 min; criteria in tools/harness/lod1_check.lua).
 
+### Dead time (2026-12-03, on top of the batch launch and ready polls)
+
+- Every `wait` step takes only a heartbeat written after the last command (heartbeat `seq`), so a wait right after
+  a state change cannot pass on the state from before it. That made the fixed 5 s after `US_LOAD` unnecessary.
+- Waits check 4x a second, polls (`earth_here`, warm-up) every 1 s and the LOD 1 build polls every 2 s (were 1 s, 3 s
+  and 5 s); the game reads its inbox every 0.1 s (was 0.25 s).
+- Quick mode also halves the phase lengths that suites set themselves (not under 45 s): `lod1` perf phases 90 -> 45 s,
+  `perf-parts` 60 -> 45, `perf-probe` 90 -> 45, `perf-i405-drive` 60 -> 45, `perf-pool` 180 -> 90. `--full` keeps them.
+- A batch mixing West Coast USA and BeamNG.Earth suites runs the suites of each game together (one launch per game);
+  `--keep-order` runs them as given.
+
 ## Performance runs (2026-12-03, 0.8.1-test report)
 
 `mod_dev/.../perf.lua` writes every frame to `runs/<run>/perf.jsonl` (frame ms, our Lua ms per module, GE Lua heap

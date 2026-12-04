@@ -14,7 +14,7 @@ local M = {}
 local function clock() return (os.clockhp or os.clock)() end
 
 M.DIR = 'settings/hwTraffic/harness/'
-M.POLL_S = 0.25
+M.POLL_S = 0.1   -- inbox check (one file test); was 0.25 s, ~0.15 s lost per command
 M.BEAT_S = 1.0
 
 local tele = require('hwTrafficDev/tele')
@@ -382,7 +382,7 @@ end
 function C.autopilot(a)
   if a.on == false then return autopilot.stop() end
   mkdirs('runs/' .. (st.key or 'nokey'))
-  return autopilot.start(M.path('runs/' .. (st.key or 'nokey') .. '/drive.jsonl'), openAny, a.speed_kmh, a.launch)
+  return autopilot.start(M.path('runs/' .. (st.key or 'nokey') .. '/drive.jsonl'), openAny, a.speed_kmh, a.launch, a.shoulder)
 end
 
 function C.screenshot(a)

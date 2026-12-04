@@ -6,6 +6,7 @@ local config = require('hwTraffic/config')
 local diag = require('hwTraffic/diag')
 local world = require('hwTraffic/world')
 local corridorLoad = require('hwTraffic/corridorLoad')
+local earthcompat = require('hwTraffic/earthcompat')
 local model = require('hwTraffic/model')
 local micro = require('hwTraffic/micro')
 local cars = require('hwTraffic/cars')
@@ -26,6 +27,7 @@ local fleet = require('hwTraffic/fleet')
 local pausetab = require('hwTraffic/pausetab')
 local stream = require('hwTraffic/stream')
 local navgap = require('hwTraffic/navgap')
+local worldtraffic = require('hwTraffic/worldtraffic')
 
 local M = {}
 M.dependencies = { 'ui_imgui' }
@@ -73,6 +75,11 @@ local function startModel(cor, W, wm)
   S.player = cars.newPinned('player', 4.6)
   S.streamJob = nil
   S.playerCw = nil
+  -- a load while the player drives on in the same area (S.easeNext: off the corridor, a failed move) eases in at
+  -- once; any other load (the first, a teleport) fills the windows at once and eases in from 3 s after the model
+  -- first runs (update)
+  S.easeAfter = S.easeNext and world.now() or nil
+  S.easeNext = nil
   recorder.clear()
   local km = 0
   for _, id in ipairs(cor.order) do km = km + cor.cways[id].line.length / 1000 end
@@ -152,10 +159,11 @@ local function stepUSSoft()
   if not ok or err then
     S.usWhy = tostring(err)
     diag.log('W', 'corridor', 'soft load failed: %s', tostring(err))
+    S.easeNext = nil
     return
   end
   S.usWhy = job.err
-  if not job.cor then return end
+  if not job.cor then S.easeNext = nil; return end
   if S.W then M.unloadCorridor() end
   startModel(job.cor, job.W, job.wm)
   diag.log('I', 'corridor', 'soft load: %.0f ms over %d frames (%.1f s)', job.ms, job.frames, world.now() - job.t0)
@@ -215,11 +223,26 @@ local function followUS(now)
       S.streamJob = nil
       if math.abs(s0 - S.cor.us.s0) > v.usStreamMax_m then stream.stats.reloads = stream.stats.reloads + 1; M.loadUSSoft(); return end
       if not (job and job.s0 == s0 and job.s1 == s1) then job = stream.prepare(S.cor, S.W, s0, s1) end
+      -- A move due before its warm-up is done (straight after a load or a BeamNG.Earth rebase, when no prewarm ran)
+      -- used to finish the warm-up in one frame: 100-220 ms hitches in the harness runs of 2026-12-03. Keep warming
+      -- in usPrewarmBudget_ms slices and move once it is done; the window still reaches far ahead, so only when the
+      -- player is within usDeferMin_m of its end (and the road goes on) is the rest done at once.
+      if job and not job.done then
+        local us = S.cor.us
+        local atEnd = (dir >= 0 and us.s1 >= (us.length or math.huge) - 1) or (dir < 0 and us.s0 <= 1)
+        local left = atEnd and math.huge or (dir >= 0 and us.s1 - cP or cP - us.s0)
+        if left > v.usDeferMin_m then
+          S.streamJob = job
+          stream.stats.deferred = stream.stats.deferred + 1
+          return
+        end
+      end
       local ok, why = false, 'no plan'
       if job then ok, why = moveCorridor(job) end
       if not ok then
         diag.log('W', 'corridor', 'could not move the corridor on (%s): reloading it', tostring(why))
         stream.stats.reloads = stream.stats.reloads + 1
+        S.easeNext = true
         M.loadUSSoft()
       end
       return
@@ -235,14 +258,22 @@ local function followUS(now)
     local cw = S.cor.cways[S.playerCw]
     local spec = cw.spec and cw.spec.chain
     if cw.line.length - S.player.s < v.usFollowMargin_m and spec and spec.s1 < spec.length - 200 and spec.id == S.cor.us.chain then
+      S.easeNext = true
       M.loadUSSoft()
     end
   else
     S.streamJob = nil
-    if now - (S.usFollowT or 0) < 2 then return end
+    -- just after a teleport the new place loads within a second or two (harness teleport-sweep 2026-12-03: Seattle to
+    -- Albuquerque, nothing drawn for 12 s while the old corridor waited out the 8 s meant for driving off a motorway)
+    local jumped = now - (S.jumpT or -math.huge) < 20
+    if now - (S.usFollowT or 0) < (jumped and 0.5 or 2) then return end
     S.usFollowT = now
     S.usOffT = S.usOffT or now
-    if now - S.usOffT > 8 then S.usOffT = now; M.loadUSSoft() end
+    if now - S.usOffT > (jumped and 1 or 8) then
+      S.usOffT = now
+      S.easeNext = now - (S.jumpT or -math.huge) > 30    -- drove off (a teleport loads the new place at once)
+      M.loadUSSoft()
+    end
   end
 end
 
@@ -259,8 +290,8 @@ function M.unloadCorridor()
       for _, c in ipairs(S.W.mic[id].cars) do if c.vid then real.unbind(c) end end
     end
   end
-  puppets.clear()
-  nearmodels.clear()
+  puppets.hideAll()
+  nearmodels.hideAll()
   fade.reset()
   S.cor, S.W, S.T, S.player, S.puppetSet, S.nearSet, S.lod1Set, S.farSet = nil, nil, tiers.new(), nil, {}, {}, {}, {}
   msg('corridor unloaded')
@@ -335,6 +366,7 @@ local function locatePlayer()
   end
   local v = config.v
   local cur, curS, curLat, curHalf
+  local near, nearS, nearLat
   for _, id in ipairs(S.cor.order) do
     local cw = S.cor.cways[id]
     local hint = (id == S.playerCw and S.player and S.player.s - S.player.len / 2) or nil
@@ -347,6 +379,7 @@ local function locatePlayer()
       local mine = id == S.playerCw
       if mine then cur, curS, curLat, curHalf = id, s, lat, half end
       local score = math.abs(lat) - (mine and v.stickLat_m or 0)
+      if not nearLat or math.abs(lat) < math.abs(nearLat) then near, nearS, nearLat = id, s, lat end
       if math.abs(lat) < half and (mine or along > 0.3) and (not bestScore or score < bestScore) then
         best, bestScore, bestS, bestLat = id, score, s, lat
       end
@@ -357,6 +390,22 @@ local function locatePlayer()
     S.onCorridorT = now
   elseif cur and now - (S.onCorridorT or -math.huge) < v.offCorridorGrace_s and math.abs(curLat) < curHalf + 15 then
     best, bestS, bestLat = cur, curS, curLat                   -- briefly off the lanes (spin, shoulder): keep it
+  end
+  -- 0.9.3 (owner: "When I'm getting on an on ramp, or near a highway but not on it, I can't see any traffic", and
+  -- traffic popping in while driving in an area): beside the road within besideRange_m (a ramp, a frontage road, the
+  -- shoulder of lanes the data lacks) the player stays with the nearest carriageway, outside its lanes (micro.pin
+  -- shoulder: in no lane, no bubble unless something is right beside him). The traffic keeps being drawn near him and
+  -- the corridor is not thrown away and reloaded 8 s later.
+  S.beside = nil
+  -- at most besideMax_s at a time: then the off-corridor path looks for a motorway under him (another motorway
+  -- near this one, review 2026-12-03); the same stretch is not loaded again (sameStretch)
+  local besideOk = now - (S.besideSince or now) < v.besideMax_s
+  if not best and near and math.abs(nearLat) < v.besideRange_m and besideOk then
+    best, bestS, bestLat = near, nearS, nearLat
+    S.beside = true
+    S.besideSince = S.besideSince or now
+  elseif best then
+    S.besideSince = nil                     -- back on the road
   end
   if not best then
     S.onCorridor = false
@@ -378,9 +427,12 @@ local function locatePlayer()
   local _, _, _, dx2, dy2 = geo.sample(cw.line, bestS + 20, 0)
   local kappa = motion.wrap(math.atan2(dy2, dx2) - math.atan2(dy, dx)) / 20
   local vs, vl, om, omT = motion.roadFrame(S.motion, dx, dy, kappa)
+  S.player.offRoad = S.beside   -- beside the road (or crossing over it): in no lane, whatever the offset (micro.pin)
   micro.pin(S.W.mic[best], S.player, bestS + S.player.len / 2, bestLat, vs, 0)
+  micro.passingShoulder(S.W.mic[best], S.player)
   S.onCorridor = true
   S.playerX, S.playerY, S.playerDx, S.playerDy = c.x, c.y, dir.x, dir.y
+  S.playerVx, S.playerVy = vel.x, vel.y
   local pmo = S.playerMotion
   pmo.lat, pmo.vs, pmo.vl, pmo.omega, pmo.omegaT = bestLat, vs, vl, om, omT
   pmo.headSign = (dir.x * dx + dir.y * dy) >= 0 and 1 or -1
@@ -411,6 +463,21 @@ local function windowCentres(cam)
     local x, y, z = geo.sample(cw2.line, s, 0)
     local inView, d = tiers.view(cam, x, y, z + 1)
     return not (inView and d < 150)
+  end
+  -- owner 2026-12-03: "Traffic data often pops in while I'm driving in an area still. If it's not the initial load,
+  -- it should ease in, no direct spawn ins near the player". A window that opens later (a reload, the other
+  -- carriageway coming within range) leaves the cars near the camera as ghosts (micro.spawnCell). Not in the first
+  -- 3 s of a load, nor for 8 s after a teleport (S.jumpT): those fill at once.
+  local now = world.now()
+  if now >= (S.easeAfter or math.huge) and now - (S.jumpT or -math.huge) > 8 then
+    local v = config.v
+    env.noSpawnNear = function(cw2, s)
+      local x, y, z = geo.sample(cw2.line, s, 0)
+      local inView, d = tiers.view(cam, x, y, z + 1)
+      return d < v.easeNear_m or (inView and d < v.easeView_m)
+    end
+  else
+    env.noSpawnNear = nil
   end
 end
 
@@ -463,17 +530,57 @@ local function stepGround(now)
   end
 end
 
+-- ------------------------------------------------------------------ the game's traffic off the highways
+-- worldtraffic.lua: on with config.t.worldTraffic and our own pool (without it the mod takes the game's cars over)
+local function worldOn() return config.t.worldTraffic and config.t.ownPool end
+local function stepWorld(now)
+  if not worldOn() then
+    if worldtraffic.state ~= 'idle' then worldtraffic.stop(S.W) end
+    return
+  end
+  if now - (S.worldT or -1) < 0.2 then return end
+  S.worldT = now
+  local T = S.T
+  local nReal = 0
+  for _ in pairs(T.real) do nReal = nReal + 1 end
+  local pv = world.playerVehicle()
+  worldtraffic.update({
+    W = S.W, cor = S.W and S.cor or nil, onHighway = S.onCorridor,
+    ourNeed = S.onCorridor and math.max(nReal, T.nWant or 0) or nReal,
+    ownVid = function(id) return real.byVid[id] ~= nil or real.byTrailer[id] ~= nil end,
+    playerVid = pv and pv:getID() or nil,
+    cam = world.camera(),
+    -- start once a level and the player's car are there (on Earth: once the world is ready)
+    canStart = pv ~= nil and (world.earth() == nil or world.earthReady()),
+  })
+end
+
 -- ------------------------------------------------------------------ the frame
 local function stepTiers(cam, now)
   local T = S.T
   local standby, parked = real.free()
+  -- the cap on physics cars (realSlots) is a cap on cars on the road, not on wanted ones: kept cars (bubble keep,
+  -- wrecks, cars still fading) used to come on top, and with a pool of 24 up to 12-14 were bound at once (harness
+  -- drive-shoulder-jam 2026-12-03 11:48, bound max 12)
+  local onRoad = 0
+  for _, e in ipairs(real.pool) do
+    if e.state == 'bound' or e.state == 'binding' then onRoad = onRoad + 1 end
+  end
   local ctx = { now = now, cam = cam, lists = S.W.mic, posOf = function(c) return poseOf(c) end,
     gapNear = function(c, ahead) local ms = msOf(c); return ms and navgap.first(ms.cw, c.s - 30, c.s + ahead) end,
-    freeSlots = standby + parked,
+    freeSlots = math.min(standby + parked, math.max(0, config.v.realSlots - onRoad)),
     player = S.onCorridor and { car = S.player, cw = S.playerCw, x = S.playerX, y = S.playerY, dx = S.playerDx,
       dy = S.playerDy, onCorridor = true, lat = S.playerMotion.lat, vs = S.playerMotion.vs, vl = S.playerMotion.vl,
-      omega = S.playerMotion.omega, omegaT = S.playerMotion.omegaT, headSign = S.playerMotion.headSign } or nil }
+      omega = S.playerMotion.omega, omegaT = S.playerMotion.omegaT, headSign = S.playerMotion.headSign,
+      wvx = S.playerVx, wvy = S.playerVy } or nil }
   if not real.taken then ctx.freeSlots = 0 end
+  -- the physics budget shared with the game's traffic off the highways (worldtraffic.lua)
+  if worldOn() then
+    local nReal = 0
+    for _ in pairs(T.real) do nReal = nReal + 1 end
+    ctx.slotCap = worldtraffic.ourCap(config.v, worldtraffic.active)
+    ctx.freeSlots = math.min(ctx.freeSlots, math.max(0, ctx.slotCap - nReal))
+  end
   tiers.update(T, ctx)
   for _, c in ipairs(T.demote) do
     if c.vid then fade.vehicleDone(c.vid); real.unbind(c) end
@@ -563,9 +670,30 @@ local function stepPuppets(cam, dt)
         if S.nearSet[c] then keepNear[#keepNear + 1] = c end
       end
     end
+    -- lod-cycle run 2026-12-03: cars flapped LOD 1 <-> LOD 2 within one update at 90-300 m (the edge of the LOD 1
+    -- set). A car stays in LOD 1 at least nearHold_s after it got there, and does not come back sooner after leaving.
+    local holdP = config.v.nearHold_s or 1.0
+    for c in pairs(S.puppetSet) do
+      if not set[c] and c.lod1At and now - c.lod1At < holdP and not c.removed and c.tier ~= 'real' then set[c] = true end
+    end
+    for c in pairs(set) do
+      if not S.puppetSet[c] and c.lod2At and now - c.lod2At < holdP then set[c] = nil end
+    end
     -- LOD 0: the nearest of them get the game's simplified traffic model (the soft body's own look)
     -- (not during a top-down capture: every car is LOD 1 there)
-    local near = tiers.updateNear(S.T, function(c) return not capture.running() and nearmodels.canDraw(c) end, nil, keepNear)
+    -- lod-cycle run 2026-12-03: cars flapped LOD 1 -> LOD 0 -> LOD 1 (and back) within one 0.2 s update at 50-70 m,
+    -- as two cars traded the last LOD 0 places. A car stays in LOD 0 at least nearHold_s after it got there, and
+    -- does not come back for nearHold_s after it left (unless it is the only way to fill the places).
+    local hold = config.v.nearHold_s or 1.0
+    for c in pairs(S.nearSet) do
+      if c.nearAt and now - c.nearAt < hold and set[c] and not c.removed and c.tier ~= 'real' then keepNear[#keepNear + 1] = c end
+    end
+    local near = tiers.updateNear(S.T, function(c)
+      if c.nearLeftAt and now - c.nearLeftAt < hold and not S.nearSet[c] then return false end
+      return not capture.running() and nearmodels.canDraw(c)
+    end, nil, keepNear)
+    for c in pairs(near) do if not S.nearSet[c] then c.nearAt = now end end
+    for c in pairs(S.nearSet) do if not near[c] then c.nearLeftAt = now end end
     -- LOD 1: the car's own LOD 0 model simplified (0.9) when one is made, else the hand-built lookalike
     local lod1, far = {}, {}
     local capturing = capture.running()
@@ -594,11 +722,14 @@ local function stepPuppets(cam, dt)
   fade.update(dt)
 end
 
+-- the debug modules (window, map, overlays) are loaded the first time debug mode is on, never for normal play
 local overlays, debugui, probes
 local function lazy()
+  probes = probes or require('hwTraffic/probes')
+end
+local function lazyDebug()
   overlays = overlays or require('hwTraffic/overlays')
   debugui = debugui or require('hwTraffic/debugui')
-  probes = probes or require('hwTraffic/probes')
 end
 
 local function update(dtReal, dtSim)
@@ -611,10 +742,24 @@ local function update(dtReal, dtSim)
   S.night = world.isNight(model.hour(S.W))
   real.setNight(S.night)
   diag.run('player', locatePlayer)
+  -- a teleport (the player moved much further than his speed allows): the windows may fill at once (windowCentres)
+  local pv = S.playerVeh
+  if pv then
+    local p = pv:getPosition()
+    local lp = S.lastPos
+    if lp then
+      local vel = pv:getVelocity()
+      local sp = math.sqrt(vel.x * vel.x + vel.y * vel.y)
+      local d = math.sqrt((p.x - lp.x) ^ 2 + (p.y - lp.y) ^ 2)
+      if d > 30 + sp * math.max(dtReal or 0, dtSim or 0) * 3 then S.jumpT = now end
+    end
+    S.lastPos = { x = p.x, y = p.y }
+  end
   windowCentres(cam)
   diag.run('ground', stepGround, now)
   if dtSim > 0 and tg.enabled then
     diag.run('model', model.update, S.W, dtSim, env)
+    S.easeAfter = S.easeAfter or now + 3
     scenarios.update(S.W)
   end
   if capture.running() then diag.run('capture', capture.update, S) end
@@ -633,9 +778,17 @@ local function update(dtReal, dtSim)
         end
       end
     end
+    if steerNow then real.wreckBlocks(msOf) end      -- a wreck blocks the lanes its body covers (drive-i5-am)
     real.update((S.onCorridor and real.taken) and config.v.standby or 0, S.T.candidates)
     if config.t.nearTier then nearbuild.update(real.pool) end
     nearmodels.checkMaterials(real.pool)
+    if config.t.nearTier then
+      -- a model file not loaded yet waits for a calm moment (nearmodels.loadPending: chaos-i405 400 ms hitches)
+      local pv, sp = world.playerVehicle(), nil
+      if pv then local vel = pv:getVelocity(); sp = math.sqrt(vel.x * vel.x + vel.y * vel.y + vel.z * vel.z) end
+      local sta = rawget(_G, 'simTimeAuthority')
+      nearmodels.loadPending(sta and sta.getPause and sta.getPause() or false, sp, world.now())
+    end
   end)
   -- elevation calibration for packs (US data too): the line heights are moved onto the ground under the player.
   -- 0.8.2 (owner: "floating cars in the sky"; harness audit 2026-12-03: after a teleport Earth holds the player in
@@ -667,7 +820,8 @@ local function update(dtReal, dtSim)
     puppets.update({}, poseOf, cam, S.night, S.frame, cwOf)
     nearmodels.update({}, poseOf, cam, S.night, S.frame, cwOf)
   end
-  recorder.update(S.W, S.T, dtSim, { frameMs = S.frameMs, ours = diag.frame.ours })
+  -- the recorder (last 10 min for a bug replay) is a debug tool: it keeps nothing while debug mode is off
+  if tg.debugMode then recorder.update(S.W, S.T, dtSim, { frameMs = S.frameMs, ours = diag.frame.ours }) end
   return cam
 end
 
@@ -691,6 +845,70 @@ local function tryAutoLoad()
   end
 end
 
+-- Owner 2026-12-03: "huge lag spikes when first loading in a highway, these should load in gentler and without
+-- stuttering". The pool's spawns (each stalls the game 0.2-1 s) ran one every 0.5 s from the first corridor on, for
+-- about 20 s, while he drove. Like the game's own traffic (freeroam.lua onPlayerCameraReady), the pool now spawns
+-- behind the loading screen: at the level start, and when he turns the mod on or respawns the pool from the menus.
+-- Anything else (no loading screen API) spawns as before. COVER_MAX_S: never hold the screen longer than that.
+local COVER_TAG, COVER_MAX_S = 'hwTrafficPool', 50
+local coverWork
+local function wall() return (os.clockhp or os.clock)() end
+local function coverStart(why)
+  if S.cover or not (config.modEnabled and config.t.ownPool and config.t.poolCover) or fleet.state ~= 'idle' then return end
+  local gs = rawget(_G, 'core_gamestate')
+  if not (gs and gs.requestEnterLoadingScreen and gs.requestExitLoadingScreen) then return end
+  if not pcall(gs.requestEnterLoadingScreen, COVER_TAG) then return end
+  S.cover = { t0 = wall(), why = why }
+  diag.log('I', 'fleet', 'spawning the pool behind the loading screen (%s)', why)
+end
+local function coverEnd(why)
+  if not S.cover then return end
+  nearbuild.boostMs = nil
+  local gs = rawget(_G, 'core_gamestate')
+  if gs and gs.requestExitLoadingScreen then pcall(gs.requestExitLoadingScreen, COVER_TAG) end
+  diag.log('I', 'fleet', 'loading screen released: %d vehicles in %.1f s (%s)', fleet.stats.spawned, wall() - S.cover.t0, why)
+  diag.event('poolCover', { why = S.cover.why, spawned = fleet.stats.spawned, s = wall() - S.cover.t0, ended = why })
+  S.cover = nil
+end
+M.coverStart, M.coverEnd = coverStart, coverEnd
+
+-- After the pool, the rest of the first-drive loading stays behind the loading screen too (harness first-load and
+-- chaos runs 2026-12-03, after the pool fix: 100-440 ms frames on the first drive from building or first drawing a
+-- car model): the corridor's soft load, the LOD 0 / LOD 1 models of the pool's configs (from the cache, or built
+-- with a bigger slice per frame), then one object of each model shape, one a frame (the engine loads a shape file
+-- the first time an object uses it). true while there is more to do. A corridor that has not started loading
+-- COVER_WAIT_S after the pool is ready (the player is not on a motorway) is not waited for.
+local COVER_WAIT_S = 8
+coverWork = function()
+  local c = S.cover
+  c.poolT = c.poolT or wall()
+  if S.usJob then return true end
+  if not S.W then return wall() - c.poolT < COVER_WAIT_S end
+  if not config.t.nearTier then return false end
+  nearbuild.boostMs = config.v.coverBuildMs
+  if nearbuild.pending(real.pool) then return true end
+  -- LOD 0 files use the materials a simple_traffic vehicle of ours registered: none, no early load of them
+  for cfg, d in pairs(nearmodels.checkMaterials(real.pool) and nearbuild.done or {}) do
+    if d and nearmodels.prewarm(d) then return true end
+    local l1 = config.t.lod1FromNear and nearbuild.lod1[cfg]
+    if l1 and l1.shape and nearmodels.prewarm(l1.shape) then return true end
+  end
+  for _, vr in ipairs(require('hwTraffic/shapes').VARIANTS) do
+    if puppets.prewarm(puppets.shapeFile(vr)) then return true end
+  end
+  return false
+end
+
+-- only where there is road data (as before, a map without any never spawns the pool)
+function M.onPlayerCameraReady()
+  pcall(function()
+    if not S.alive then return end
+    lazy()
+    if not (corridorLoad.usAvailable() or #corridorLoad.listPacks() > 0) then return end
+    coverStart('level start')
+  end)
+end
+
 function M.onUpdate(dtReal, dtSim, dtRaw)
   if S.alive then pcall(pausetab.update, world.now()) end   -- the ESC menu tab, also while the mod is off
   if not S.alive or not config.modEnabled then return end
@@ -699,17 +917,32 @@ function M.onUpdate(dtReal, dtSim, dtRaw)
   if S.lastFrameT then S.frameMs = (t - S.lastFrameT) * 1000 end
   S.lastFrameT = t
   tryAutoLoad()
+  pcall(earthcompat.update)
   diag.run('usdata', followUS, t)
-  if S.W and config.t.ownPool then diag.run('fleet', fleet.update, t) end
-  if S.W and config.t.autoTakeover and not real.gameTaken and S.onCorridor then
+  if config.t.ownPool and (S.W or S.cover) then diag.run('fleet', fleet.update, t, S.cover ~= nil) end
+  if S.cover then
+    if wall() - S.cover.t0 > COVER_MAX_S then coverEnd('took too long')
+    elseif fleet.state ~= 'spawning' then
+      local ok, more = pcall(coverWork)
+      if not ok then diag.log('E', 'fleet', 'loading behind the loading screen: %s', tostring(more)) end
+      if not (ok and more) then coverEnd('pool ready') end
+    end
+  end
+  diag.run('worldtraffic', stepWorld, t)
+  if S.W and config.t.autoTakeover and not worldOn() and not real.gameTaken and S.onCorridor then
     local gt = rawget(_G, 'gameplay_traffic')
     if gt and gt.getTrafficList and #(gt.getTrafficList() or {}) > 0 then real.takeover() end
   end
   local cam = update(dtReal or 0, dtSim or 0)
   diag.run('probes', probes.update, dtSim or 0, S)
+  -- debug mode off: not one debug call, table or require (owner: players don't pay for debugging)
   if config.t.debugMode then
+    lazyDebug()
     if config.t.showOverlays then diag.run('debug', overlays.draw, S, cam) end
     if config.t.showUI then diag.run('debug', debugui.draw, S, M) end
+    if config.t.showMap then diag.run('debug', debugui.drawMapWindow, S) end
+    local lu = package.loaded['hwTraffic/lineup']
+    if lu and lu.count() > 0 then lu.update(cam) end
   end
   diag.endFrame(S.frameMs, dtReal or 0)
   config.autoUpdate(t, S.frameMs, dtReal or 0)
@@ -721,7 +954,13 @@ function M.onVehicleResetted(vid) real.onVehicleResetted(vid); if probes then pr
 function M.onVehicleDestroyed(vid) real.vehicleDestroyed(vid) end
 function M.onBeamNGEarthRebased(info)
   S.usJob = nil   -- a soft load in progress has the old game coordinates: start again
-  if S.cor then corridorLoad.replace(S.cor); S.cor.zCal = nil end
+  S.lastPos = nil
+  S.jumpT = world.now()   -- a long teleport rebases: the new place fills at once
+  -- the lines are placed again from their latitude / longitude / height with the offset already measured, so a
+  -- calibrated corridor stays calibrated (harness beside-road 2026-12-03: zCal = nil here needed the player within
+  -- 25 m of a line to calibrate again; teleported 150 m beside the road, nothing was drawn at all, the owner's "near a
+  -- highway but not on it, I can't see any traffic"). It is checked again on the next calibration.
+  if S.cor then corridorLoad.replace(S.cor) end
   ground.reset()
   navgap.reset()
   S.groundSeed = {}
@@ -736,6 +975,15 @@ function M.onCouple(vid, text)
   real.stats.couple = text
   diag.event('couple', { vid = vid, did = text })
 end
+-- the game's coupler hooks: did a semi's trailer really latch (harness semi-hitch, owner "Semis still aren't attached")
+function M.onCouplerAttached(a, b)
+  real.stats.coupled = (real.stats.coupled or 0) + 1
+  diag.event('coupled', { a = a, b = b })
+end
+function M.onCouplerDetached(a, b)
+  real.stats.decoupled = (real.stats.decoupled or 0) + 1
+  diag.event('decoupled', { a = a, b = b })
+end
 function M.onCouplerInfo(vid, along, up, kind, tag)
   real.onCouplerInfo(vid, along, up, kind, tag)
   diag.event('coupler', { vid = vid, along = along, up = up, kind = kind, tag = tag })
@@ -743,14 +991,17 @@ end
 function M.onAiReport(vid, tag, mode) if probes then probes.onAiReport(vid, tag, mode) end end
 
 local function teardown()
+  pcall(coverEnd, 'teardown')
   pcall(capture.cancel)
+  pcall(worldtraffic.stop, S.W)
   pcall(M.releaseTraffic)
   pcall(fleet.reset)
   pcall(puppets.clear)
   pcall(nearmodels.reset)
   pcall(nearbuild.reset)
   pcall(fade.reset)
-  pcall(function() require('hwTraffic/lineup').clear() end)
+  local lu = package.loaded['hwTraffic/lineup']
+  if lu then pcall(lu.clear) end
   world.flush()
 end
 
@@ -774,6 +1025,7 @@ function M.setEnabled(on)
     S.nearSet, S.lod1Set, S.farSet = {}, {}, {}
   end
   config.modEnabled = on
+  if on then pcall(coverStart, 'mod on') end
   S.autoTried, S.usFollowT, S.usOffT = 0, nil, nil
   msg(on and 'traffic mod on' or 'traffic mod off (turn it back on with the "Traffic: On/Off" app or hwTraffic_main.setEnabled(true))')
   diag.event('modEnabled', { on = on })
@@ -830,6 +1082,7 @@ local UI_SETTINGS = {
   matchMaxCost = { 'v', 'matchMaxCost', 'num', 1, 8 },
   debugMode = { 't', 'debugMode', 'bool' },
   showUI = { 't', 'showUI', 'bool' },
+  showMap = { 't', 'showMap', 'bool' },
   showOverlays = { 't', 'showOverlays', 'bool' },
   matchCars = { 't', 'matchCars', 'bool' },
   nearTier = { 't', 'nearTier', 'bool' },
@@ -837,6 +1090,9 @@ local UI_SETTINGS = {
   nearRange_m = { 'v', 'nearRange_m', 'num', 60, 300 },
   ownPool = { 't', 'ownPool', 'bool' },
   autoTakeover = { 't', 'autoTakeover', 'bool' },
+  worldTraffic = { 't', 'worldTraffic', 'bool' },
+  worldMax = { 'v', 'worldMax', 'int', 0, 10 },
+  worldNearHighway = { 'v', 'worldNearHighway', 'int', 0, 10 },
 }
 function M.uiState()
   local kinds = {}
@@ -883,6 +1139,7 @@ function M.uiState()
     match = { matched = st.matched, sameBody = st.sameBody, noMatch = st.noMatch, forcedMismatch = st.forcedMismatch,
       avgCost = st.matched > 0 and st.matchCost / st.matched or 0, couple = st.couple },
     pauseTab = pausetab.lastErr,
+    world = worldtraffic.summary(),
   }
 end
 
@@ -912,6 +1169,7 @@ end
 function M.respawnPool()
   M.releaseTraffic()
   fleet.reset()
+  pcall(coverStart, 'respawn')
   msg('respawning the traffic pool')
 end
 
@@ -920,6 +1178,15 @@ function M.toggleUI()
   local on = not (config.t.debugMode and config.t.showUI)
   config.t.debugMode, config.t.showUI = on or config.t.debugMode, on
 end
+-- the traffic map in a window of its own (debugmap.lua); turns debug mode on with it
+function M.toggleMap()
+  local on = not (config.t.debugMode and config.t.showMap)
+  config.t.debugMode, config.t.showMap = on or config.t.debugMode, on
+end
+-- tools that left the debug window in 0.9.3 (console only)
+function M.runProbe(id) lazy(); return probes.start(id) end
+function M.lineup(dist) return require('hwTraffic/lineup').show(dist) end
+function M.lineupClear() return require('hwTraffic/lineup').clear() end
 function M.status() return S.status end
 local function setTimeOfDay(h)
   pcall(function()

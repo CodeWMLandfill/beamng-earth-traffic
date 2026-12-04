@@ -133,12 +133,29 @@ function M.lookOf(e)
 end
 
 -- Is a LOD 0 model ready for this car? (tiers.updateNear)
+-- First load of a shape file mid-drive (chaos-i405 2026-12-03, the game's traffic taken over mid-drive: four new
+-- LOD 0 models built, then the first object of each cost the engine 340-490 ms in one frame, reading 9-15 MB of
+-- Collada). A shape not loaded yet this session is drawn only once it is loaded; it is loaded behind the loading
+-- screen (prewarm), or mid-drive one at a time at a calm moment (M.loadPending: paused, or the player stopped for
+-- CALM_S). Until then its cars keep their lookalike (LOD 1) or soft body.
+M.loaded = {}         -- shape file -> true once an object of it was created this session (the engine keeps it)
+M.pending = {}        -- shape file -> true: wanted, not loaded yet
+M.CALM_S = 1.5
+M.CALM_MS = 0.5
+local function ready(shape)
+  if M.loaded[shape] or config.t.loadShapesAnytime then return true end
+  M.pending[shape] = true
+  return false
+end
+M.ready = ready
+
 function M.canDraw(car)
   if not config.t.nearTier or not M.materialsOk then return false end
   local look = M.lookFor(car)
   if not look then return false end
   local sh = M.shapes[look.shape]
-  return not (sh and sh.ok == false)
+  if sh and sh.ok == false then return false end
+  return ready(look.shape)
 end
 
 -- Is a LOD 1 model made from this car's LOD 0 model ready? (0.9; main splits LOD 1 by this: the rest keep the
@@ -150,7 +167,8 @@ function M.canDrawFar(car)
   local l1 = look and nearbuild.lod1[look.config]
   if not l1 then return false end
   local sh = M.shapes[l1.shape]
-  return not (sh and sh.ok == false)
+  if sh and sh.ok == false then return false end
+  return ready(l1.shape)
 end
 
 -- ------------------------------------------------------------------ engine side
@@ -292,13 +310,31 @@ local function newObject(shape)
   M.stats.created = M.stats.created + 1
   if t then M.stats.createMs = M.stats.createMs + t:stop() end
   if not M.shapes[shape] then measure(o, shape) end
+  M.loaded[shape], M.pending[shape] = true, nil
   return { id = o:getID(), hidden = true, shape = shape }
+end
+
+-- Every frame (main): one pending shape loaded (prewarm) when the moment is calm: the game paused, or the player's
+-- car below CALM_MS for CALM_S. Returns the shape loaded, if any.
+function M.loadPending(paused, speed, now)
+  if speed and speed < M.CALM_MS then M.calmT = M.calmT or now else M.calmT = nil end
+  if not (paused or (M.calmT and now - M.calmT >= M.CALM_S)) then return nil end
+  local shape = next(M.pending)
+  if not shape then return nil end
+  M.pending[shape] = nil
+  if M.loaded[shape] then return nil end
+  M.stats.calmLoads = (M.stats.calmLoads or 0) + 1
+  M.prewarm(shape)
+  return shape
 end
 
 local function acquire(shape)
   local p = M.pool[shape]
   if not p then p = {}; M.pool[shape] = p end
   for _, it in ipairs(p) do if not it.car then return it end end
+  -- a few new objects a frame (puppets.lua acquire): the first frame of a corridor wanted them all at once
+  if M.newLeft <= 0 then M.stats.deferred = (M.stats.deferred or 0) + 1; return nil end
+  M.newLeft = M.newLeft - 1
   local ok, it = pcall(newObject, shape)
   if not ok then
     M.shapes[shape] = { ok = false, err = tostring(it) }
@@ -309,6 +345,25 @@ local function acquire(shape)
   p[#p + 1] = it
   M.stats.objects = M.stats.objects + 1
   return it
+end
+
+-- Behind the pool's loading screen (main.lua): one free object of shape made now, so the engine loads the shape
+-- file there and not on the first frame a car is drawn with it (100-440 ms for a new LOD 0 / LOD 1 model in the
+-- harness runs of 2026-12-03). Kept in the pool for the first car that needs it. true when one was made.
+function M.prewarm(shape)
+  local p = M.pool[shape]
+  if p and #p > 0 then return false end
+  if not p then p = {}; M.pool[shape] = p end
+  local ok, it = pcall(newObject, shape)
+  if not ok then
+    M.shapes[shape] = { ok = false, err = tostring(it) }
+    M.stats.bad = M.stats.bad + 1
+    diag.log('W', 'near', 'creating a %s object failed: %s', shape, tostring(it))
+    return false
+  end
+  p[#p + 1] = it
+  M.stats.objects = M.stats.objects + 1
+  return true
 end
 
 local function hideNow(it)
@@ -493,7 +548,9 @@ M.levels = { { level = 0, byCar = {}, ghosts = {} }, { level = 1, byCar = {}, gh
 M.byCar = M.levels[1].byCar            -- LOD 0 (older callers and tests)
 M.far = M.levels[2]
 
+M.newLeft = math.huge
 function M.update(set, poseOf, cam, night, frameT, cwOf)
+  M.newLeft = config.v.newObjectsPerFrame or math.huge
   M.stats.shown = updateLevel(M.levels[1], set, poseOf, cam, night, frameT, cwOf)
   if config.t.puppetLights then M.updateBeams(cam, night, poseOf) end
 end
@@ -501,6 +558,18 @@ end
 -- LOD 1 cars that have a model made from their LOD 0 model
 function M.updateFar(set, poseOf, cam, night, frameT, cwOf)
   M.stats.farShown = updateLevel(M.levels[2], set, poseOf, cam, night, frameT, cwOf)
+end
+
+-- A corridor unloaded: every object hidden and free again, kept for the next corridor (puppets.hideAll).
+function M.hideAll()
+  for _, p in pairs(M.pool) do
+    for _, it in ipairs(p) do hideNow(it) end
+  end
+  for _, L in ipairs(M.levels) do
+    for k in pairs(L.byCar) do L.byCar[k] = nil end
+    L.ghosts = {}
+  end
+  clearBeams()
 end
 
 function M.clear()

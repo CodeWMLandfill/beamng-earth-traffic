@@ -67,12 +67,19 @@ M.FAR_GROW_M = 2500
 M.NIGHT_SIZE = 0.0007
 M.EDGE_FADE = 0.12
 M.CELL_FADE = 0.12
+-- 0.9.3 (owner: "the far off block cars need to have more muted colors, they are way too vivid"): the debug drawer
+-- is unlit, so a paint drawn as it is looks brighter than any lit car; SAT of its saturation is kept, and the haze
+-- starts nearer (HAZE_START_M 250 -> 120)
+M.SAT = 0.45
+M.HAZE_START_M = 120
 local function hazed(dst, p, d, dark)
   local h = math.max(0, math.min(M.HAZE_MAX, (d - M.HAZE_START_M) / (M.HAZE_FULL_M - M.HAZE_START_M) * M.HAZE_MAX))
   local hz = M.HAZE
-  dst[1] = p[1] * dark * (1 - h) + hz[1] * h
-  dst[2] = p[2] * dark * (1 - h) + hz[2] * h
-  dst[3] = p[3] * dark * (1 - h) + hz[3] * h
+  local L = (p[1] * 0.3 + p[2] * 0.59 + p[3] * 0.11)
+  local k = M.SAT
+  dst[1] = (L + (p[1] - L) * k) * dark * (1 - h) + hz[1] * h
+  dst[2] = (L + (p[2] - L) * k) * dark * (1 - h) + hz[2] * h
+  dst[3] = (L + (p[3] - L) * k) * dark * (1 - h) + hz[3] * h
   dst[4] = 1
   return dst
 end
@@ -160,12 +167,14 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
     if not cull or d < M.VIEW_ALL_M then return true end
     return ((x - cam.x) * fxh + (y - cam.y) * fyh) / d > cosEdge - (pad or 0) / d
   end
+  local maxD = 0
   local function draw(x, y, z, dx, dy, d, len, width, sc)
     sc = sc or 1
     if d > fadeFrom then sc = sc * math.max(0, (range - d) / (range - fadeFrom)) end
     if sc < 0.05 then return end
     if not visible(x, y, d) then culled = culled + 1; return end
     inView = inView + 1
+    if d > maxD then maxD = d end                  -- the farthest car drawn (harness: cars past the loaded ground)
     local towards = (dx * (cam.x - x) + dy * (cam.y - y)) > 0
     if night then
       local c = faded(colorFor(true, towards))
@@ -206,7 +215,8 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
         cur.vr, cur.col, cur.alpha = c.variant, c.color, a
         local l1 = nearbuild and c.near and nearbuild.lod1[c.near.config]
         cur.prof = l1 and l1.prof or nil
-        if d > 30 and d < range then draw(x, y, ground.zAt(ms.cw, c.s - c.len / 2, z) + (c.zr or 0), dx, dy, d, c.len, c.width or 1.9) end
+        local zg = d > 30 and d < range and ground.zShown(ms.cw, c.s - c.len / 2, z)
+        if zg then draw(x, y, zg + (c.zr or 0), dx, dy, d, c.len, c.width or 1.9) end
       end
     end
   end
@@ -251,7 +261,8 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
                 local x, y, z, dx, dy = geo.sample(line, s, micro.laneLat(cw, lane, s))
                 local d = math.sqrt((x - cam.x) ^ 2 + (y - cam.y) ^ 2)
                 cur.vr, cur.col = pseudoLook(i, k)
-                if d < range and d > 30 then draw(x, y, ground.zAt(cw, s, z), dx, dy, d, cur.vr.len, cur.vr.width, sc) end
+                local zg = d < range and d > 30 and ground.zShown(cw, s, z)     -- none past the loaded ground
+                if zg then draw(x, y, zg, dx, dy, d, cur.vr.len, cur.vr.width, sc) end
               end
             end
           end
@@ -268,7 +279,7 @@ function M.update(W, cam, playerCw, night, puppetSet, t)
     end
   end
   M.stats.drawn, M.stats.cells, M.stats.ms = drawn, cells, (world.now() - t0) * 1000
-  M.stats.inView, M.stats.culled = inView, culled
+  M.stats.inView, M.stats.culled, M.stats.maxD = inView, culled, maxD
   M.stats.capped = drawn >= cap
   if config.t.adaptiveRange then
     if drawn >= cap then M.effRange = math.max(v.impostorNear_m + 200, range * 0.97)

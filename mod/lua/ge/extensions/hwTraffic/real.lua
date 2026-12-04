@@ -35,6 +35,11 @@ local function now() return world.now() end
 
 local function recordSwap(rec)
   rec.t = rec.t or now()
+  -- where it happened, for the debug map (a swap is rare: one position read)
+  if not rec.x and rec.vid then
+    local veh = world.getObj(rec.vid)
+    if veh then local p = veh:getPosition(); rec.x, rec.y = p.x, p.y end
+  end
   M.swaps[#M.swaps + 1] = rec
   if #M.swaps > 50 then table.remove(M.swaps, 1) end
   diag.event('swap', rec)
@@ -254,6 +259,20 @@ function M.clearOf(r, veh)
   return r.clear or 0.5
 end
 
+-- the refnode spot that puts the middle of this vehicle's box at (x, y), heading (dx, dy); measured once per pool car
+function M.refCentre(r, veh, x, y, dx, dy)
+  if r.refOff == nil then
+    local a, sd = world.vehRefOffset(veh)
+    r.refOff = a and { a, sd } or false
+  end
+  if not r.refOff then return x, y end
+  local n = math.sqrt(dx * dx + dy * dy)
+  if n < 1e-6 then return x, y end
+  local fx, fy = dx / n, dy / n
+  local a, sd = r.refOff[1], r.refOff[2]
+  return x - fx * a - fy * sd, y - fy * a + fx * sd
+end
+
 -- teleport keeping the physics state + set the velocity (the swap fast path)
 function M.teleVel(veh, pos, dir, speed, clear)
   local up = vec3(0, 0, 1)
@@ -322,10 +341,16 @@ function M.onCouplerInfo(vid, along, up, kind, tag)
   if t and t.trailer then t.trailer.kingpin = { along = along, up = up, tag = tag } end
 end
 
+-- on the tractor and on the trailer (0.9.3: the trailer's kingpin is a coupler too, and only a vehicle with an active
+-- coupler auto-couples; the tractor alone often did nothing)
 local function couple(e, on)
   local veh = world.getObj(e.vid)
+  local tr = e.trailer and world.getObj(e.trailer.vid)
   if veh and e.trailer then
-    veh:queueLuaCommand(string.format('if hwTrafficVE and hwTrafficVE.couple then hwTrafficVE.couple(%s) end', on and 'true' or 'false'))
+    local cmd = string.format('extensions.load("hwTrafficVE"); if hwTrafficVE and hwTrafficVE.couple then hwTrafficVE.couple(%s) end',
+      on and 'true' or 'false')
+    veh:queueLuaCommand(cmd)
+    if tr then tr:queueLuaCommand(cmd) end
   end
 end
 
@@ -463,6 +488,19 @@ function M.prime(veh, speed)
     tg.swapBrakeRelease and 'true' or 'false'))
 end
 
+-- The road's heading with its pitch at a car of length len centred at (x, y) on height g: the ground (short rays round
+-- g) at both ends. Returns the unit direction and the height under the middle from the two ends (nil without both).
+function M.roadDir(cw, x, y, g, dx, dy, len)
+  local h = (len or 4.6) / 2
+  local zf = ground.probe(x + dx * h, y + dy * h, g, 1.5, 1.5)
+  local zb = ground.probe(x - dx * h, y - dy * h, g, 1.5, 1.5)
+  if zf and zb then
+    local k = (zf - zb) / (2 * h)
+    if math.abs(k) < 0.15 then return vec3(dx, dy, k):normalized(), (zf + zb) / 2 end
+  end
+  return vec3(dx, dy, 0):normalized(), nil
+end
+
 function M.finishBind(e)
   local car, cw = e.pendingCar, e.cw
   e.pendingCar = nil
@@ -497,7 +535,9 @@ function M.finishBind(e)
   local zp = cw and ground.at(cw, car.s - car.len / 2)
   local g = zp and (ground.probe(x, y, zp, 1.5, 1.5) or zp) or world.groundZ(x, y, z + 2) or z
   -- the height the model car was just drawn at (puppets.lua, ground.carZ), so the swap does not jump
-  if car.zSmooth and car.zSmoothT and now() - car.zSmoothT < 0.5 and math.abs(car.zSmooth - g) < 1.5 and not withTrailer then
+  -- (never lower than the road under it: on a grade an older smoothed height put the axles under the road)
+  if car.zSmooth and car.zSmoothT and now() - car.zSmoothT < 0.5 and math.abs(car.zSmooth - g) < 1.5 and not withTrailer
+    and car.zSmooth >= g then
     g = car.zSmooth
   end
   -- clear space: never teleport into another real car or the player
@@ -515,8 +555,20 @@ function M.finishBind(e)
     return false, 'blocked'
   end
   e.aiOff = nil
-  local dir = vec3(dx, dy, 0):normalized()
+  -- 0.9.3 (owner: "Soft body spawn ins up hill often spawn in the ground", I-40): set down pitched to the road (the
+  -- ground at both ends of the car), not level: level on a 6 % grade buried the uphill axle ~15 cm
+  local dir, zMid = M.roadDir(cw, x, y, g, dx, dy, withTrailer and e.tractorLen or car.len)
+  if zMid then g = math.max(g, zMid) end
   local speed = car.v
+  -- the body's middle on the model car's middle, not the refnode (0.9.3: soft-body swap-ins moved 0.5-2 m)
+  -- (not a semi with its trailer: the hitch is measured from the tractor's refnode)
+  if not withTrailer then x, y = M.refCentre(e, veh, x, y, dx, dy) end
+  -- lead (config.v.swapLead_s): measured in game, the body showed up ahead of the model car by its speed x ~0.15 s
+  local lead = (config.v.swapLead_s or 0) * (speed or 0)
+  if lead ~= 0 and not withTrailer then
+    local n = math.sqrt(dx * dx + dy * dy)
+    if n > 1e-6 then x, y = x + dx / n * lead, y + dy / n * lead end
+  end
   local ok, err = pcall(M.teleVel, veh, vec3(x, y, g), dir, speed, M.clearOf(e, veh))
   if ok and withTrailer then
     -- the trailer behind it, on the same lane at the same speed, then hitched (UNVERIFIED: hwTrafficVE.couple)
@@ -537,7 +589,8 @@ function M.finishBind(e)
         local zk = g + M.clearOf(e, veh) + fw.up - kp.up + M.HITCH_LIFT_M
         if math.abs(zk - (zr + clr)) < 1.0 then zr, clr = zk, 0 end
       end
-      ok, err = pcall(M.teleVel, tr, vec3(rx, ry, zr), vec3(rdx, rdy, 0):normalized(), speed, clr)
+      local rdir = M.roadDir(cw, rx, ry, zr, rdx, rdy, e.trailer.len)
+      ok, err = pcall(M.teleVel, tr, vec3(rx, ry, zr), rdir, speed, clr)
       couple(e, true)
     end
   end
@@ -551,7 +604,7 @@ function M.finishBind(e)
   -- prime in the same frame: parking brake off, gear, wheels spun up to rolling speed (hwTrafficVE)
   M.prime(veh, speed)
   M.applyLights(e, veh, true)
-  e.state, e.car, e.since, e.routeT, e.lastSpeed = 'bound', car, now(), -1e9, nil
+  e.state, e.car, e.since, e.routeT, e.lastSpeed, e.wreckAiOff = 'bound', car, now(), -1e9, nil, nil
   e.w, e.trafficOn, e.routeKey = nil, nil, nil
   e.bindMs = t and t:stop() or nil
   car.vid = e.vid
@@ -632,7 +685,7 @@ function M.unbind(car)
     x = p and p.x, y = p and p.y, z = p and p.z })
   M.park(e)
   M.stats.releases = M.stats.releases + 1
-  car.vid = nil
+  car.vid, car.wrecked = nil, nil
 end
 
 -- ------------------------------------------------------------------ routes and speed
@@ -777,6 +830,26 @@ function M.updateBound(e, ms, by, steerNow)
   local cw = ms.cw
   local c = world.vehCentre(veh)
   local vel = veh:getVelocity()
+  car.wx, car.wy = c.x, c.y
+  -- a wreck's AI goes off once it has slowed down (switched off at speed it would coast on uncontrolled)
+  if car.wrecked and not e.wreckAiOff and vel.x * vel.x + vel.y * vel.y < 9 then
+    veh:queueLuaCommand('ai.setMode("disabled")')
+    e.wreckAiOff = true
+  end
+  -- a crashed car (owner 2026-12-03: crashed-into cars stay soft bodies until he leaves; tiers.keepWreck): from now
+  -- on it is left where it lies, AI off, no rescue teleport, no re-routing
+  -- (not in the first 1.5 s after the bind: map.objects may still carry the pool car's old damage)
+  if not car.wrecked and now() - (e.since or 0) > 1.5 then
+    local o = rawget(_G, 'map') and map.objects and map.objects[e.vid]
+    local dmg = o and tonumber(o.damage)
+    if dmg and dmg > config.v.wreckDamage then
+      car.wrecked = now()
+      e.check = nil
+      M.stats.wrecks = (M.stats.wrecks or 0) + 1
+      diag.log('I', 'real', 'car %d is a wreck (damage %.0f): kept as a soft body until the player leaves', e.vid, dmg)
+      diag.event('wreck', { vid = e.vid, damage = dmg, x = c.x, y = c.y, v = car.v })
+    end
+  end
   local s, lat = geo.project(cw.line, c.x, c.y, car.s - car.len / 2, 120)
   if not s then return true end
   local _, _, _, dx, dy = geo.sample(cw.line, s, 0)
@@ -787,7 +860,7 @@ function M.updateBound(e, ms, by, steerNow)
   -- and its route nodes, then re-plan the route once a second while it lasts.
   local hd = veh:getDirectionVector()
   local hn = math.sqrt(hd.x * hd.x + hd.y * hd.y)
-  if hn > 0.1 and not e.check and car.v > 3 then
+  if hn > 0.1 and not e.check and car.v > 3 and not car.wrecked then
     local cosA = (hd.x * dx + hd.y * dy) / hn
     local ang = math.deg(math.acos(math.max(-1, math.min(1, cosA))))
     if ang > config.v.turnLimit_deg then
@@ -822,8 +895,17 @@ function M.updateBound(e, ms, by, steerNow)
     -- where the player cannot see it. In view (within RESCUE_SEEN_M and inside the camera's field of view) the car
     -- keeps driving and its route is planned again (the AI steers back); one that stays off the road is handed back
     -- to the model by the usual demotion once it is out of view.
+    -- 2026-12-03 harness logs: "slewed 178 deg ... 0.04-0.10 s after the swap", the same angle for every car of a run
+    -- (149 deg in another): the heading read in the first frames after the teleport is still the parked one, not a
+    -- slew. Those cars were teleported a second time for nothing. Judged from 0.15 s on (a real slew takes longer).
+    -- i405-reload 2026-12-03: after a level reload the parked heading (149 deg, every car) was still read 0.16-0.60 s
+    -- after the teleport. A stale reading stays exactly the parked one; a real slew turns. So it is judged once the
+    -- heading has moved from its first reading (more than 2 deg), or after 1 s whatever it reads.
+    if not ck.h0x then ck.h0x, ck.h0y = hdx, hdy end
+    local turned = (hdx * ck.h0x + hdy * ck.h0y) / math.max(1e-6, math.sqrt((hdx * hdx + hdy * hdy) * (ck.h0x * ck.h0x + ck.h0y * ck.h0y))) < math.cos(math.rad(2))
+    local settled = ck.frames > 3 and now() - ck.t0 > 0.15 and (turned or now() - ck.t0 > 1.0)
     local seen = false
-    if roadErr > config.v.swapYawLimit_deg and ck.frames > 1 then
+    if roadErr > config.v.swapYawLimit_deg and settled then
       local cam = world.camera()
       local ex, ey, ez = c.x - cam.x, c.y - cam.y, c.z - cam.z
       local d = math.sqrt(ex * ex + ey * ey + ez * ez)
@@ -836,7 +918,7 @@ function M.updateBound(e, ms, by, steerNow)
         M.route(e, cw, true)
       end
     end
-    if roadErr > config.v.swapYawLimit_deg and ck.frames > 1 and not seen then
+    if roadErr > config.v.swapYawLimit_deg and settled and not seen then
       ck.rescues = (ck.rescues or 0) + 1
       M.stats.swapYaw = (M.stats.swapYaw or 0) + 1
       diag.log('W', 'real', 'car %d slewed %.0f deg off the road %.2f s after the swap (rescue %d)', e.vid, roadErr,
@@ -856,6 +938,7 @@ function M.updateBound(e, ms, by, steerNow)
       if okT then
         M.prime(veh, car.v)
         ck.dx, ck.dy, ck.t0, ck.settled, ck.frames = tdx, tdy, now(), nil, 0
+        ck.h0x, ck.h0y = nil, nil
         e.routeKey = nil
         M.route(e, cw, true)
       end
@@ -869,19 +952,87 @@ function M.updateBound(e, ms, by, steerNow)
       e.check = nil
     end
   end
-  if steerNow then
+  if steerNow and not car.wrecked then
     -- speed cap from our car-following (the AI does not see puppets): IDM 1 s ahead
     local a = micro.accIn(ms, car, car.lane, car.s, car.v, by)
     local v0 = (car.v0f or 1) * cw.cells.vf[math.max(1, math.min(cw.cells.n, math.floor(car.s / cw.cells.len) + 1))] / 1.1
-    local target = math.max(0, math.min(v0, car.v + a * 1.0))
-    if not e.lastSpeed or math.abs(target - e.lastSpeed) > 0.5 then
+    -- 2026-12-03 (stall-i405 runs 20261203_132929 / _135242: a car stood at 0 km/h for minutes on an empty road and
+    -- the queue behind it with it): from a stop, v + a * 1 s is 0.5-0.8 m/s, a limit the game AI does not pull away
+    -- at, and the 0.5 m/s dead-band never sent a higher one. Below 3 m/s the target looks 3 s ahead (IDM a is
+    -- already negative when the gap is short), and a stopped car that should go gets its target again every 2 s.
+    local horizon = (a > 0 and car.v < 3) and 3.0 or 1.0
+    local target = math.max(0, math.min(v0, car.v + a * horizon))
+    local t = now()
+    local stuck = target > 0.5 and math.abs(vAlong) < 0.3 and t - (e.lastSpeedT or -1e9) > 2
+    if not e.lastSpeed or math.abs(target - e.lastSpeed) > 0.5 or stuck then
       veh:queueLuaCommand(string.format('ai.setSpeedMode("limit"); ai.setSpeed(%.2f)', target))
-      e.lastSpeed = target
+      e.lastSpeed, e.lastSpeedT = target, t
       M.stats.speedCalls = M.stats.speedCalls + 1
     end
     M.route(e, cw, false)
   end
   return true
+end
+
+-- 2026-12-03 (drive-i5-am: a wreck lying across the road was in one lane of the model; cars in the next lanes were
+-- swapped in at 22 m/s just behind it and drove into it, 4 more wrecks in 8 s): a wreck blocks every lane its body
+-- covers (micro blocks, tagged with its vid): model cars stop or change lane before it, soft bodies get it in their
+-- speed cap. Rebuilt every steer update from where the wreck lies now; gone with the wreck.
+local WRECK_INTRUDE_M = 0.3      -- a lane counts as blocked when the body reaches this far into it
+
+local function clearWreckBlocks(ms)
+  local keep = {}
+  for _, b in ipairs(ms.blocks) do if not b.wreck then keep[#keep + 1] = b end end
+  ms.blocks = keep
+end
+
+-- the lanes (and s range) the vehicle's footprint covers on carriageway cw
+function M.footprintLanes(cw, x, y, hx, hy, len, width, hint)
+  local hn = math.sqrt(hx * hx + hy * hy)
+  if hn < 1e-6 then hx, hy, hn = 1, 0, 1 end
+  hx, hy = hx / hn, hy / hn
+  local sx, sy = -hy, hx
+  local w = config.v.laneWidth_m
+  local s0, s1, u0, u1
+  for _, k in ipairs({ { 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 } }) do
+    local px = x + hx * len / 2 * k[1] + sx * width / 2 * k[2]
+    local py = y + hy * len / 2 * k[1] + sy * width / 2 * k[2]
+    local s, lat = geo.project(cw.line, px, py, hint, 120)
+    if not s then return nil end
+    local ns = micro.lanesSmooth(cw, s)
+    local u = (ns - 1) / 2 - lat / w
+    s0, s1 = math.min(s0 or s, s), math.max(s1 or s, s)
+    u0, u1 = math.min(u0 or u, u), math.max(u1 or u, u)
+  end
+  local n = cw.cells.lanes[math.max(1, math.min(cw.cells.n, math.floor(((s0 + s1) / 2) / cw.cells.len) + 1))]
+  local m = WRECK_INTRUDE_M / w
+  local lanes = {}
+  for k = 0, n - 1 do
+    if u1 > k - 0.5 + m and u0 < k + 0.5 - m then lanes[#lanes + 1] = k end
+  end
+  return lanes, s0, s1
+end
+
+function M.wreckBlocks(msOf)
+  local touched = {}
+  for _, e in ipairs(M.pool) do
+    local car = e.car
+    if e.state == 'bound' and car and car.wrecked and not car.removed then
+      local ms = msOf(car)
+      local veh = ms and world.getObj(e.vid)
+      if veh then
+        if not touched[ms] then touched[ms] = true; clearWreckBlocks(ms) end
+        local c = world.vehCentre(veh)
+        local hd = veh:getDirectionVector()
+        local lanes, s0, s1 = M.footprintLanes(ms.cw, c.x, c.y, hd.x, hd.y, car.len or 4.6, car.width or 1.9, car.s)
+        for _, lane in ipairs(lanes or {}) do
+          ms.blocks[#ms.blocks + 1] = { lane = lane, s0 = s0 - 1, s1 = s1 + 1, wreck = e.vid }
+        end
+      end
+    end
+  end
+  for ms in pairs(M.wreckMs or {}) do if not touched[ms] then clearWreckBlocks(ms) end end
+  M.wreckMs = touched
 end
 
 -- Parked cars must stay parked: if anything (the game's traffic or vehicle pooling) switched one back on or moved

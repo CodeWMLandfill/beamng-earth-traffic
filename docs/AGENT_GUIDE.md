@@ -76,7 +76,8 @@ python -m pip install pillow
 Copy-Item (Join-Path $T 'make_gifs.py') '<repo>\tools\make_gifs.py'   # if the repo exists; else leave it in $T
 ```
 
-After the user has recorded in the game (debug window > Capture > Record times of day), run
+After the user has recorded in the game (console `hwTraffic_main.captureStart()`; the Capture tab left the debug
+window in 0.9.3), run
 `python make_gifs.py`. It finds the newest capture in the user folder and writes the GIFs next to the frames in
 `$U\settings\hwTraffic\captures\<date_time>\`.
 

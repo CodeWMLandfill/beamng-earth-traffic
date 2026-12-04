@@ -19,7 +19,7 @@ local function setup()
   local veh = E.newVehicle(vec3(2000, -lat, 0.5), vec3(1, 0, 0), 27)
   local car = { id = 9001, s = 2002.3, len = 4.6, lane = 1, v = 27, v0f = 1 }
   local e = { vid = veh.id, car = car, state = 'bound', since = 0, routeT = -1e9,
-    check = { t0 = require('hwTraffic/world').now(), v = 27, x = 2000, y = -lat, dx = 1, dy = 0, frames = 3 } }
+    check = { t0 = require('hwTraffic/world').now() - 1, v = 27, x = 2000, y = -lat, dx = 1, dy = 0, frames = 4 } }
   real.byVid[veh.id] = e
   return E, config, real, ms, veh, e, car
 end
@@ -53,7 +53,11 @@ function S.slewing_car_is_put_back_then_demoted()
   T.eq(real.stats.swapYaw or 0, 0, 'a car heading along the road is left alone')
   local tp0 = E.calls.teleport or 0
   veh.dir = vec3(0, 1, 0)                                  -- swung round 90 degrees
-  e.check.frames = 3
+  -- in the first 0.15 s the heading is still the parked one (2026-12-03): no rescue then
+  e.check.frames, e.check.t0 = 4, require('hwTraffic/world').now() - 0.05
+  real.updateBound(e, ms, by, false)
+  T.eq(real.stats.swapYaw or 0, 0, 'not judged in the first 0.15 s after the teleport')
+  e.check.frames, e.check.t0 = 4, require('hwTraffic/world').now() - 1
   real.updateBound(e, ms, by, false)
   T.eq(real.stats.swapYaw, 1, 'slew detected')
   T.eq((E.calls.teleport or 0) - tp0, 1, 'car put back on its lane')
@@ -62,7 +66,7 @@ function S.slewing_car_is_put_back_then_demoted()
   for _, c in ipairs(veh.cmds) do if c:find('hwTrafficVE.prime') then primed = true end end
   T.ok(primed, 'primed again after the rescue')
   for _ = 1, config.v.swapYawRetries do
-    veh.dir = vec3(0, 1, 0); e.check.frames = 3
+    veh.dir = vec3(0, 1, 0); e.check.frames, e.check.t0 = 4, require('hwTraffic/world').now() - 1.1   -- unmoved since the rescue: judged after 1 s
     real.updateBound(e, ms, by, false)
   end
   T.ok(failed == car, 'after the retries the car goes back to a puppet')
@@ -86,6 +90,27 @@ function S.watchdog_does_not_repark_in_a_loop()
   real.watchT = -1e9; real.update(0)
   T.eq(real.stats.reparked - n0, 1, 'a real move is still caught')
   real.pool, real.byVid = pool, byVid
+end
+
+-- i405-reload 2026-12-03: the parked heading (149 deg) was still read up to 0.6 s after the teleport. A heading that
+-- has not moved from its first reading is not judged before 1 s; one that turns is.
+function S.stale_parked_heading_is_not_a_slew()
+  local E, config, real, ms, veh, e, car = setup()
+  local by = require('hwTraffic/micro').sortLanes(ms)
+  local world = require('hwTraffic/world')
+  veh.dir = vec3(-0.857, 0.515, 0)                        -- 149 deg off the road, the parked heading
+  e.check = { t0 = world.now() - 0.5, v = 27, x = 2000, y = 0, dx = 1, dy = 0, frames = 4 }
+  local n0 = real.stats.swapYaw or 0
+  real.updateBound(e, ms, by, false)
+  real.updateBound(e, ms, by, false)
+  T.eq((real.stats.swapYaw or 0) - n0, 0, 'the same stale heading 0.5 s after the swap: no rescue')
+  veh.dir = vec3(0, 1, 0)                                 -- it moves: now it is a real slew
+  real.updateBound(e, ms, by, false)
+  T.eq((real.stats.swapYaw or 0) - n0, 1, 'a heading that turns is judged')
+  e.check = { t0 = world.now() - 1.2, v = 27, x = 2000, y = 0, dx = 1, dy = 0, frames = 4 }
+  veh.dir = vec3(-0.857, 0.515, 0)
+  real.updateBound(e, ms, by, false)
+  T.eq((real.stats.swapYaw or 0) - n0, 2, 'after 1 s even an unmoved heading is judged')
 end
 
 return S
