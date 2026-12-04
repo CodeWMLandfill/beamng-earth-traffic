@@ -686,7 +686,8 @@ end
 M.LEAN_M = 0.6
 M.PULL_MS = 2.5
 M.STALL_REPLAN_S, M.STALL_GIVEUP_S, M.STALL_WRECK_M = 6, 15, 40
-M.REAL_T, M.REAL_S0_M = 1.3, 1.5
+M.REAL_T, M.REAL_S0_M = 1.4, 2.5
+M.HARD_A = -3
 M.STUCK_DEG = 60
 M.STUCK_S = 4
 function M.unbind(car)
@@ -1028,6 +1029,9 @@ function M.updateBound(e, ms, by, steerNow)
     -- stall-i405 2026-12-04: a queue head asked 0.9 m/s (a = 0.3) and the game AI never pulled away at it. From a
     -- stop with room to go (a > 0.5) the limit is at least PULL_MS; the longer soft-body gap (REAL_S0_M) is the margin
     if a > 0.5 and car.v < M.PULL_MS then target = math.max(target, math.min(v0, M.PULL_MS)) end
+    -- long-i405 / stall-i405 2026-12-04: still soft-body rear-ends in queues (closing 1-3 m/s, 5 m apart). The game
+    -- AI eases down to a lower limit; when the model brakes hard (a < HARD_A) the limit is 0, the AI's own full stop
+    if a < M.HARD_A then target = 0 end
     local t = now()
     local stuck = target > 0.5 and math.abs(vAlong) < 0.3 and t - (e.lastSpeedT or -1e9) > 2
     -- 2026-12-04 drive: soft bodies looked ~14 km/h slower than the drawn cars. Every 5 s per car: the speed asked and
