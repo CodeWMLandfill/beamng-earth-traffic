@@ -29,6 +29,11 @@ local stream = require('hwTraffic/stream')
 local navgap = require('hwTraffic/navgap')
 local worldtraffic = require('hwTraffic/worldtraffic')
 local lanefix = require('hwTraffic/lanefix')
+local helper = require('hwTraffic/helper')
+local stats = require('hwTraffic/stats')
+local report = require('hwTraffic/report')
+local helperinstall = require('hwTraffic/helperinstall')
+local scrub = require('hwTraffic/scrub')
 
 local M = {}
 M.dependencies = { 'ui_imgui' }
@@ -941,8 +946,75 @@ function M.onPlayerCameraReady()
   end)
 end
 
+-- ------------------------------------------------------------------ reports, stats, the helper (2026-12-04)
+-- They run while the traffic itself is switched off too: a player can still report a bug.
+local function playerSpeed()
+  local veh = world.playerVehicle()
+  if not veh then return 0 end
+  local ok, v = pcall(function() return veh:getVelocity():length() end)
+  return ok and v or 0
+end
+
+local function dataRes()
+  if not (S.W and S.onCorridor and S.playerCw) then return nil end
+  local usdata = package.loaded['hwTraffic/usdata'] or require('hwTraffic/usdata')
+  local cw = S.W.cor.cways[S.playerCw]
+  local ok, info = pcall(usdata.infoAt, cw, S.player and S.player.s or 0)
+  return ok and type(info) == 'table' and info.res or nil
+end
+
+-- What the report window shows and sends about the moment (report.lua): no position here (that is the GPS box).
+function M.situation()
+  local n = { real = 0, near = 0, puppet = 0 }
+  if S.W then
+    for _, id in ipairs(S.W.cor.order) do
+      for _, c in ipairs(S.W.mic[id].cars) do if n[c.tier] then n[c.tier] = n[c.tier] + 1 end end
+    end
+  end
+  local api = world.earth()
+  local place = nil
+  if api and api.place then local ok, pl = pcall(api.place); if ok then place = pl end end
+  local earthV = nil
+  if api and api.earthVersion then local ok, v = pcall(api.earthVersion); if ok then earthV = v end end
+  return {
+    speed_kmh = math.floor(playerSpeed() * 3.6 + 0.5),
+    fps = (S.frameMs or 0) > 0 and math.floor(1000 / S.frameMs + 0.5) or nil,
+    physics = n.real, models = n.near + n.puppet,
+    corridor = S.onCorridor and 'on a traffic highway' or (S.W and 'off the traffic highways' or 'no traffic loaded'),
+    enabled = config.modEnabled and true or false,
+    region = scrub.region(place), earth = earthV, data = dataRes(),
+  }
+end
+
+local function services(dt)
+  helper.update(dt)
+  helperinstall.update(dt)
+  local api = world.earth()
+  stats.update(dt, { onCorridor = S.onCorridor and config.modEnabled, speed = playerSpeed(), res = dataRes(),
+    earth = api ~= nil and config.modEnabled })
+  report.draw()
+end
+
+local function initServices()
+  stats.versions = { mod = config.VERSION, game = rawget(_G, 'beamng_versionb') or rawget(_G, 'beamng_version') or '?',
+    earth = nil }
+  local api = world.earth()
+  if api and api.earthVersion then local ok, v = pcall(api.earthVersion); if ok then stats.versions.earth = v end end
+  stats.init(world, helper)
+  report.init({ world = world, helper = helper, helperinstall = helperinstall,
+    feedback = require('hwTraffic/feedback'), situation = M.situation })
+  diag.onError = stats.error
+end
+
+-- Ctrl + Alt + B (core/input/actions/hwTraffic.json) and the "Report a bug" app
+function M.openReport() report.toggle() end
+
 function M.onUpdate(dtReal, dtSim, dtRaw)
   if S.alive then pcall(pausetab.update, world.now()) end   -- the ESC menu tab, also while the mod is off
+  if S.alive then
+    local ok, err = pcall(services, dtReal or 0)
+    if not ok then diag.log('W', 'report', 'reports / stats: %s', tostring(err)) end
+  end
   if not S.alive or not config.modEnabled then return end
   lazy()
   local t = world.now()
@@ -1038,6 +1110,13 @@ local function teardown()
 end
 
 function M.onClientEndMission()
+  pcall(stats.finish)
+  local okS, st = pcall(stats.state)
+  if okS and st and st.consent then
+    local sec = st.seconds or {}
+    diag.log('I', 'stats', 'level end: driving counted %ds, stopped %ds, no region %ds, off corridors %ds; %d queued',
+      sec.counted or 0, sec.stopped or 0, sec.noRegion or 0, sec.offCorridor or 0, st.queued or 0)
+  end
   teardown(); S.cor, S.W, S.noDataSaid = nil, nil, nil; S.status = 'level unloaded'
   pcall(puppets.resetMaterials)
 end
@@ -1066,7 +1145,10 @@ function M.setEnabled(on)
   return on
 end
 function M.toggleEnabled() return M.setEnabled(not config.modEnabled) end
-function M.onExtensionUnloaded() teardown(); pausetab.unregister(); world.closeFiles() end
+function M.onExtensionUnloaded()
+  pcall(stats.finish); pcall(report.close); pcall(helper.close)
+  teardown(); pausetab.unregister(); world.closeFiles()
+end
 
 function M.onExtensionLoaded()
   diag.clock = world.now
@@ -1104,6 +1186,8 @@ function M.onExtensionLoaded()
   diag.log('I', 'main', 'hwTraffic %s loaded%s', config.VERSION, config.modEnabled and '' or ' (switched off)')
   pcall(puppets.removeStaleMaterials)   -- before a level loads the grey stand-ins from the user folder
   pcall(pausetab.register)
+  local okS, errS = pcall(initServices)
+  if not okS then diag.log('W', 'report', 'reports / stats not started: %s', tostring(errS)) end
   if not config.modEnabled then S.status = 'traffic mod off' end
 end
 
@@ -1193,7 +1277,17 @@ function M.uiState()
       avgCost = st.matched > 0 and st.matchCost / st.matched or 0, couple = st.couple },
     pauseTab = pausetab.lastErr,
     world = worldtraffic.summary(),
+    privacy = M.privacyState(),
   }
+end
+
+-- The Traffic card's "Bug reports and stats" part.
+function M.privacyState()
+  local h = helper.status()
+  local job = helperinstall.state()
+  return { stats = stats.consent(), helper = { connected = h.connected, version = h.version, queued = h.queued },
+    canInstall = helperinstall.available(), install = job and { step = job.step, text = job.text } or nil,
+    never = stats.helperPrompt() == 'never', manual = helperinstall.MANUAL, notice = helperinstall.NOTICE }
 end
 
 -- uiSet(key, value): one setting from the cards, clamped, saved at once. Also 'enabled' (the master switch, which
@@ -1202,6 +1296,10 @@ function M.uiSet(key, value)
   if key == 'enabled' then M.setEnabled(value and true or false); return M.uiState() end
   if key == 'preset' then config.applyPreset(tostring(value)); M.saveConfig(true); return M.uiState() end
   if key == 'respawnPool' then M.respawnPool(); return M.uiState() end
+  if key == 'stats' then stats.setConsent(value and true or false); return M.uiState() end
+  if key == 'installHelper' then helperinstall.start(helper); return M.uiState() end
+  if key == 'helperNever' then stats.setHelperPrompt(value and 'never' or nil); return M.uiState() end
+  if key == 'report' then report.open(); return M.uiState() end
   local d = UI_SETTINGS[key]
   if not d then return M.uiState() end
   if d[3] == 'bool' then value = value and true or false

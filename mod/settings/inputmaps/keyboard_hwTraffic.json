@@ -1,0 +1,6 @@
+{
+  "displayName": "Keyboard",
+  "bindings": [
+    { "control": "ctrl alt b", "action": "hwTraffic_report" }
+  ]
+}

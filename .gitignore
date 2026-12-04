@@ -10,3 +10,6 @@ mod/hwTraffic/us/*
 # test harness: run folders and the PC-specific settings
 runs/
 tools/harness/local.json
+
+# in-game report bundles downloaded by the scheduled fixer (tools/triage/fetch_bundles.py): player data, never in git
+.triage/

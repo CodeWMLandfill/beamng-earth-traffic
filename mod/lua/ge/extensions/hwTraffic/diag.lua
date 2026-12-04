@@ -4,6 +4,7 @@ local M = {}
 
 M.clock = os.clock                 -- seconds; main.lua swaps in os.clockhp
 M.writeLine = nil                  -- function(stream, line): appends a line to a file (set by main.lua)
+M.onError = nil                    -- function(mod, msg) for each E line (main.lua: stats.error)
 M.LEVELS = { E = 1, W = 2, I = 3, T = 4 }
 M.level = { default = 3 }          -- per module: max level kept
 M.RING = 2000
@@ -48,6 +49,7 @@ function M.log(lvl, mod, msg, ...)
   ring[(ringN - 1) % M.RING + 1] = { t = M.clock(), lvl = lvl, mod = mod, msg = msg }
   if M.writeLine then M.writeLine('log', string.format('{"t":%.3f,"lvl":"%s","mod":"%s","msg":%s}', M.clock(), lvl, mod, enc(msg))) end
   if M.echo then M.echo(lvl, 'hwTraffic.' .. mod, msg) end
+  if lvl == 'E' and M.onError then pcall(M.onError, mod, msg) end   -- (stats.lua: anonymous error counts, opt-in)
 end
 
 -- Structured event: kind is 'tier', 'swap', 'route', 'fallback', 'cap', 'auto', 'overlap', 'scenario', ...
