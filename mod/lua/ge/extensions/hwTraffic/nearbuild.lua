@@ -102,6 +102,7 @@ local function mul3(a, b)
   return r
 end
 
+M.PROP_MIRROR = false
 function M.propMatrix(nodes, p, tire)
   local ox, oy, oz = nodePos(nodes, p.idRef)
   local xx, xy, xz = nodePos(nodes, p.idX)
@@ -115,14 +116,16 @@ function M.propMatrix(nodes, p, tire)
   Y1, Y2, Y3 = norm(Y1 - d * X1, Y2 - d * X2, Y3 - d * X3)
   if not Y1 then Y1, Y2, Y3 = 0, 0, 1 end
   local Z1, Z2, Z3 = X2 * Y3 - X3 * Y2, X3 * Y1 - X1 * Y3, X1 * Y2 - X2 * Y1
+  if M.PROP_MIRROR then Z1, Z2, Z3 = -Z1, -Z2, -Z3 end       -- the game's own Z = Y x X (in-game check pending)
   local F = { X1, Y1, Z1, X2, Y2, Z2, X3, Y3, Z3 }
   local br = p.baseRotation
   local rx, ry, rz = daetrim.xyz(br, 0)
   if rx ~= 0 or ry ~= 0 or rz ~= 0 then
     F = mul3(F, mul3(rot(1, 0, 0, -rx), mul3(rot(0, 0, 1, -rz), rot(0, 1, 0, ry))))
   end
-  local tx, ty, tz = daetrim.xyz(p.baseTranslation, 0)
-  if not ox then ox, oy, oz, tx, ty, tz = tire.x, tire.y, tire.z, 0, 0, 0 end
+  -- (on the tire's centre unless the prop's own offset is known: idRef alone sits inside the tire, contrarian #1)
+  local tx, ty, tz = daetrim.xyz(p.baseTranslation, nil)
+  if not (ox and tx) then ox, oy, oz, tx, ty, tz = tire.x, tire.y, tire.z, 0, 0, 0 end
   local px = ox + X1 * tx + Y1 * ty + Z1 * tz
   local py = oy + X2 * tx + Y2 * ty + Z2 * tz
   local pz = oz + X3 * tx + Y3 * ty + Z3 * tz

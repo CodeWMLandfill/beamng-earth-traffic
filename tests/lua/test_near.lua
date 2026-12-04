@@ -152,7 +152,7 @@ local function etkVdata(withFrame)
       rot = { x = 0, y = 0, z = sx > 0 and 180 or 0 }, scale = { x = 1, y = 1, z = 1 } }
     local pr = { mesh = 'traffic_etk800_wheels_01a', idRef = ref, baseTranslation = { x = 0.112, y = 0, z = 0 },
       baseRotation = { x = 0, y = 0, z = 0 } }
-    if withFrame then pr.idX, pr.idY = out, up end
+    if withFrame then pr.idX, pr.idY = out, up else pr.baseTranslation = nil end
     props[#props + 1] = pr
   end
   return { flexbodies = fl, props = props, nodes = nodes }
