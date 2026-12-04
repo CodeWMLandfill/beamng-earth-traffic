@@ -145,6 +145,24 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(self.h.handle({"op": "stats", "events": ev}), {"ok": True, "queued": True})
         self.assertFalse(self.h.handle({"op": "stats", "events": []})["ok"])
 
+    def test_clean_keeps_version_numbers(self):
+        self.assertEqual(H.clean("BeamNG.drive 0.40.6.0"), "BeamNG.drive 0.40.6.0")    # (the issue showed "?")
+        self.assertEqual(H.clean("v1.2.3.4 and 1.2.3.4.5"), "v1.2.3.4 and 1.2.3.4.5")
+        self.assertEqual(H.clean("from 192.168.1.20:80"), "from <ip>:80")
+        self.assertEqual(H.clean("10.0.0.1"), "<ip>")
+
+    def test_tester_file_marks_every_send(self):
+        ev = [{"event": "session_start", "session": RID}]
+        self.h.handle({"op": "stats", "events": ev})
+        self.assertNotIn("test", self.fake.posts[-1][1])
+        open(os.path.join(self.tmp.name, "tester"), "w").close()       # (no restart needed)
+        self.assertTrue(self.h.handle({"op": "hello"})["tester"])
+        self.h.handle({"op": "stats", "events": ev})
+        self.assertIs(self.fake.posts[-1][1]["test"], True)
+        self.h.handle({"op": "report", "report": {"id": RID, "text": "x happened"}})
+        self.assertEqual(self.fake.posts[-1][0], "/v1/report")
+        self.assertIs(self.fake.posts[-1][1]["test"], True)
+
     def test_unknown_op(self):
         self.assertFalse(self.h.handle({"op": "rm"})["ok"])
         self.assertEqual(self.h.handle({"op": "hello"})["version"], H.VERSION)

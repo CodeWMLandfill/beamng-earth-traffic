@@ -37,7 +37,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 DEFAULT_PORT = 47821                  # (Earth Rally's helper is 47820)
 DEFAULT_SERVER = os.environ.get("EARTH_TRAFFIC_SERVER", "https://earth-rally-stats.station68.workers.dev")
 HTTP_TIMEOUT_S = 30
@@ -206,7 +206,9 @@ _CLEAN = [
     (re.compile(r"([A-Za-z]:[\\/]+Users[\\/]+)[^\\/\s\"']+", re.I), r"\1<user>"),
     (re.compile(r"(/(?:home|Users)/)[^/\s\"']+"), r"\1<user>"),
     (re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"), "<email>"),
-    (re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"), "<ip>"),
+    # (an IPv4 address; not a version number: one starting with 0 such as BeamNG's 0.40.6.0, or right after a letter
+    # or dot, as scrub.lua does in the game)
+    (re.compile(r"(?<![\w.])(?!0\.)(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b(?!\.\d)"), "<ip>"),
     (re.compile(r"\b7656119\d{10}\b"), "<steamid>"),
 ]
 
@@ -254,6 +256,14 @@ class Helper:
             f.write(r)
         return r
 
+    def tester(self):
+        """The maintainer's own PCs: a file named `tester` in the data folder (or EARTH_TRAFFIC_TESTER=1) marks
+        everything this helper sends as a test, which the stats page keeps apart from players. Read on every send,
+        so making or deleting the file needs no restart."""
+        if os.environ.get("EARTH_TRAFFIC_TESTER") == "1":
+            return True
+        return os.path.exists(os.path.join(self.data, "tester"))
+
     def queued(self):
         try:
             return sorted(n for n in os.listdir(self.qdir) if n.endswith(".json"))
@@ -283,6 +293,8 @@ class Helper:
         """(status, answer); status 0 when the server could not be reached."""
         if not self.server:
             return 0, {"error": "no server is set (--server)"}
+        if self.tester():
+            body = dict(body, test=True)
         data = json.dumps(body).encode("utf-8")
         req = urllib.request.Request(self.server + path, data=data, method="POST",
                                      headers={"content-type": "application/json",
@@ -371,6 +383,8 @@ class Helper:
 
     def send_report(self, msg):
         st, a = self.post("/v1/report", msg)
+        log.info("report %s: server %s, %s%s", str(msg.get("id", "?"))[:8], st or "unreachable", a.get("status") or a.get("error"),
+                 " #%s" % a["issue"] if a.get("issue") else "")
         if st == 200 and a.get("ok"):
             return "sent", a
         if st == 429:
@@ -398,6 +412,8 @@ class Helper:
             return {"ok": False, "error": "stats: 1 to %d events" % STATS_MAX}
         events = clean_tree(events)
         st, a = self.post("/v1/events", {"app": "traffic", "events": events})
+        log.info("stats: %d event(s) (%s), server %s", len(events),
+                 ", ".join(sorted({str(e.get("event")) for e in events if isinstance(e, dict)})), st or "unreachable")
         if st in (200, 204):
             return {"ok": True}
         if st == 0 or st >= 500:
@@ -441,7 +457,8 @@ class Helper:
     # ---- requests
 
     def hello(self, _req):
-        return {"ok": True, "version": VERSION, "server": self.server or None, "queued": len(self.queued())}
+        return {"ok": True, "version": VERSION, "server": self.server or None, "queued": len(self.queued()),
+                "tester": self.tester()}
 
     OPS = ("hello", "report", "stats")
 
@@ -473,7 +490,10 @@ class Handler(socketserver.StreamRequestHandler):
                     pass
 
         while True:
-            line = self.rfile.readline(LINE_MAX + 1)
+            try:
+                line = self.rfile.readline(LINE_MAX + 1)
+            except (ConnectionError, OSError):
+                return                   # (the game closed its side: normal when a level unloads or the game quits)
             if not line:
                 return
             if len(line) > LINE_MAX:
@@ -515,8 +535,8 @@ def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     helper = Helper(a.server, a.data)
     srv = serve(helper, a.port)
-    log.info("Earth Traffic helper %s on 127.0.0.1:%d, server %s, %d queued", VERSION, a.port,
-             helper.server or "(none)", len(helper.queued()))
+    log.info("Earth Traffic helper %s on 127.0.0.1:%d, server %s, %d queued%s", VERSION, a.port,
+             helper.server or "(none)", len(helper.queued()), ", TESTER (sends are marked as tests)" if helper.tester() else "")
     if helper.queued():
         threading.Thread(target=helper.flush_queue, daemon=True).start()
     try:

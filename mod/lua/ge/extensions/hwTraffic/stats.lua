@@ -37,6 +37,7 @@ local clock, flushAt, sendAt, placeAt = 0, 0, 0, -1e9
 local region = nil
 local sending = false
 local errorsSent, errorSeen = 0, {}
+local why = {}                       -- seconds this session by what counted them or not (logged at the end, never sent)
 M.versions = { mod = '?', game = '?', earth = nil }
 
 local function today() return os.date('!%Y-%m-%d') end
@@ -63,7 +64,7 @@ function M.init(w, h)
   if type(P) ~= 'table' then P = {} end
   local q = world and world.readJson(world.userPath(M.QUEUE_FILE))
   queue = (type(q) == 'table' and type(q.events) == 'table' and P.stats == true) and q.events or {}
-  buckets, region, errorsSent, errorSeen = {}, nil, 0, {}
+  buckets, region, errorsSent, errorSeen, why = {}, nil, 0, {}, {}
   session = nil
   if P.stats == true then M.startSession() end
 end
@@ -122,6 +123,9 @@ function M.update(dt, info)
     local k = region .. '|' .. grade
     buckets[k] = (buckets[k] or 0) + (dt or 0)
   end
+  local w = grade and 'counted' or ((info.speed or 0) < M.MIN_SPEED_MS and 'stopped') or (not region and 'noRegion')
+    or 'offCorridor'
+  why[w] = (why[w] or 0) + (dt or 0)
   if clock - flushAt >= M.FLUSH_S then M.flush() end
   if clock - sendAt >= M.SEND_S then sendAt = clock; M.send() end
 end
@@ -184,7 +188,10 @@ function M.finish()
 end
 
 function M.state()
-  return { consent = P and P.stats, queued = #queue, region = region, session = session ~= nil }
+  local secs = {}
+  for k, v in pairs(why) do secs[k] = math.floor(v + 0.5) end
+  return { consent = P and P.stats, queued = #queue, region = region, session = session ~= nil, seconds = secs,
+    sending = sending }
 end
 
 return M

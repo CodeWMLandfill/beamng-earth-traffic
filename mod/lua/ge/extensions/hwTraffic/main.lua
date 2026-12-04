@@ -1082,6 +1082,12 @@ end
 
 function M.onClientEndMission()
   pcall(stats.finish)
+  local okS, st = pcall(stats.state)
+  if okS and st and st.consent then
+    local sec = st.seconds or {}
+    diag.log('I', 'stats', 'level end: driving counted %ds, stopped %ds, no region %ds, off corridors %ds; %d queued',
+      sec.counted or 0, sec.stopped or 0, sec.noRegion or 0, sec.offCorridor or 0, st.queued or 0)
+  end
   teardown(); S.cor, S.W, S.noDataSaid = nil, nil, nil; S.status = 'level unloaded'
   pcall(puppets.resetMaterials)
 end
