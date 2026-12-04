@@ -233,7 +233,8 @@ function S.give_way_when_no_slot_can_be_freed()
   local ms = W.mic.test
   -- five soft bodies around him, all touching (a pile-up)
   local lat1 = micro.laneLat(ms.cw, 1, 2000)
-  local spots = { { 2000.5, 0 }, { 2005.5, 0 }, { 1995, 0 }, { 2000, 2.0 }, { 2000, -2.0 } }
+  -- (every one touching him: with one he is not touching, that one is given up instead, owner 2026-12-04)
+  local spots = { { 2000.5, 0 }, { 2004.9, 0 }, { 1995, 0 }, { 2000, 2.0 }, { 2000, -2.0 } }
   for k, c in ipairs(real) do
     place(ms, c, spots[k][1], 1, 20)
     c.lat, c.latPrev = lat1 + spots[k][2], lat1 + spots[k][2]     -- squeezed against him (a pile-up)
@@ -266,6 +267,7 @@ function S.give_way_after_a_failed_bind()
   x.lastBindFail = 'blocked by player'
   frame(Tt, W, player, 2000.4, 20, now + 0.02, 1, 6)
   T.ok(x.gaveWay, 'its bind failed with him on top of it: it gives way')
+  for _, c in ipairs(Tt.promote) do T.ok(c ~= x, 'and is not promoted again this frame (contrarian round 3 #7)') end
   restore()
 end
 
@@ -288,9 +290,10 @@ function S.world_reach_is_continuous_in_closing_speed()
   local c = { len = 4.6, width = 1.9 }
   local prev
   for k = 0, 60 do
-    local vRel = -1 + k * 0.05                  -- closing speed -1 .. 2 m/s across the old band edge
+    local vRel = -4 + k * 0.1                   -- closing speed -4 .. 2 m/s across both old band edges
     c.v = 0
     local r = tiers.worldReach(c, wctx(0, 0, vRel, 0, { x = 4.6 + 0.5 + 3, y = 0 }))
+    T.ok(r < 1e6, string.format('he can always speed up toward a car 3 m ahead (%.1f m/s)', vRel))
     if prev and r < 1e6 and prev < 1e6 then
       T.ok(math.abs(r - prev) < 0.1, string.format('no jump at %.2f m/s: %.2f -> %.2f', vRel, prev, r))
     end
@@ -321,6 +324,54 @@ function S.no_hand_back_while_touching()
   frame(Tt, W, player, 2000, 0, now, 0, 5)
   T.ok(not tiers.handBackOk(Tt, real[2]), 'touching him: not handed back')
   T.ok(tiers.handBackOk(Tt, real[3]), 'far away: handed back')
+  restore()
+end
+
+-- Contrarian on the round 3 code #2: give way was decided with the steering margin, the clearing without: a car
+-- pacing him 0.6 m clear in the next lane gave way and came back every frame. Both without the margin now.
+function S.pacing_car_beside_him_does_not_blink()
+  local W, Tt, player, real, x, now, restore = setup(20)
+  local ms = W.mic.test
+  local lat1 = micro.laneLat(ms.cw, 1, 2000)
+  local spots = { { 2000.5, 0 }, { 2005.5, 0 }, { 1995, 0 }, { 2000, -2.0 }, { 1994, -2.0 } }
+  for k, c in ipairs(real) do
+    place(ms, c, spots[k][1], 1, 20)
+    c.lat, c.latPrev = lat1 + spots[k][2], lat1 + spots[k][2]
+  end
+  place(ms, x, 2002, 1, 20)
+  x.lat, x.latPrev = lat1 + 2.8, lat1 + 2.8          -- squeezed beside him, same speed
+  for f = 0, 3 do frame(Tt, W, player, 2000 + f * 0.33, 20, now + f / 60, 0, 5) end
+  T.ok(not x.gaveWay and (Tt.stats.gaveWay or 0) == 0, 'a car pacing beside him does not give way (gave way ' ..
+    tostring(Tt.stats.gaveWay) .. ' times)')
+  restore()
+end
+
+-- Contrarian on the round 3 code #4: a stalled soft body against a stopped player was kept forever (the 20-minute
+-- long-i405 stall). Kept a while; then handed back hidden (it gives way) so nothing is driven through.
+function S.stalled_soft_body_against_him_is_handed_back_hidden_in_the_end()
+  local W, Tt, player, real, _, now, restore = setup(0)
+  local ms = W.mic.test
+  place(ms, real[2], 2004.8, 1, 0)
+  frame(Tt, W, player, 2000, 0, now, 0, 5)
+  T.eq(tiers.handBackMode(Tt, real[2], 1), 'keep', 'stalled a little: kept')
+  T.eq(tiers.handBackMode(Tt, real[2], 1000), 'hide', 'stalled for good: handed back, hidden')
+  place(ms, real[3], 2200, 1, 0)
+  T.eq(tiers.handBackMode(Tt, real[3], 1), 'show', 'far from him: handed back as usual')
+  restore()
+end
+
+-- Owner 2026-12-04 (on the give-way): "I want it to swap a physics model in. If you're crashing into a model car,
+-- there are clearly more physics cars available that you haven't hit." A model car about to be hit (within giveWay_s)
+-- takes the slot of ANY soft body he is not touching, the one he reaches last, even one he reaches about as soon.
+function S.car_about_to_be_hit_takes_any_soft_body_not_touching_him()
+  local W, Tt, player, real, x, now, restore = setup(20)
+  local ms = W.mic.test
+  place(ms, x, 2009.5, 1, 0)                          -- stopped right ahead: about 0.2 s
+  -- soft bodies just past it in the next lanes: he reaches them about as soon (inside the margin), none touching
+  for k, c in ipairs(real) do place(ms, c, 2011 + k * 0.4, k % 2 == 0 and 0 or 2, 0) end
+  frame(Tt, W, player, 2000, 20, now, 0, 5)
+  T.ok(#Tt.demote >= 1, 'a soft body he is not touching is given up for it')
+  T.ok(not x.gaveWay, 'it does not vanish')
   restore()
 end
 

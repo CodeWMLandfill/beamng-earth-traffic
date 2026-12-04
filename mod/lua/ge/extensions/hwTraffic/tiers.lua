@@ -233,9 +233,9 @@ local function axis(q, w, H, extra, acc)
   local toward = (q > 0 and -w or w) + extra
   -- he can also speed up toward it (or brake back onto it) at acc: the entry is continuous in the closing speed
   -- (contrarian on the round 2 code #3: a band at +-2 m/s jumped from 0.9 to 1.5 s, right at mustReach_s)
-  if acc > 0 and toward > -2 then
-    local u = max(0, toward)
-    local t = (-u + sqrt(u * u + 2 * acc * d)) / acc
+  -- (one formula for every closing speed, contrarian on the round 3 code #3: a band edge at -2 m/s jumped to huge)
+  if acc > 0 then
+    local t = (-toward + sqrt(toward * toward + 2 * acc * d)) / acc
     return t, toward >= 2 and (abs(q) + H) / toward or huge
   end
   if toward <= 1e-3 then return huge, huge end
@@ -284,9 +284,9 @@ function M.worldReach(c, ctx, cwId, noSteer)
     local cl, cw = c.len or 4.6, c.width or 1.9
     local HA = plen / 2 + cl / 2 * ca + cw / 2 * sa + v.contactPad_m
     local HB = pw / 2 + cl / 2 * sa + cw / 2 * ca + v.contactPadSide_m
-    -- behind him, "pulling away" toward it would be reversing: only when he is moving (braking back onto it)
-    local pv2 = (p.wvx or 0) ^ 2 + (p.wvy or 0) ^ 2
-    local ea, xa = axis(qa, wa, HA, 0, (qa >= 0 or pv2 > 1) and v.pullAway_ms2 or 0)
+    -- behind him he can only brake back onto a car that is itself moving on (onto a stopped one he would have to
+    -- reverse)
+    local ea, xa = axis(qa, wa, HA, 0, (qa >= 0 or (c.v or 0) > 1) and v.pullAway_ms2 or 0)
     local eb, xb = axis(qb, wb, HB, noSteer and 0 or v.steerMargin_ms, 0)
     local e = max(ea, eb)
     if e < huge and e <= min(xa, xb) then r = e end
@@ -302,8 +302,17 @@ end
 -- and came in again 0.08 s later, 6 frames of a model inside him). Uses the last update's context.
 function M.handBackOk(T, c)
   local ctx = T.ctx
-  if not ctx then return true end
+  if not (ctx and ctx.player and ctx.player.x) then return true end
   return M.worldReach(c, ctx, c.cwId, true) > config.v.giveWayClear_s
+end
+
+-- 'show' (hand back as usual), 'keep' (wait), or 'hide': stalled for stallForce_s against him, it goes back to the
+-- model hidden (it gives way) so the traffic behind it moves again (contrarian on the round 3 code #4: kept forever,
+-- the 20-minute long-i405 stall)
+function M.handBackMode(T, c, stalledFor)
+  if M.handBackOk(T, c) then return 'show' end
+  if stalledFor and stalledFor > config.v.stallForce_s then return 'hide' end
+  return 'keep'
 end
 
 function M.update(T, ctx)
@@ -575,7 +584,9 @@ function M.update(T, ctx)
             if must then
               local rk = M.worldReach(r, ctx, r.cwId)
               local young = now - (r.realSince or -huge) < v.minResidency_s
-              if rk > 0 and rk > ck + v.evictMargin_s * (young and 2 or 1) then k = rk end
+              -- about to be hit (owner 2026-12-04: "I want it to swap a physics model in ... there are clearly more
+              -- physics cars available that you haven't hit"): any soft body he is not touching, no margin
+              if rk > 0 and (ck < v.giveWay_s or rk > ck + v.evictMargin_s * (young and 2 or 1)) then k = rk end
             elseif not r.bubble and not keepWreck(r, p) and now - (r.realSince or now) >= v.displaceResidency_s then
               k = want[r] and (key(r) > key(c) + 1 and key(r) or -huge) or (key(r) + 100)
             end
@@ -590,10 +601,11 @@ function M.update(T, ctx)
           worst.retryAt = now + v.displacedCool_s        -- and it does not come straight back
           st.demDisplaced = (st.demDisplaced or 0) + 1
           if must then evicted = evicted + 1 end
+          c.evictedFor = now               -- its slot comes free next frame: it does not give way meanwhile
         end
       end
       if urgent and not slot then st.bubbleWait = st.bubbleWait + 1 end
-      local promotedNow = false
+      local promotedNow = c.evictedFor == now
       if tg.noPromotions then
         st.deferred = st.deferred + 0         -- promotions switched off: keep the reach information only
       elseif cooling then
@@ -629,9 +641,18 @@ function M.update(T, ctx)
       -- fade inside him), until he is clear of it. Counted and logged: a give-way is a visible blink, not a pass
       -- (also when it was promoted again right after a failed bind: its spot overlaps him and the bind fails every
       -- time, contrarian on the round 2 code #1)
+      -- Decided on the reach without the steering margin, the same as the clearing above (contrarian on the round 3
+      -- code #2: a car pacing him in the next lane gave way and came back every frame)
       local failing = c.bindFailAt and now - c.bindFailAt < 1.0
-      if must and (not promotedNow or failing) and not c.gaveWay and (wr < v.giveWay_s or overlapForced[c]) then
+      if must and (not promotedNow or failing) and not c.gaveWay
+        and (overlapForced[c] or wr < v.giveWay_s and M.worldReach(c, ctx, c.cwId, true) < v.giveWay_s) then
         c.gaveWay, c.gaveWayAt = true, now
+        -- a bind failing with him on its spot: not tried again while it is hidden (round 3 #7)
+        if promotedNow then
+          for k = #T.promote, 1, -1 do if T.promote[k] == c then table.remove(T.promote, k) end end
+          c.promoting = nil
+          freeSlots = freeSlots + 1
+        end
         st.gaveWay = (st.gaveWay or 0) + 1
         diag.event('giveWay', { car = c.id, cw = c.cwId, reach = wr, nReal = T.nReal, slot = slot or nil,
           retry = cooling or nil })

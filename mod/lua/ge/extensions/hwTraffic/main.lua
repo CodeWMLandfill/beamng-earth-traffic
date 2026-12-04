@@ -634,17 +634,24 @@ real.onBound = function(car, e)
   diag.event('tier', { car = car.id, to = 'real', reach = car.reachT, s = car.s })
 end
 -- never while the player touches it or is about to (tiers.handBackOk)
-real.canHandBack = function(car) return tiers.handBackOk(S.T, car) end
+real.canHandBack = function(car, stalledFor) return tiers.handBackMode(S.T, car, stalledFor) end
 -- a swapped-in car that kept slewing off the road (real.lua swap yaw guard): back to a puppet in its lane
-real.onSwapFailed = function(car, _, why)
+real.onSwapFailed = function(car, _, why, hide)
   if car.vid then fade.vehicleDone(car.vid) end
   real.unbind(car)
   tiers.onDemoted(S.T, car, world.now())
   car.tier = 'puppet'
+  diag.event('tier', { car = car.id, to = 'puppet', why = why or 'swap yaw', s = car.s, hidden = hide or nil })
+  if hide then
+    -- handed back against the player (tiers.handBackMode): hidden until he is clear of it, never drawn inside him
+    car.gaveWay, car.gaveWayAt = true, world.now()
+    S.T.stats.gaveWay = (S.T.stats.gaveWay or 0) + 1
+    diag.event('giveWay', { car = car.id, cw = car.cwId, why = why })
+    return
+  end
   car.fadeSkip = true
   S.puppetSet[car] = true
   S.lod1Set[car] = true           -- near the player: the lookalike (lod1MinDist_m)
-  diag.event('tier', { car = car.id, to = 'puppet', why = why or 'swap yaw', s = car.s })
 end
 -- a car blocked by a real one fails its bind every frame until the way clears (Aidan's log, 2026-12-02: 30 lines a
 -- second for the same car, each a synchronous write to beamng.log): one line per car per 5 s, with the count

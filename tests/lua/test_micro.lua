@@ -286,4 +286,26 @@ function S.heading_forgets_the_rate_after_a_stop()
   T.ok(math.abs(math.atan2(dx, dy)) < 0.01, 'straight on after the stop, heading ' .. math.atan2(dx, dy))
 end
 
+-- Contrarian on the round 3 code #8: pinned twice in a frame, the second pin overwrote latPrev and kept the old
+-- latDt: the lateral rate read 0
+function S.second_pin_in_a_frame_keeps_the_rate()
+  local geo = require('hwTraffic/geo')
+  local world = require('hwTraffic/world')
+  local pts = {}
+  for y = 0, 2000, 50 do pts[#pts + 1] = { 0, y, 0 } end
+  local cw = { id = 'NB', line = geo.polyline(pts), cells = { n = 40, len = 50, lanes = {} }, ramps = {} }
+  for i = 1, 40 do cw.cells.lanes[i] = 3 end
+  local ms = { cw = cw, cars = {} }
+  local saved, t = world.now, 10
+  world.now = function() return t end
+  local d = { s = 500, sPrev = 500, lat = 0, latPrev = 0, len = 4.6, pinned = true }
+  micro.pin(ms, d, 500, 0, 20, 0)
+  t = t + 1 / 60
+  micro.pin(ms, d, 500.33, 0.05, 20, 0)
+  micro.pin(ms, d, 500.33, 0.05, 20, 0)          -- the same frame again
+  world.now = saved
+  T.near(d.lat - d.latPrev, 0.05, 1e-9, 'the rate of the last frame kept')
+  T.near(d.latDt, 1 / 60, 1e-9, 'over the frame time')
+end
+
 return S

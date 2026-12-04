@@ -712,12 +712,15 @@ function M.pin(ms, d, s, lat, vAlong, acc)
   -- a soft body blown apart by physics (2026-12-03 I-5 drive) gave NaN: s NaN then broke the model and the ground
   -- lookups ("table index is NaN"). Keep the last good values instead.
   if s ~= s or lat ~= lat or vAlong ~= vAlong or math.abs(vAlong) > 200 then return end
-  d.sPrev, d.latPrev = d.s, d.lat
-  -- the real time between pins (tiers.worldReach: a soft body's lateral rate)
-  local w = package.loaded['hwTraffic/world']
-  local t = w and w.now and w.now()
-  if t and d.pinT and t > d.pinT then d.latDt = t - d.pinT end
-  d.pinT = t
+  -- the real time between pins (tiers.worldReach: a soft body's lateral rate); a second pin in the same frame keeps
+  -- the previous ones (contrarian on the round 3 code #8)
+  local wm = package.loaded['hwTraffic/world']
+  local t = wm and wm.now and wm.now()
+  if not (t and d.pinT and t == d.pinT) then
+    d.sPrev, d.latPrev = d.s, d.lat
+    if t and d.pinT and t > d.pinT then d.latDt = t - d.pinT end
+    d.pinT = t
+  end
   d.s, d.lat, d.v, d.acc = s, lat, max(0, vAlong), acc or 0
   -- nearest lane from the lateral offset
   local n = lanesAt(ms.cw, s)

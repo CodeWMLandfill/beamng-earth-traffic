@@ -212,18 +212,28 @@ end
 -- wrong first pick where our own road is missing from the graph does not spread along the road (a pick from the
 -- neighbours alone did). Small changes are noise: a sample keeps its target unless the choice moves over KEEP_M.
 M.VOTE, M.VOTE_M = 8, 1.0
+-- (the majority overrides a sample's own pick only when it is found on both sides of it: a real change of the game's
+-- lanes and the end of the measured range keep their own picks, contrarian on the round 3 code #5)
+local vals, sides = {}, {}
 local function majority(g, i)
-  local vals = {}
+  local nV = 0
   for j = i - M.VOTE, i + M.VOTE do
     local q = g.k[j]
-    if q and q.ok and q.free then vals[#vals + 1] = q.free end
+    if q and q.ok and q.free then nV = nV + 1; vals[nV] = q.free; sides[nV] = j - i end
   end
   local own = g.k[i].free
   local bestV, bestN
-  for _, f in ipairs(vals) do
-    local c = 0
-    for _, h in ipairs(vals) do if abs(h - f) <= M.VOTE_M then c = c + 1 end end
-    if not bestN or c > bestN or (c == bestN and abs(f - own) < abs(bestV - own)) then bestV, bestN = f, c end
+  for a = 1, nV do
+    local f = vals[a]
+    local c, left, right = 0, false, false
+    for b = 1, nV do
+      if abs(vals[b] - f) <= M.VOTE_M then
+        c = c + 1
+        if sides[b] < 0 then left = true elseif sides[b] > 0 then right = true end
+      end
+    end
+    if (left and right or abs(f - own) <= M.VOTE_M) and
+      (not bestN or c > bestN or (c == bestN and abs(f - own) < abs(bestV - own))) then bestV, bestN = f, c end
   end
   return bestV or own
 end

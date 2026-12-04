@@ -263,4 +263,17 @@ function S.wrong_first_pick_does_not_spread()
   end)
 end
 
+-- Contrarian on the round 3 code #5: the vote reached 200 m each side, so a real change of the game's lanes (a lane
+-- added on the left here) was outvoted by the road before it for up to 200 m. The majority overrides a sample's own pick
+-- only when it is found on both sides of it.
+function S.real_lane_change_is_not_outvoted()
+  local cw = ourCw(3)
+  withStubs(graph({ { x = 1.0, r = 5.475, lanes = '+++', oneWay = true, north = true, y1 = 1000 },
+                    { x = 0.325, r = 7.3, lanes = '++++', oneWay = true, north = true, y0 = 1000 } }), function()
+    settle(cw, 1000)
+    T.near(drawnX(cw, 1, 900), 1.0, 0.05, 'before: on the 3-lane road')
+    T.near(drawnX(cw, 2, 1060), -5.15, 0.05, 'after: our left lane on its left lane (median side)')
+  end)
+end
+
 return S
