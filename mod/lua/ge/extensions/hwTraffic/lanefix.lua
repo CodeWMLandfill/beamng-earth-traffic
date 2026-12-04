@@ -268,6 +268,13 @@ function choose(g, measured)
         local ak = smp.cands[c]
         if not a or abs(ak - m) < abs(a - m) then a, b = ak, smp.cands[c + 1] end
       end
+      -- the majority falls between this sample's alignments (its neighbours are on another lane layout of the game's
+      -- road): none agrees with it, the sample keeps its own pick (lanes-i405 2026-12-04: flips of a whole game lane)
+      if a and abs(a - m) > M.VOTE_M and smp.free then
+        for c = 1, #smp.cands, 2 do
+          if smp.cands[c] == smp.free then a, b = smp.cands[c], smp.cands[c + 1] end
+        end
+      end
       if a and (abs(a - smp.ta) > M.KEEP_M or abs(b - smp.tb) > 0.05) then
         -- (a jump over a game lane width is logged: lanes-i405 2026-12-04, samples seen half-way between two lanes)
         if abs(a - smp.ta) > 1.0 then
@@ -400,5 +407,7 @@ function M.at(cw, s)
   local a = M.mapAB(cw, s)
   return a
 end
+
+M._choose = function(g, measured) return choose(g, measured) end
 
 return M

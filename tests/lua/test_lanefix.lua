@@ -327,4 +327,20 @@ function S.short_road_stays_left_aligned_unless_right_is_clearly_better()
   T.near(a2, 2.5, 0.1, 'still left at 2.5 against 1.1: not half a lane better')
 end
 
+-- lanes-i405 2026-12-04 (jump log): a sample's majority fell between its two alignments (neighbours on another lane
+-- layout of the game's road, free -1.74), and the sample flipped a whole game lane (0.38 -> -3.62): every car there one
+-- lane off. The majority only moves a sample to a candidate that agrees with it (within VOTE_M); else its own pick.
+function S.majority_between_two_alignments_keeps_the_own_pick()
+  local g = { k = {} }
+  for i = 0, 7 do g.k[i] = { ok = true, a = -1.74, b = 1, ta = -1.74, tb = 1, free = -1.74, cands = { -1.74, 1 }, t = 0 } end
+  for i = 9, 16 do g.k[i] = { ok = true, a = -1.74, b = 1, ta = -1.74, tb = 1, free = -1.74, cands = { -1.74, 1 }, t = 0 } end
+  g.k[8] = { ok = true, a = 0.38, b = 1.1, ta = 0.38, tb = 1.1, free = 0.38, cands = { 0.38, 1.1, -3.62, 1.1 }, t = 0 }
+  lanefix._choose(g, { 8 })
+  T.near(g.k[8].ta, 0.38, 0.01, 'own pick kept: neither alignment agrees with the majority')
+  -- one that agrees is still taken (the wrong first pick case)
+  g.k[8] = { ok = true, a = 0.38, b = 1, ta = 0.38, tb = 1, free = 0.38, cands = { 0.38, 1, -1.6, 1 }, t = 0 }
+  lanefix._choose(g, { 8 })
+  T.near(g.k[8].ta, -1.6, 0.01, 'a candidate within VOTE_M of the majority is taken')
+end
+
 return S
