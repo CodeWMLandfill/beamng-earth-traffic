@@ -500,11 +500,15 @@ function M.bindPose(car, cw, pl)
           local x3, y3, dx3, dy3 = at(mid)
           if x3 and blockedHim(x3, y3, dx3, dy3) then lo = mid else hi = mid end
         end
-        -- (+10 cm: room for what is left of the swap offset after the lead, contrarian on the round 13b code #3)
-        local ds = math.min(M.FORCED_SLIDE_M, hi + 0.10)
-        x2, y2, dx2, dy2 = at(ds)
-        if x2 and not blockedHim(x2, y2, dx2, dy2) and not M.blockedByReal(x2, y2, dx2, dy2, car.len, w, nil, v.forcedSpacing_m) then
-          return x2, y2, dx2, dy2, lat, dir * ds
+        -- (+10 cm: room for what is left of the swap offset after the lead, contrarian on the round 13b code #3; 2 cm
+        -- where 10 would meet a real car's spacing, round 14 code #5)
+        for _, margin in ipairs({ 0.10, 0.02 }) do
+          local ds = math.min(M.FORCED_SLIDE_M, hi + margin)
+          x2, y2, dx2, dy2 = at(ds)
+          if x2 and not blockedHim(x2, y2, dx2, dy2)
+            and not M.blockedByReal(x2, y2, dx2, dy2, car.len, w, nil, v.forcedSpacing_m) then
+            return x2, y2, dx2, dy2, lat, dir * ds
+          end
         end
       end
     end

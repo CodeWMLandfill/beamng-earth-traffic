@@ -250,7 +250,7 @@ function S.car_diagonally_ahead_in_the_next_lane_shows_in_a_stop()
   local saved = config.v.realSlots; config.v.realSlots = 5
   local X, ctx, ms, W, player, l0 = setup(0.5, 0)
   local sgn = micro.laneLat(ms.cw, 1, 2000) > l0 and 1 or -1
-  X.lat, X.latPrev = l0 + sgn * 1.5, l0 + sgn * 1.5
+  X.lat, X.latPrev, X.lane = l0 + sgn * 1.5, l0 + sgn * 1.5, 1      -- the next lane's car, 1.5 m off his line
   X.gaveWay = true
   local Tt = tiers.new()
   Tt.heMovedAt = 100
@@ -276,6 +276,36 @@ function S.car_mid_lane_change_is_judged_at_its_bind_spot()
   tiers.update(Tt, ctx)
   config.v.realSlots, config.v.forceAt_s = saved, savedF
   T.ok(X.promoteForced, 'a forced bind: a plain one would be refused for him at its lane centre')
+end
+
+-- contrarian on the round 14 code #3: "his lane" was |across| < 1 m centre to centre: stopped 1.3 m off his lane centre
+-- the car ahead in his lane got the 2 s hold
+function S.car_ahead_in_his_lane_is_held_when_he_is_off_centre()
+  local saved = config.v.realSlots; config.v.realSlots = 5
+  local X, ctx, ms, W, player, l0 = setup(0.3, 0)
+  local sgn = micro.laneLat(ms.cw, 1, 2000) > l0 and 1 or -1
+  micro.pin(ms, player, 2000, l0 + sgn * 1.3, 0, 0)
+  ctx.player.y = -(l0 + sgn * 1.3)
+  X.gaveWay = true
+  local Tt = tiers.new()
+  Tt.heMovedAt = 100
+  for f = 0, 5 * 60 do
+    ctx.now = 100 + f / 60
+    ctx.freeSlots, ctx.slotCap, ctx.cam = 0, 5, { x = 2000, y = 0, z = 2, fx = 1, fy = 0, fz = 0, cosHalfFov = 0.5 }
+    tiers.update(Tt, ctx)
+  end
+  config.v.realSlots = saved
+  T.ok(X.gaveWay, 'still held 5 s into the stop')
+end
+
+-- #5: the extra 10 cm pushed the slid spot into a real car's spacing where 2 cm fitted: the car was hidden, not bound
+function S.slide_falls_back_to_a_smaller_margin_before_a_real_car()
+  local X, ctx, ms = setup(0.3, 0)
+  withRealCar(X.s + 1.766 + 2.3, ctx.player.y, function(real)
+    local x = real.bindPose(X, ms.cw, { x = ctx.player.x, y = ctx.player.y, len = 4.6, width = 2.0, dx = 1, dy = 0 })
+    T.ok(x > X.s - 2.3 + 0.5, 'slid with the small margin')
+    T.ok(not tiers.insideHim(X, ctx), 'bindable')
+  end)
 end
 
 return S

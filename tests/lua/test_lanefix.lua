@@ -348,8 +348,9 @@ end
 -- sample has while the game still offers it
 function S.remeasure_keeps_its_alignment_along_a_whole_stretch()
   local cw = ourCw(3)
+  -- (the other edge under SWITCH_M nearer our line: a taper's two edges, not a wrong first pick)
   local roads = { { x = 3.0, r = 5.4, lanes = '+++', oneWay = true, north = true },
-                  { x = -0.8, r = 5.4, lanes = '+++', oneWay = true, north = true, hidden = true } }
+                  { x = 2.0, r = 5.4, lanes = '+++', oneWay = true, north = true, hidden = true } }
   withStubs(graph(roads), function()
     local world = require('hwTraffic/world')
     local savedNow, t = world.now, 1000
@@ -378,6 +379,24 @@ function S.remeasure_still_corrects_a_first_pick_on_another_road()
   local cw = ourCw(3)
   local roads = { { x = 0.0, r = 5.4, lanes = '+++', oneWay = true, north = true, hidden = true },
                   { x = -3.6, r = 5.4, lanes = '+++', oneWay = true, north = true } }
+  withStubs(graph(roads), function()
+    local world = require('hwTraffic/world')
+    local savedNow, t = world.now, 1000
+    world.now = function() return t end
+    settle(cw, 500)
+    roads[1].hidden = false
+    t = t + lanefix.REMEASURE_S + 0.1
+    settle(cw, 500)
+    world.now = savedNow
+    T.near(drawnX(cw, 1, 500), 0.0, 0.05, 'moved to our road')
+  end)
+end
+
+-- contrarian on the round 14 code #1: a first pick 1.8 m off (a C-D road) was locked in by the 2.5 m switch margin
+function S.remeasure_corrects_a_first_pick_two_metres_off()
+  local cw = ourCw(3)
+  local roads = { { x = 0.0, r = 5.4, lanes = '+++', oneWay = true, north = true, hidden = true },
+                  { x = -1.8, r = 5.4, lanes = '+++', oneWay = true, north = true } }
   withStubs(graph(roads), function()
     local world = require('hwTraffic/world')
     local savedNow, t = world.now, 1000

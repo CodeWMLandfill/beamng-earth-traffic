@@ -32,7 +32,9 @@ M.EASE_MS = 0.8        -- m/s: how fast a sample's map moves to a new measuremen
 M.ALIGN_PREF_M = 1.0  -- another lane alignment must fit our line this much better than the median-side one
 M.LEVEL_M = 3.5      -- an edge this far above or below our road is another level
 M.STICK_M = 0.6      -- a re-measure keeps a sample's own pick while the game still offers it within this
-M.SWITCH_M = 2.5     -- ... unless the new pick is this much nearer our line (a wrong first pick: another road)
+M.SWITCH_M = 1.2     -- ... unless the new pick is this much nearer our line (a wrong first pick: another road; under
+                     -- half a game lane, contrarian on the round 14 code #1: 2.5 m locked in a C-D road 1.8 m off).
+                     -- Only ever to a pick nearer our line, so two edges cannot take turns.
 M.KEEP_M = 0.5       -- a re-measure moving a sample less than this keeps the old target
 M.ALONG = 0.95         -- the edge must run within ~18 deg of our line
 M.state = {}           -- cwId -> { line, k = { [i] = sample } }; sample = { a, b (shown), ta, tb (target), ok, t }

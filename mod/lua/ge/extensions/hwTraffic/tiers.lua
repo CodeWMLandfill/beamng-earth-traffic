@@ -386,7 +386,9 @@ function M.update(T, ctx)
   -- (one ahead of him in his lane) while he stops too, up to giveWayHoldAhead_s: in stop-go 0.3 m behind a car that cannot bind it was hidden at every creep
   -- and shown at every stop (contrarian on the round 12 code #3, round 13 code #3: 3-5 s stops). One behind him comes
   -- back giveWayHold_s into a stop (a red light, his mirror: contrarian on the round 13 plan #3).
-  if p and math.abs(p.vs or 0) > 0.3 then T.heMovedAt = now end
+  -- (moving: over 0.1 m/s, a creep into a car shown after a long stop hides it again, contrarian on the round 14 code
+  -- #4)
+  if p and math.abs(p.vs or 0) > 0.1 then T.heMovedAt = now end
   local function held(c)
     if not (pc and p.x and ctx.posOf) then return false end
     local x, y, _, dx, dy = ctx.posOf(c, p.cw)
@@ -394,7 +396,10 @@ function M.update(T, ctx)
     -- ahead of him in his lane: held giveWayHoldAhead_s into a stop (a car that cannot be bound is shown in the end,
     -- contrarian on the round 13b code #1); diagonally ahead in the next lane like one behind (#2)
     local rx, ry = x - p.x, y - p.y
-    local ahead = rx * (p.dx or 0) + ry * (p.dy or 0) > 0 and abs(-rx * (p.dy or 0) + ry * (p.dx or 0)) < 1.0
+    -- (his lane: the model's lane, or centre to centre under 1 m; contrarian on the round 14 code #3: 1.3 m off his
+    -- lane centre the car ahead in his lane got the short hold)
+    local ahead = rx * (p.dx or 0) + ry * (p.dy or 0) > 0
+      and ((pc.lane ~= nil and c.lane == pc.lane) or abs(-rx * (p.dy or 0) + ry * (p.dx or 0)) < 1.0)
     if now - (T.heMovedAt or -huge) > (ahead and v.giveWayHoldAhead_s or v.giveWayHold_s) then return false end
     return M.overlap({ x = p.x, y = p.y, dx = p.dx, dy = p.dy, len = pc.len, width = pc.width or 1.9 },
       { x = x, y = y, dx = dx, dy = dy, len = c.len, width = c.width or 1.9 }, v.forcedSpacing_m / 2, 0)
