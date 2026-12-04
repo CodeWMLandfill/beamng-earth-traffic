@@ -43,6 +43,8 @@ M.v = {
   -- to happen if a player is directly in bound"): any model car on ANY carriageway (oncoming too, the player beside the
   -- road or on the shoulder too) whose closest approach to the player, from both world velocities, comes within
   -- guardMiss_m inside guard_s, or that is within guardNear_m now, MUST be real (like the bubble)
+  guardNearOther_m = 3.0,         -- ... 'near' on another carriageway (oncoming lanes beside the player are not a hit)
+  guardMaxV_ms = 90,              -- ... no guard while the player moves faster than this (a teleport)
   guardDz_m = 3.5,                -- ... cars more than this above or below the player (another level) are not guarded
   guard_s = 4.0, guardMiss_m = 2.5, guardNear_m = 7.0, guardRange_m = 260,      -- (guard_s 3 until 0.9.3)
   realSpacing_m = 2.0,            -- a swap-in needs this much clear road ahead and behind (other vehicles, player)

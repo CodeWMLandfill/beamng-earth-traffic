@@ -257,7 +257,9 @@ function M.update(T, ctx)
     end
   end
   -- 1b) the contact guard (config guard_s): world space, every carriageway, whatever the lane logic says
-  if p and p.x and p.wvx and ctx.posOf and ctx.lists then
+  -- a player speed over guardMaxV_ms is a teleport or a physics blow-up, not driving (I-5 run 2026-12-04: 25 cars up to
+  -- 195 m away guarded in one frame at the autopilot launch)
+  if p and p.x and p.wvx and ctx.posOf and ctx.lists and p.wvx * p.wvx + p.wvy * p.wvy < v.guardMaxV_ms ^ 2 then
     local inCands = {}
     for _, c in ipairs(cands) do inCands[c] = true end
     local pvx, pvy = p.wvx, p.wvy
@@ -285,7 +287,11 @@ function M.update(T, ctx)
               local tca = vv > 1e-6 and max(0, -(rx * vx + ry * vy) / vv) or 0
               local hit = false
               local size = (c.len + plen) / 4
-              if sqrt(d2) < v.guardNear_m + size then hit = true
+              -- another carriageway: 'near' only when about to touch (guardNearOther_m). I-5 run 2026-12-04: the
+              -- oncoming express lanes 8 m beside the player were all 'near' at 7 m + size; swapped in at 80 km/h
+              -- beside the barrier, they crashed (18 soft-body crashes in 4 min)
+              local nearM = cwId == p.cw and v.guardNear_m or v.guardNearOther_m
+              if sqrt(d2) < nearM + size then hit = true
               elseif tca <= v.guard_s then
                 local mx, my = rx + vx * tca, ry + vy * tca
                 hit = sqrt(mx * mx + my * my) < v.guardMiss_m + size * 0.5
@@ -295,7 +301,7 @@ function M.update(T, ctx)
                 if not ((c.guardUntil or -huge) > now) then
                   st.guardNew = (st.guardNew or 0) + 1
                   diag.event('guard', { car = c.id, cw = cwId, own = cwId == p.cw, tier = c.tier, d = sqrt(d2), tca = tca,
-                    v = c.v, near = sqrt(d2) < v.guardNear_m + size or nil })
+                    v = c.v, near = sqrt(d2) < nearM + size or nil })
                 end
                 c.bubble, c.bubbleUntil, c.guardUntil = true, now + v.bubbleHold_s, now + v.bubbleHold_s + 1
                 if cwId ~= (p and p.cw) or not c.reachT then c.reachT, c.pref = tca, 1 end
