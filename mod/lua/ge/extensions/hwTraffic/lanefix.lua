@@ -130,14 +130,19 @@ function M.fromEdge(x, y, dx, dy, n, w, pa, pb, ra, rb, lanes, oneWay)
   local wE = 2 * r / N
   local nE = 0
   for k = 1, #seq do if seq:sub(k, k) == mine then nE = nE + 1 end end
-  if nE < math.floor(n + 0.5) then return nil, 'fewer lanes' end   -- the game has fewer lanes than we draw: not used
+  -- the game has fewer lanes than we draw: one fewer (our pack's extra lane is a separate ramp edge in the game, I-80
+  -- SLC 2026-12-04) is used, our left lanes on the game's and the extra one on the right at the game's lane width,
+  -- flagged short (measure takes a full road first); a one-lane edge, or two lanes fewer, is another road
+  local nR = math.floor(n + 0.5)
+  local short = nE < nR
+  if short and (nE < 2 or nE < nR - 1) then return nil, 'fewer lanes' end
   local b = wE / w
   if b < M.B_MIN or b > M.B_MAX then return nil, 'width' end
   -- which of the game's lanes ours sit on: left-aligned (the median side, k = 0) unless lining up k lanes further
   -- right fits our line clearly better (an HOV or left-exit lane on the left: contrarian review 2026-12-04)
   local bestA
   local all = {}
-  for k = 0, nE - math.floor(n + 0.5) do
+  for k = 0, max(0, nE - nR) do
     local left = c - r + (idx - 1 + k) * wE          -- left edge of the lanes ours sit on, m right of our line
     local a = left + n / 2 * w * b                    -- latGame = left + (lat + n w / 2) b
     if not bestA or abs(a) < abs(bestA) - M.ALIGN_PREF_M then bestA = a end
@@ -145,7 +150,7 @@ function M.fromEdge(x, y, dx, dy, n, w, pa, pb, ra, rb, lanes, oneWay)
   end
   if abs(bestA) > M.MAX_M then return nil, 'far' end
   -- every alignment within reach too (measure picks the one nearest its neighbours)
-  return bestA, b, all
+  return bestA, b, all, short
 end
 
 local function edgeOf(m, n1, n2)
@@ -175,6 +180,7 @@ local function measure(cw, s, zAt)
   local n, w = ours(cw, s)
   local best, bestB, why
   local cands = {}
+  local sBest, sB, sCands = nil, nil, {}
   -- the closest edge to our centre, our rightmost and our leftmost lane: one of them is ours even where our line is a
   -- lane off and the other carriageway or a ramp lies nearer to it
   for _, k in ipairs({ 0, (n - 1) / 2, -(n - 1) / 2 }) do
@@ -192,8 +198,11 @@ local function measure(cw, s, zAt)
       end
       if pa and pb and not level then why = 'level' end
       if pa and pb and level then
-        local a, b, all = M.fromEdge(x, y, dx, dy, n, w, pa, pb, ra, rb, lanes, oneWay)
-        if a then
+        local a, b, all, short = M.fromEdge(x, y, dx, dy, n, w, pa, pb, ra, rb, lanes, oneWay)
+        if a and short then
+          for _, ak in ipairs(all) do sCands[#sCands + 1] = ak; sCands[#sCands + 1] = b end
+          if not sBest or abs(a) < abs(sBest) then sBest, sB = a, b end
+        elseif a then
           for _, ak in ipairs(all) do cands[#cands + 1] = ak; cands[#cands + 1] = b end
           if not best or abs(a) < abs(best) then best, bestB = a, b end
         else why = b end
@@ -201,6 +210,7 @@ local function measure(cw, s, zAt)
     end
   end
   if best then M.stats.used = M.stats.used + 1; return best, bestB, cands end
+  if sBest then M.stats.used = M.stats.used + 1; M.stats.short = (M.stats.short or 0) + 1; return sBest, sB, sCands end
   if why == 'wrong way' then M.stats.wrongWay = M.stats.wrongWay + 1
   elseif why == 'far' then M.stats.far = M.stats.far + 1 else M.stats.none = M.stats.none + 1 end
   return false, why or 'no road'

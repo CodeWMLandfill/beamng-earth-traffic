@@ -11,7 +11,7 @@ local micro = P('micro')
 local main = rawget(_G, 'hwTraffic_main')
 if not (micro and main and main.S and main.S.W and main.S.cor) then return { err = 'mod not loaded' } end
 local S = main.S
-local L = rawget(_G, '__hwtLanes') or { errs = {}, errsRamp = {}, none = 0, wrongWay = 0, looks = 0, bad = {} }
+local L = rawget(_G, '__hwtLanes') or { errs = {}, errsRamp = {}, none = 0, wrongWay = 0, unloaded = 0, looks = 0, bad = {} }
 rawset(_G, '__hwtLanes', L)
 local function pct(t, q)
   if #t == 0 then return nil end
@@ -43,6 +43,10 @@ if MODE == 'sample' then
     local t = math.max(0, math.min(1, ((x - pa.x) * ux + (y - pa.y) * uy) / l))
     local r = ra + (rb - ra) * t
     local off = (x - (pa.x + ex * t)) * uy - (y - (pa.y + ey * t)) * ux
+    -- the closest edge ends far from the car: the game's graph is not loaded there yet (Earth streams it round the
+    -- player; diag-ut-edges 2026-12-04: I-80's own edges appeared there once he drove near), not a lane error
+    local gx, gy = x - (pa.x + ex * t), y - (pa.y + ey * t)
+    if gx * gx + gy * gy > (r + 10) ^ 2 then return nil, 'unloaded' end
     local lanes = e.lanes or ''
     local N = #lanes
     local best
@@ -74,7 +78,8 @@ if MODE == 'sample' then
             end
           end
           if not best then
-            if why == 'wrongWay' then L.wrongWay = L.wrongWay + 1 else L.none = L.none + 1 end
+            if why == 'wrongWay' then L.wrongWay = L.wrongWay + 1
+            elseif why == 'unloaded' then L.unloaded = L.unloaded + 1 else L.none = L.none + 1 end
           else
             local key = (car.lane or 0) < 0 and 'errsRamp' or 'errs'
             L[key][#L[key] + 1] = best
@@ -102,7 +107,7 @@ else
     return #L.errs > 0 and math.floor(k / #L.errs * 1000 + 0.5) / 10 or nil
   end
   local lf = P('lanefix')
-  return { looks = L.looks, n = #L.errs, none = L.none, wrongWay = L.wrongWay, p50 = pct(L.errs, 0.5), p95 = pct(L.errs, 0.95),
+  return { looks = L.looks, n = #L.errs, none = L.none, wrongWay = L.wrongWay, unloaded = L.unloaded, p50 = pct(L.errs, 0.5), p95 = pct(L.errs, 0.95),
     within03 = within(0.3), within06 = within(0.6), lanefix = lf and lf.stats or nil, bad = L.bad,
     ramp = { n = #L.errsRamp, p50 = pct(L.errsRamp, 0.5), p95 = pct(L.errsRamp, 0.95) } }
 end

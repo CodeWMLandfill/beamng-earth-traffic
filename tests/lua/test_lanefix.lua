@@ -276,4 +276,33 @@ function S.real_lane_change_is_not_outvoted()
   end)
 end
 
+-- I-80 SLC lanes run 2026-12-04 (edges probe): our pack adds a 4th lane where the game keeps 3 through lanes and
+-- draws the extra one as a separate ramp edge 18 m over. 'fewer lanes' left those samples unknown: every car on the
+-- pack's lanes, 0.6-1.6 m off the game's. Our left lanes now go on the game's lanes (the median side), the extra lane
+-- on the right continues at the game's lane width.
+function S.one_lane_fewer_in_the_game_still_maps_our_lanes()
+  local cw = ourCw(4)
+  withStubs(graph({ { x = 1.0, r = 5.4, lanes = '+++', oneWay = true, north = true } }), function()
+    settle(cw, 500)
+    T.near(drawnX(cw, 3, 500), -2.6, 0.05, "our left lane on the game's left lane")
+    T.near(drawnX(cw, 1, 500), 4.6, 0.05, "our third lane on the game's right lane")
+    T.near(drawnX(cw, 0, 500), 8.2, 0.05, 'the extra lane one game lane further right')
+  end)
+end
+
+-- ... but the main road is preferred to a one-lane ramp edge beside it, and a one-lane edge alone is never our road
+function S.full_road_preferred_to_a_short_one()
+  local cw = ourCw(4)
+  withStubs(graph({ { x = 1.0, r = 5.4, lanes = '+++', oneWay = true, north = true },
+                    { x = 6.5, r = 2.4, lanes = '+', oneWay = true, north = true } }), function()
+    settle(cw, 500)
+    T.near(drawnX(cw, 3, 500), -2.6, 0.05, 'on the main road, not the ramp')
+  end)
+  local cw3 = ourCw(3)
+  withStubs(graph({ { x = 1.0, r = 2.4, lanes = '+', oneWay = true, north = true } }), function()
+    settle(cw3, 500)
+    T.near(drawnX(cw3, 1, 500), 0.0, 0.05, 'a one-lane edge is not our three-lane road: unchanged')
+  end)
+end
+
 return S
