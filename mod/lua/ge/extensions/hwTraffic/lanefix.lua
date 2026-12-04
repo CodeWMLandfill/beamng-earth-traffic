@@ -49,7 +49,7 @@ local floor, abs, sqrt, max, min = math.floor, math.abs, math.sqrt, math.max, ma
 
 function M.reset() M.state = {} end
 
-local sampleAB, mapG, choose
+local sampleAB, mapG, choose, joints
 
 -- A streamed reload replaces cw.line (stream.lua): the samples move to the new line where it runs over the old one,
 -- so drawn cars do not all jump back to the pack's lanes at once (contrarian review 2026-12-04). Every new grid point
@@ -206,6 +206,7 @@ local function measure(cw, s, zAt)
   local n, w = ours(cw, s)
   local best, bestB, why
   local cands = {}
+  local edges = {}                -- the usable edges found (n1, n2, ...): where the game's lane layout changes (joints)
   local sBest, sB, sCands = nil, nil, {}
   -- the closest edge to our centre, our rightmost and our leftmost lane: one of them is ours even where our line is a
   -- lane off and the other carriageway or a ramp lies nearer to it
@@ -225,6 +226,7 @@ local function measure(cw, s, zAt)
       if pa and pb and not level then why = 'level' end
       if pa and pb and level then
         local a, b, all, short = M.fromEdge(x, y, dx, dy, n, w, pa, pb, ra, rb, lanes, oneWay)
+        if a then edges[#edges + 1] = n1; edges[#edges + 1] = n2 end
         if a and short then
           for _, ak in ipairs(all) do sCands[#sCands + 1] = ak; sCands[#sCands + 1] = b end
           if not sBest or abs(a) < abs(sBest) then sBest, sB = a, b end
@@ -235,8 +237,8 @@ local function measure(cw, s, zAt)
       end
     end
   end
-  if best then M.stats.used = M.stats.used + 1; return best, bestB, cands end
-  if sBest then M.stats.used = M.stats.used + 1; M.stats.short = (M.stats.short or 0) + 1; return sBest, sB, sCands end
+  if best then M.stats.used = M.stats.used + 1; return best, bestB, cands, edges end
+  if sBest then M.stats.used = M.stats.used + 1; M.stats.short = (M.stats.short or 0) + 1; return sBest, sB, sCands, edges end
   if why == 'wrong way' then M.stats.wrongWay = M.stats.wrongWay + 1
   elseif why == 'far' then M.stats.far = M.stats.far + 1 else M.stats.none = M.stats.none + 1 end
   return false, why or 'no road'
@@ -308,6 +310,116 @@ function choose(g, measured)
   end
 end
 
+-- Joints (lane tapers, PR 32's known limit; lanes-i405 2026-12-04, cw A s 5260-5270: a 5-lane edge, r 10, then a
+-- 6-lane one, r 12). Where the game's lane count or width changes at a node, its lane strips jump sideways there, and
+-- our two samples either side, 25 m apart, were interpolated straight across: cars up to 20 m from the node sat
+-- between the two layouts, 0.6-1.8 m off. The node is found in the game's graph itself (contrarian on the plan #1: no
+-- extra findClosestRoad probes): from the edges sample i measured, along the road our way, the first node where the
+-- edge's lane count or radius changes, if it lies between the two samples and the road on from it reaches an edge
+-- sample i + 1 measured. The change is then made close round that node (mapG), over JOINT_PER_M m per m of the largest
+-- sideways change across our lanes, JOINT_MIN..JOINT_MAX m. A pair with no node found is marked and looked at again
+-- only after REMEASURE_S or a change of either sample's target (no search every frame: contrarian #3, #4).
+M.JOINT_M = 0.3
+M.JOINT_PER_M = 8
+M.JOINT_MIN, M.JOINT_MAX = 8, 20
+M.JOINT_HOPS = 6
+M.stats.joints = 0
+
+local function ekey(a, b) return a < b and a .. '|' .. b or b .. '|' .. a end
+
+local function nodeS(cw, m, id, hint)
+  local nd = m.nodes[id]
+  if not (nd and nd.pos) then return nil end
+  return geo.project(cw.line, nd.pos.x, nd.pos.y, hint, 200)
+end
+
+-- the edge's lane count and its radius at node id
+local function edgeAt(m, a, b, id)
+  local A, B = m.nodes[a], m.nodes[b]
+  local e = A and B and ((A.links and A.links[b]) or (B.links and B.links[a]))
+  if not e then return nil end
+  local r
+  if e.inNode == id then r = e.inRadius elseif e.outNode == id then r = e.outRadius end
+  r = r or (m.nodes[id] and m.nodes[id].radius) or 0
+  return #(e.lanes or ''), r
+end
+
+-- the node between samples i and i + 1 where the game's lanes change, or nil
+local function findJoint(cw, m, P, Q, s0, s1)
+  local want = {}
+  for c = 1, #(Q.edges or {}), 2 do want[ekey(Q.edges[c], Q.edges[c + 1])] = true end
+  for c = 1, #(P.edges or {}), 2 do
+    local a, b = P.edges[c], P.edges[c + 1]
+    local sa, la = nodeS(cw, m, a, s0)
+    local sb, lb = nodeS(cw, m, b, s0)
+    if sa and sb and sa ~= sb then
+      if sa > sb then a, b, sa, sb, la, lb = b, a, sb, sa, lb, la end
+      -- walk on from b (the node ahead in our travel)
+      local cur, ahead, sAh, lAh = a, b, sb, lb
+      local found
+      for _ = 1, M.JOINT_HOPS do
+        if sAh > s1 + 1 then break end
+        local nd = m.nodes[ahead]
+        local nN, nR = edgeAt(m, cur, ahead, ahead)
+        if not (nd and nN) then break end
+        local nxt, sN, lN
+        for id in pairs(nd.links or {}) do
+          if id ~= cur then
+            local si, li = nodeS(cw, m, id, sAh)
+            if si and li and si > sAh + 0.5 then
+              local ds = si - sAh
+              local d = sqrt(ds * ds + (li - lAh) ^ 2)
+              if ds / d > M.ALONG and (not nxt or abs(li - lAh) < abs(lN - lAh)) then nxt, sN, lN = id, si, li end
+            end
+          end
+        end
+        if not nxt then break end
+        local n2, r2 = edgeAt(m, ahead, nxt, ahead)
+        if not found and n2 and (n2 ~= nN or abs(r2 - nR) > 0.25) then
+          if sAh < s0 - 1 or sAh > s1 + 1 then break end
+          found = sAh
+        end
+        if found and want[ekey(ahead, nxt)] then return found end
+        cur, ahead, sAh, lAh = ahead, nxt, sN, lN
+      end
+    end
+  end
+  return nil
+end
+
+function joints(cw, g, i0, K, now)
+  local mp = rawget(_G, 'map')
+  if not (mp and mp.getMap) then return end
+  local m
+  local n, w = nil, nil
+  for i = i0 - K, i0 + K - 1 do
+    local P, Q = g.k[i], g.k[i + 1]
+    if P and Q and P.ok and Q.ok and P.ta and Q.ta then
+      local jt = P.joint
+      if not jt or jt.ta0 ~= P.ta or jt.tb0 ~= P.tb or jt.ta1 ~= Q.ta or jt.tb1 ~= Q.tb or now - jt.t >= M.REMEASURE_S then
+        if not n then n, w = ours(cw, i * M.STEP) end
+        local hw = (n - 1) / 2 * w
+        local d = max(abs(Q.ta - P.ta + (Q.tb - P.tb) * hw), abs(Q.ta - P.ta - (Q.tb - P.tb) * hw))
+        jt = { ta0 = P.ta, tb0 = P.tb, ta1 = Q.ta, tb1 = Q.tb, t = now }
+        if d > M.JOINT_M and P.edges and Q.edges then
+          if not m then
+            local ok, r = pcall(mp.getMap)
+            m = ok and r and r.nodes and r or false
+          end
+          if not m then return end
+          local sJ = findJoint(cw, m, P, Q, i * M.STEP, (i + 1) * M.STEP)
+          if sJ then
+            jt.s = sJ
+            jt.T = max(M.JOINT_MIN, min(M.JOINT_MAX, M.JOINT_PER_M * d))
+            M.stats.joints = M.stats.joints + 1
+          end
+        end
+        P.joint = jt
+      end
+    end
+  end
+end
+
 -- measure up to `budget` samples nearest sCentre first (new ones, then unknown ones due a retry), and ease every
 -- known sample in range towards its measurement (dt: s since the last call)
 function M.update(cw, sCentre, budget, zAt, dt)
@@ -329,7 +441,7 @@ function M.update(cw, sCentre, budget, zAt, dt)
         if (not smp or now - smp.t >= (smp.ok and M.REMEASURE_S or M.RETRY_S)) and used < budget then
           used = used + 1
           M.stats.checks = M.stats.checks + 1
-          local a, b, cands = measure(cw, i * M.STEP, zAt)
+          local a, b, cands, edges = measure(cw, i * M.STEP, zAt)
           local missed = false
           if a and smp and smp.ok and smp.free and cands then
             local offered = false
@@ -370,11 +482,11 @@ function M.update(cw, sCentre, budget, zAt, dt)
                 if keep and abs(a) >= abs(keep) - M.SWITCH_M then a, b = keep, kb end
               end
               if smp.free and abs(a - smp.free) > M.STICK_M then smp.prev = smp.free end
-              smp.free, smp.cands, smp.t, smp.why = a, cands, now, nil
+              smp.free, smp.cands, smp.t, smp.why, smp.edges = a, cands, now, nil, edges
             else
               -- first measurement: start from what the neighbours show, so nothing jumps
               local na, nb = M.mapAB(cw, i * M.STEP)
-              smp = { a = na, b = nb, ta = a, tb = b, ok = true, t = now, free = a, cands = cands }
+              smp = { a = na, b = nb, ta = a, tb = b, ok = true, t = now, free = a, cands = cands, edges = edges }
               g.k[i] = smp
             end
             measured[#measured + 1] = i
@@ -396,6 +508,7 @@ function M.update(cw, sCentre, budget, zAt, dt)
     end
   end
   if #measured > 0 then choose(g, measured) end
+  joints(cw, g, i0, K, now)
   return used
 end
 
@@ -435,6 +548,15 @@ function mapG(g, s)
   a0, b0 = a0 or a1, b0 or b1
   a1, b1 = a1 or a0, b1 or b0
   local f = u - i
+  -- a joint (see joints): the change made close round the game's node, not across the whole 25 m
+  local P, Q = g.k[i], g.k[i + 1]
+  local jt = P and P.joint
+  if jt and jt.s and Q and Q.ok and P.ok and jt.ta0 == P.ta and jt.ta1 == Q.ta and jt.tb0 == P.tb and jt.tb1 == Q.tb then
+    local s0 = i * M.STEP
+    local t0 = max(s0, min(s0 + M.STEP - jt.T, jt.s - jt.T / 2))
+    f = max(0, min(1, (s - t0) / jt.T))
+    f = f * f * (3 - 2 * f)
+  end
   return a0 + (a1 - a0) * f, b0 + (b1 - b0) * f
 end
 

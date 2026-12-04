@@ -527,4 +527,133 @@ function S.confirm_that_never_agrees_ends()
   end)
 end
 
+-- Lane tapers (owner 2026-12-04, PR 32 known limit "where Earth's lane count changes, cars sit up to 1 m off"):
+-- lanes-i405 2026-12-04 bad list, cw A s 5260-5270: the game's road goes from 5 lanes (r 10) to 6 (r 12) at a node,
+-- and its lane strips jump sideways there. Our samples every 25 m were interpolated straight across, so cars up to
+-- 20 m from the node sat between the two layouts (0.6-1.8 m off). The node is now found between the two samples and
+-- the change is made close round it: cars more than half the change's length from the node are on the game's lanes.
+
+-- one carriageway as a single chain of edges (nodes every 50 m and at each joint), road k from joints[k-1] to joints[k]:
+-- the edges carry their own end positions (inPos / outPos) and radii, as Earth's graph does
+local function chain(roads, joints, south)
+  local ys = {}
+  for y = 0, 2000, 50 do ys[#ys + 1] = y end
+  for _, j in ipairs(joints) do ys[#ys + 1] = j end
+  table.sort(ys)
+  local function roadAt(y)
+    for k = 1, #roads do if y < (joints[k] or 1e9) then return roads[k] end end
+    return roads[#roads]
+  end
+  local nodes = {}
+  for _, y in ipairs(ys) do nodes['c:' .. y] = { pos = { x = roadAt(y).x, y = y, z = 0 }, radius = roadAt(y).r, links = {} } end
+  local segs = {}
+  for i = 1, #ys - 1 do
+    local y0, y1 = ys[i], ys[i + 1]
+    if y1 > y0 then
+      local rd = roadAt((y0 + y1) / 2)
+      local a, b = 'c:' .. y0, 'c:' .. y1
+      local ya, yb = y0, y1
+      if south then a, b, ya, yb = b, a, y1, y0 end
+      local e = { inNode = a, outNode = b, lanes = rd.lanes, oneWay = true, inRadius = rd.r, outRadius = rd.r,
+        inPos = { x = rd.x, y = ya, z = 0 }, outPos = { x = rd.x, y = yb, z = 0 } }
+      nodes[a].links[b] = e
+      nodes[b].links[a] = e
+      segs[#segs + 1] = { y0 = y0, y1 = y1, a = a, b = b, x = rd.x }
+    end
+  end
+  local function closest(p)
+    for _, sg in ipairs(segs) do
+      if p.y >= sg.y0 and p.y < sg.y1 then return sg.a, sg.b, math.abs(p.x - sg.x) end
+    end
+    return nil
+  end
+  return { getMap = function() return { nodes = nodes } end, findClosestRoad = closest }
+end
+local function strips(x, r, N)
+  local t = {}
+  for k = 1, N do t[k] = x - r + (k - 0.5) * 2 * r / N end
+  return t
+end
+local function nearestErr(xs, v)
+  local best
+  for _, c in ipairs(xs) do if not best or math.abs(c - v) < best then best = math.abs(c - v) end end
+  return best
+end
+-- one joint case: our 3 lanes over road r1 up to the node at J, r2 after it. south: we (and the edges) run south.
+local function jointCase(J, r1, r2, south, label)
+  local cw = ourCw(3)
+  if south then
+    local pts = {}
+    for y = 2000, 0, -50 do pts[#pts + 1] = { 0, y, 0 } end
+    cw.line = geo.polyline(pts)
+    cw.id = 'SB'
+  end
+  -- s along our line at world y
+  local function sOf(y) return south and 2000 - y or y end
+  withStubs(chain({ r1, r2 }, { J }, south), function()
+    for _ = 1, 400 do lanefix.update(cw, sOf(J), 50, nil, 0.1) end
+    local before, after = south and r2 or r1, south and r1 or r2
+    local n1 = #before.lanes
+    local n2 = #after.lanes
+    local s1, s2 = strips(before.x, before.r, n1), strips(after.x, after.r, n2)
+    -- each of our lanes keeps one game lane on each side (the one it sits on 25 m from the node)
+    local want = {}
+    local function nearestIdx(xs, v)
+      local bi
+      for k, c in ipairs(xs) do if not bi or math.abs(c - v) < math.abs(xs[bi] - v) then bi = k end end
+      return bi
+    end
+    local sJ = sOf(J)
+    for lane = 0, 2 do
+      want[lane] = { nearestIdx(s1, drawnX(cw, lane, sJ - 25)), nearestIdx(s2, drawnX(cw, lane, sJ + 25)) }
+      T.ok(math.abs(s1[want[lane][1]] - drawnX(cw, lane, sJ - 25)) < 0.06, label .. ': on a lane 25 m before')
+      T.ok(math.abs(s2[want[lane][2]] - drawnX(cw, lane, sJ + 25)) < 0.06, label .. ': on a lane 25 m after')
+    end
+    local jumps = 0
+    for lane = 0, 2 do jumps = math.max(jumps, math.abs(s2[want[lane][2]] - s1[want[lane][1]])) end
+    local halfT = math.max(lanefix.JOINT_MIN or 8, math.min(lanefix.JOINT_MAX or 20, (lanefix.JOINT_PER_M or 8) * jumps)) / 2
+    for sq = sJ - 30, sJ + 30, 0.5 do
+      for lane = 0, 2 do
+        local x = drawnX(cw, lane, sq)
+        local onBefore = sq < sJ
+        local e = math.abs(x - (onBefore and s1[want[lane][1]] or s2[want[lane][2]]))
+        -- (a node within T/2 of a sample moves the window inside the 25 m between samples: up to T from the node)
+        local reach = halfT
+        local i = math.floor(sJ / lanefix.STEP)
+        local t0 = math.max(i * lanefix.STEP, math.min((i + 1) * lanefix.STEP - 2 * halfT, sJ - halfT))
+        if math.abs(sq - sJ) >= reach + 0.5 and (sq < t0 - 0.5 or sq > t0 + 2 * halfT + 0.5) then
+          T.ok(e < 0.06, string.format('%s: lane %d at %.1f m from the node on its game lane: %.2f m off', label, lane,
+            sq - sJ, e))
+        end
+        T.ok(e <= jumps + 0.06, string.format('%s: never further off than the game\'s own jump (%.2f): %.2f', label, jumps, e))
+      end
+    end
+    -- settled: no new joint searches every update
+    local n0 = lanefix.stats.joints or 0
+    for _ = 1, 20 do lanefix.update(cw, sOf(J), 50, nil, 0.1) end
+    T.ok((lanefix.stats.joints or 0) == n0, label .. ": no search every update (" .. ((lanefix.stats.joints or 0) - n0) .. ')')
+  end)
+end
+
+function S.lane_count_change_is_made_at_the_game_node()
+  local r1 = { x = -2.0, r = 10, lanes = '+++++' }
+  local r2 = { x = -1.5, r = 12, lanes = '++++++' }
+  jointCase(1010, r1, r2, false, '5 to 6 lanes')
+  jointCase(1001, r1, r2, false, 'node 1 m past a sample')
+  jointCase(1024, r1, r2, false, 'node 1 m before a sample')
+  jointCase(1010, r1, { x = -1.0, r = 11, lanes = '+++++' }, false, 'wider lanes, same count')
+  jointCase(1010, r1, r2, true, 'southbound')
+end
+
+-- Earth's tapers proper (the radius changing along an edge, no node where the layout changes): no joint, the samples
+-- interpolated as before
+function S.gradual_taper_with_no_node_stays_linear()
+  local cw = ourCw(3)
+  withStubs(chain({ { x = 0, r = 6, lanes = '+++' }, { x = 0, r = 6, lanes = '+++' } }, { 1010 }), function()
+    settle(cw, 1000)
+    T.ok((lanefix.stats.joints or 0) == 0, 'no joint where nothing changes')
+    T.near(drawnX(cw, 0, 1012), 4.0, 0.05, 'lane 0 on the right lane')
+  end)
+end
+
 return S
