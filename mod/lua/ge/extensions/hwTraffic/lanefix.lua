@@ -362,12 +362,12 @@ function M.update(cw, sCentre, budget, zAt, dt)
               -- I-405 the closest-road probes found another edge of the game's road at every other re-measure and
               -- whole stretches flipped a game lane and back (lanes-i405, round 13 run)
               if smp.free and cands then
-                local keep, kb
+                local keep
                 for c = 1, #cands, 2 do
                   if abs(cands[c] - smp.free) <= M.STICK_M and (not keep or abs(cands[c] - smp.free) < abs(keep - smp.free))
-                  then keep, kb = cands[c], cands[c + 1] end
+                  then keep = cands[c] end
                 end
-                if keep and abs(a) >= abs(keep) - M.SWITCH_M then a, b = keep, kb end
+                if keep and abs(a) >= abs(keep) - M.SWITCH_M then a = keep end
               end
               if smp.free and abs(a - smp.free) > M.STICK_M then smp.prev = smp.free end
               smp.free, smp.cands, smp.t, smp.why = a, cands, now, nil

@@ -386,7 +386,8 @@ function M.update(T, ctx)
   local st = T.stats
   -- cars that gave way (hidden, see below) come back once the player is clear of them, or they are real / gone.
   -- Held: one within the forced spacing of his nose or tail (bodies, no side pad) stays hidden while he moves, and
-  -- (one ahead of him in his lane) while he stops too, up to giveWayHoldAhead_s: in stop-go 0.3 m behind a car that cannot bind it was hidden at every creep
+  -- (one ahead of him in his lane) while he stops too, up to giveWayHoldAhead_s: in stop-go 0.3 m behind a car that
+  -- cannot bind it was hidden at every creep
   -- and shown at every stop (contrarian on the round 12 code #3, round 13 code #3: 3-5 s stops). One behind him comes
   -- back giveWayHold_s into a stop (a red light, his mirror: contrarian on the round 13 plan #3).
   -- (moving: over 0.1 m/s, a creep into a car shown after a long stop hides it again, contrarian on the round 14 code

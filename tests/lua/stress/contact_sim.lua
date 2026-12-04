@@ -1,3 +1,4 @@
+-- luacheck: max line length 240
 -- Adversarial contact stress (Aidan, 2026-12-04: "the player must NEVER touch a model car"). Runs the whole mod
 -- (hwTraffic_main) frame by frame on the fake engine (engine_stub.lua) while a scripted player tries to drive into model
 -- cars: very fast in lanes and on both shoulders, wrong way, weaving, sudden swerves, reversing, stopped in a lane,
@@ -407,7 +408,6 @@ function R.run(P)
             res.minDist = math.min(res.minDist or 1e9, math.sqrt(d2))
             res.nVis = (res.nVis or 0) + 1
           end
-          if not o.hidden then else coverT[o] = nil end
         elseif o.hidden then coverT[o] = nil end
       end
       for _, b in ipairs(drawn) do
