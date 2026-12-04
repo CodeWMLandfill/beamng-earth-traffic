@@ -299,4 +299,76 @@ function S.helper_install_drives_earth_add_on_calls()
   T.ok(not helperinstall.available())
 end
 
+-- In-game test 2026-12-04: im.RadioButton2 (int-pointer form) threw every frame, so Send and Cancel never drew and
+-- im.End() was skipped. The window must draw its buttons with BeamNG's binding and always reach End.
+local function fakeImgui(opts)
+  local ffi = require('ffi')
+  local im = { calls = {}, ends = 0, begins = 0 }
+  local function rec(name) return function(...) im.calls[#im.calls + 1] = { name, ... }; return false end end
+  for _, n in ipairs({ 'TextUnformatted', 'SameLine', 'Separator', 'PushTextWrapPos', 'PopTextWrapPos',
+    'SetNextWindowSize', 'SetNextWindowPos', 'SetKeyboardFocusHere', 'InputTextMultiline', 'TextColored' }) do im[n] = rec(n) end
+  im.ImVec2 = function(x, y) return { x = x, y = y } end
+  im.ImVec4 = function() return {} end
+  im.Cond_Appearing, im.WindowFlags_NoCollapse = 1, 2
+  im.BoolPtr = function(v) return { [0] = v } end
+  im.ArrayChar = function(n) return ffi.new('char[?]', n) end
+  im.Checkbox = rec('Checkbox')
+  im.Begin = function() im.begins = im.begins + 1; return true end
+  im.End = function() im.ends = im.ends + 1 end
+  im.Button = function(label)
+    im.calls[#im.calls + 1] = { 'Button', label }
+    if opts.buttonThrows and label:find('hwTrafficCat') then error('binding mismatch') end
+    return opts.press ~= nil and label:find(opts.press, 1, true) ~= nil
+  end
+  im.RadioButton2 = function() error('SpanMapping: not a table or array part missing') end
+  if opts.radio1 then
+    im.RadioButton1 = function(label, active)
+      assert(type(label) == 'string' and type(active) == 'boolean', 'RadioButton1(label, active)')
+      im.calls[#im.calls + 1] = { 'RadioButton1', label }
+      return opts.press ~= nil and label:find(opts.press, 1, true) ~= nil
+    end
+  end
+  return im
+end
+
+local function drawFrames(im, n)
+  _G.ui_imgui = im
+  report.close()
+  report.open()
+  for _ = 1, n do report.draw() end
+end
+
+local function drew(im, name, part)
+  for _, c in ipairs(im.calls) do
+    if c[1] == name and (not part or tostring(c[2]):find(part, 1, true)) then return true end
+  end
+  return false
+end
+
+function S.report_window_draws_send_and_categories()
+  local im = fakeImgui({ radio1 = true, press = 'hwTrafficCatlanes' })
+  drawFrames(im, 3)
+  T.ok(drew(im, 'RadioButton1', 'Cars in the wrong lanes'), 'categories drawn with RadioButton1')
+  T.ok(drew(im, 'Button', 'Cancel##hwTrafficReport'), 'Cancel drawn')
+  T.ok(drew(im, 'Button', '##hwTrafficReport'), 'Send / Open in browser drawn')
+  T.eq(im.ends, im.begins, 'every Begin has its End')
+  report.close(); _G.ui_imgui = nil
+end
+
+function S.report_window_falls_back_to_buttons()
+  local im = fakeImgui({ radio1 = false })
+  drawFrames(im, 3)
+  T.ok(drew(im, 'Button', 'hwTrafficCatlanes'), 'categories as plain buttons without RadioButton1')
+  T.ok(drew(im, 'Button', 'Cancel##hwTrafficReport'), 'Cancel drawn')
+  report.close(); _G.ui_imgui = nil
+end
+
+function S.report_window_error_still_ends()
+  local im = fakeImgui({ radio1 = false, buttonThrows = true })
+  drawFrames(im, 4)
+  T.eq(im.ends, im.begins, 'End reached even when the body throws')
+  T.ok(im.begins >= 2, 'the window kept drawing')
+  report.close(); _G.ui_imgui = nil
+end
+
 return S

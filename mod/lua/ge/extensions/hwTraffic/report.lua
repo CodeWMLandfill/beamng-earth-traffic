@@ -184,7 +184,7 @@ end
 function M.draw()
   local w = win
   if not w then return end
-  im = im or rawget(_G, 'ui_imgui')
+  im = rawget(_G, 'ui_imgui') or im
   if not im then return end
   w.frames = w.frames + 1
   if w.frames < 2 then return end      -- (the screenshot is taken without the window in it)
@@ -193,54 +193,69 @@ function M.draw()
   im.SetNextWindowSize(im.ImVec2(560, 0), im.Cond_Appearing)
   local keep = im.BoolPtr(true)
   if im.Begin('Report a traffic bug##hwTrafficReport', keep, im.WindowFlags_NoCollapse) then
-    if w.state == 'done' then
-      wrapped(w.result or 'Done.')
-      if w.issue and im.Button('Open the issue##hwTrafficReport') then
-        local web = rawget(_G, 'openWebBrowser')
-        if web then pcall(web, 'https://github.com/DeRamp/beamng-earth-traffic/issues/' .. tostring(w.issue)) end
-      end
-      im.SameLine()
-      if im.Button('Close##hwTrafficReport') then M.close() end
-    else
-      im.TextUnformatted('What went wrong?')
-      if not w.buf then w.buf = im.ArrayChar(M.TEXT_MAX + 1, '') end
-      if w.frames == 2 then im.SetKeyboardFocusHere() end
-      im.InputTextMultiline('##hwTrafficReportText', w.buf, M.TEXT_MAX + 1, im.ImVec2(-1, 120))
-      w.text = require('ffi').string(w.buf)
-      for i, c in ipairs(M.CATEGORIES) do
-        if i > 1 and (i - 1) % 3 ~= 0 then im.SameLine() end
-        if im.RadioButton2 then
-          if im.RadioButton2(c[2] .. '##hwTrafficCat' .. c[1], w.category == c[1]) then w.category = c[1] end
-        elseif im.Button((w.category == c[1] and '> ' or '') .. c[2] .. '##hwTrafficCat' .. c[1]) then w.category = c[1] end
-      end
-      im.Separator()
-      w.logs = checkbox('Attach the mod\'s logs (recommended)##hwTrafficLogs', w.logs)
-      if w.shotFile then w.shot = checkbox('Attach a screenshot##hwTrafficShot', w.shot) end
-      if w.pose then
-        w.gps = checkbox(string.format('Attach my exact location (%.4f, %.4f)##hwTrafficGps', w.pose.lat, w.pose.lon), w.gps)
-      end
-      local online = helper and helper.connected()
-      wrapped(online
-        and 'Becomes a public GitHub issue. Logs, location and screenshot are not shown in it: only the developer can '
-          .. 'see them. Your user name and other personal details are removed first.'
-        or 'The Traffic helper is not running, so Send opens the report form in your browser instead.')
-      if not online and helperinstall and helperinstall.available() then
-        local st = helperinstall.state()
-        if st and st.step ~= 'failed' then wrapped(st.text or '')
-        elseif im.Button('Install the Traffic helper##hwTrafficReport') then helperinstall.start(helper) end
-        if st and st.step == 'failed' then wrapped(st.text or '') end
-      end
-      if w.note then im.TextColored(im.ImVec4(1, 0.7, 0.3, 1), w.note) end
-      if w.state == 'sending' then im.TextUnformatted('Sending...')
-      else
-        if im.Button((online and 'Send' or 'Open in browser') .. '##hwTrafficReport') then M.send() end
-        im.SameLine()
-        if im.Button('Cancel##hwTrafficReport') then M.close() end
-      end
+    -- (an error in the body must never skip im.End(): logged once a window, and the window stays usable)
+    local ok, err = pcall(M.drawBody, w)
+    if not ok and not w.drawErr then
+      w.drawErr = tostring(err)
+      local d = package.loaded['hwTraffic/diag']
+      if d and d.log then pcall(d.log, 'E', 'report', 'report window: %s', w.drawErr) end
     end
   end
   im.End()
   if not keep[0] then M.close() end
+end
+
+-- The window's contents (draw, inside Begin/End).
+function M.drawBody(w)
+  if w.state == 'done' then
+    wrapped(w.result or 'Done.')
+    if w.issue and im.Button('Open the issue##hwTrafficReport') then
+      local web = rawget(_G, 'openWebBrowser')
+      if web then pcall(web, 'https://github.com/DeRamp/beamng-earth-traffic/issues/' .. tostring(w.issue)) end
+    end
+    im.SameLine()
+    if im.Button('Close##hwTrafficReport') then M.close() end
+  else
+    im.TextUnformatted('What went wrong?')
+    if not w.buf then w.buf = im.ArrayChar(M.TEXT_MAX + 1, '') end
+    if w.frames == 2 then im.SetKeyboardFocusHere() end
+    im.InputTextMultiline('##hwTrafficReportText', w.buf, M.TEXT_MAX + 1, im.ImVec2(-1, 120))
+    w.text = require('ffi').string(w.buf)
+    for i, c in ipairs(M.CATEGORIES) do
+      if i > 1 and (i - 1) % 3 ~= 0 then im.SameLine() end
+      -- (RadioButton1 is BeamNG's (label, active) form; RadioButton2 takes an int pointer and threw every frame,
+      -- which skipped Send and Cancel: in-game test 2026-12-04. A plain button if the binding differs.)
+      local label = c[2] .. '##hwTrafficCat' .. c[1]
+      local ok, hit = false, false
+      if im.RadioButton1 then ok, hit = pcall(im.RadioButton1, label, w.category == c[1]) end
+      if not ok then hit = im.Button((w.category == c[1] and '> ' or '') .. label) end
+      if hit then w.category = c[1] end
+    end
+    im.Separator()
+    w.logs = checkbox('Attach the mod\'s logs (recommended)##hwTrafficLogs', w.logs)
+    if w.shotFile then w.shot = checkbox('Attach a screenshot##hwTrafficShot', w.shot) end
+    if w.pose then
+      w.gps = checkbox(string.format('Attach my exact location (%.4f, %.4f)##hwTrafficGps', w.pose.lat, w.pose.lon), w.gps)
+    end
+    local online = helper and helper.connected()
+    wrapped(online
+      and 'Becomes a public GitHub issue. Logs, location and screenshot are not shown in it: only the developer can '
+        .. 'see them. Your user name and other personal details are removed first.'
+      or 'The Traffic helper is not running, so Send opens the report form in your browser instead.')
+    if not online and helperinstall and helperinstall.available() then
+      local st = helperinstall.state()
+      if st and st.step ~= 'failed' then wrapped(st.text or '')
+      elseif im.Button('Install the Traffic helper##hwTrafficReport') then helperinstall.start(helper) end
+      if st and st.step == 'failed' then wrapped(st.text or '') end
+    end
+    if w.note then im.TextColored(im.ImVec4(1, 0.7, 0.3, 1), w.note) end
+    if w.state == 'sending' then im.TextUnformatted('Sending...')
+    else
+      if im.Button((online and 'Send' or 'Open in browser') .. '##hwTrafficReport') then M.send() end
+      im.SameLine()
+      if im.Button('Cancel##hwTrafficReport') then M.close() end
+    end
+  end
 end
 
 return M
