@@ -50,6 +50,23 @@ function M.vehRefClear(veh)
   return nil
 end
 
+-- Where the middle of the vehicle's bounding box sits from its reference node, in the vehicle's own frame
+-- (along = forward, side = right), metres. The refnode is not the middle of the car (often near the front axle),
+-- so a swap that puts the refnode on the model car's centre moved the body 0.5-2 m (LOD-cycle trace, L0>R).
+-- nil when the engine does not say.
+function M.vehRefOffset(veh)
+  local ok, a, sd = pcall(function()
+    local c, p, d = veh:getSpawnWorldOOBB():getCenter(), veh:getPosition(), veh:getDirectionVector()
+    local n = math.sqrt(d.x * d.x + d.y * d.y)
+    if n < 0.5 then return nil end
+    local fx, fy = d.x / n, d.y / n
+    local ox, oy = c.x - p.x, c.y - p.y
+    return ox * fx + oy * fy, ox * fy - oy * fx
+  end)
+  if ok and a and math.abs(a) < 4 and math.abs(sd) < 1.5 then return a, sd end
+  return nil
+end
+
 function M.vehLength(veh)
   local ok, l = pcall(function()
     local bb = veh:getSpawnWorldOOBB()
