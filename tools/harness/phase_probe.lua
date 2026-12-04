@@ -83,5 +83,8 @@ else
   local T = rawget(_G, '__hwtPhase')
   if not T then return { err = 'not installed' } end
   return { frames = T.frames, phaseFrames = T.phaseFrames, phaseCars = T.nPhaseCars, contacts = T.nContact,
-    worst = T.worst, err = T.err, guard = P('main') and nil }
+    worst = T.worst, err = T.err,
+    tiers = S.T and S.T.stats and { bubble = S.T.stats.bubble, bubbleWait = S.T.stats.bubbleWait, guard = S.T.stats.guard,
+      misses = S.T.stats.misses, displaced = S.T.stats.demDisplaced, nReal = S.T.nReal } or nil,
+    real = real.stats and { blocked = real.stats.blocked, failed = real.stats.failed, binds = real.stats.binds } or nil }
 end
