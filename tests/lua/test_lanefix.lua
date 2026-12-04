@@ -455,4 +455,23 @@ function S.wrong_first_pick_gone_is_corrected_at_the_first_remeasure()
   end)
 end
 
+-- lanes-ut-i80 (round 14d run): samples sat 0.8 m off for 24 s: a small correction (the game's edge refined, not a
+-- lane-sized jump to another edge) is taken at the first re-measure
+function S.small_correction_is_taken_at_once()
+  local cw = ourCw(3)
+  local roads = { { x = 0.8, r = 5.4, lanes = '+++', oneWay = true, north = true },
+                  { x = 0.0, r = 5.4, lanes = '+++', oneWay = true, north = true, hidden = true } }
+  withStubs(graph(roads), function()
+    local world = require('hwTraffic/world')
+    local savedNow, t = world.now, 1000
+    world.now = function() return t end
+    settle(cw, 500)
+    roads[1].hidden, roads[2].hidden = true, false
+    t = t + lanefix.REMEASURE_S + 0.1
+    settle(cw, 500)
+    world.now = savedNow
+    T.near(drawnX(cw, 1, 500), 0.0, 0.05, 'refined at once')
+  end)
+end
+
 return S
