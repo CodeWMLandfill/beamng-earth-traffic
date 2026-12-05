@@ -68,8 +68,8 @@ The animations are drawn straight from the mod's own traffic code run offline, n
 | **Tier 2** | Australia (NSW), New Zealand · *coming soon:* Australia (QLD, WA), France, Sweden, Canada (BC, Québec) | Yearly counts, patchier coverage |
 | **Tier 3** | Everywhere else | Estimated from road size and nearby population (usually within 20-30 %) |
 
-Tier 3 is built into the mod. Tiers 1 and 2 come in optional [data packs](#data-packs), one per region. With debug
-mode on, the debug window's *Data* tab shows where the road you're on gets its numbers and how good they are (A to E).
+All of it is built into the mod: there is nothing extra to download. With debug mode on, the debug window's *Data*
+tab shows where the road you're on gets its numbers and how good they are (A to E).
 
 ## Install
 
@@ -78,26 +78,12 @@ or newer.
 
 1. In BeamNG.Earth, open **Add-ons** > **Add from GitHub**, paste `DeRamp/beamng-earth-traffic` and press
    **Install**.
-2. Optional, for real traffic counts: install a [data pack](#data-packs).
-3. Start the game from the **BeamNG.Earth app** (not from Steam), load BeamNG.Earth and drive onto a highway. The
+2. Start the game from the **BeamNG.Earth app** (not from Steam), load BeamNG.Earth and drive onto a highway. The
    traffic fills in around you.
 
 No **Add from GitHub**? Download `hwTraffic.zip` from [Releases](https://github.com/DeRamp/beamng-earth-traffic/releases)
 and put it, **still zipped**, in your mods folder: `%LOCALAPPDATA%\BeamNG\BeamNG.drive\current\mods\`. Use one route
 or the other, not both: two copies load over each other.
-
-### Data packs
-
-Without a pack the mod estimates traffic from road size and nearby population. A pack swaps in real counts for its
-region (see [Where it has real data](#where-it-has-real-data)).
-
-1. Download the pack for the region you drive in from [Releases](https://github.com/DeRamp/beamng-earth-traffic/releases),
-   for example `hwTraffic-data-GB.zip`.
-2. Unzip it into `%LOCALAPPDATA%\BeamNG\BeamNG.drive\current\settings\hwTraffic\`, so that you get
-   `...\settings\hwTraffic\us\index.json` (the folder is called `us` for every country).
-3. **One pack at a time.** To change region, delete the `us` folder first, then unzip the new pack.
-
-Packs live outside the mod, so they stay when the mod updates.
 
 ### Bug reports and stats (optional helper)
 
@@ -124,12 +110,12 @@ and number of real cars.
 * Updates come through BeamNG.Earth's **Add-ons** page. Restart the game after an update.
 * Installed the zip by hand? Replace `hwTraffic.zip` in `mods` with the new one, or move to the Add-ons page and
   delete the old zip first, or two copies load.
-* Data packs and your settings are kept.
+* Your settings are kept.
 
 ## Uninstalling
 
 * **Remove** it on BeamNG.Earth's **Add-ons** page, or delete `hwTraffic.zip` from `mods`.
-* To remove the data pack, logs and saved settings too, delete
+* To remove its logs and saved settings too, delete
   `%LOCALAPPDATA%\BeamNG\BeamNG.drive\current\settings\hwTraffic\`.
 * The helper: **Remove** it on the **Add-ons** page.
 
@@ -144,12 +130,12 @@ and number of real cars.
 The mod ships **no BeamNG game assets**. The lookalike car models are built from scratch by
 `tools/make_meshes.py`; real cars near you are the ones already in your game.
 
-**Road data** (in the data packs)
+**Road data** (built into the mod)
 - Road geometry, lanes, speed limits and ramps: © [OpenStreetMap](https://www.openstreetmap.org/copyright)
-  contributors, [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The data packs are a derived database
+  contributors, [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The mod's road data is a derived database
   and are offered under the ODbL.
 
-**Traffic counts** (in the data packs)
+**Traffic counts** (built into the mod)
 - **USA**: FHWA Highway Performance Monitoring System (HPMS) for daily volumes, lanes and road class, and FHWA
   Travel Monitoring Analysis System (TMAS) for hourly profiles. US government works, public domain.
 - **Great Britain**: Department for Transport road traffic statistics (AADF and vehicle types) and National
@@ -182,4 +168,4 @@ BeamNG.drive is a trademark of BeamNG GmbH. This is a fan-made mod, not affiliat
 ---
 
 Developers: see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for the code layout and tests, and
-[docs/INSTALL.md](docs/INSTALL.md) for test builds and building data packs.
+[docs/INSTALL.md](docs/INSTALL.md) for test builds and building the traffic data.

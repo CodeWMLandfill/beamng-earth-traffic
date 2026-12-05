@@ -22,6 +22,15 @@ ramps, the window coupled to the macro cells), `tiers` (who is real / puppet), `
 Engine side: `world` (engine calls), `corridorLoad` (packs, rebase, road-graph builder), `real` (takeover, pool,
 swaps, routes), `puppets`, `impostors`, `overlays`, `debugui`, `probes`.
 
+## Release builds
+
+A release ships **one zip with the traffic data built in**: players never install a separate data pack. Before
+`python tools/make_zip.py`, build every region into `mod/hwTraffic/us/` (`tools/build_us.py`, then the country
+builders in [COUNTRY_DATA.md](COUNTRY_DATA.md)). Each builder adds its region to the same `us/index.json` and
+`us/profiles.json`, so run them all into that one folder rather than merging separate packs. The folder is
+git-ignored (only its README is kept), so check the zip has `hwTraffic/us/index.json` with every region before
+publishing.
+
 ## Feedback
 
 - Report a bug: [issues/new?template=bug.yml](https://github.com/DeRamp/beamng-earth-traffic/issues/new?template=bug.yml) (the in-game report button fills
