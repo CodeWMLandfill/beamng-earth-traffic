@@ -21,7 +21,7 @@ A random number on your PC, used only for reports, limits each player to three r
 
 ## Stats (only after Yes)
 
-The Traffic tab asks once. Closing the question counts as No.
+A small window asks once, a few seconds into your first drive (also in the Traffic tab). Closing it counts as No.
 
 - Once a game: a random install number kept on your PC, the versions and the day. It counts players. It is sent
   alone, never with anything else.

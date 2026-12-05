@@ -371,4 +371,72 @@ function S.report_window_error_still_ends()
   report.close(); _G.ui_imgui = nil
 end
 
+-- The stats question on the first drive (welcome.lua, owner 2026-12-05): once, a few seconds after the level is
+-- ready, opt-in (closing is No), then the helper offer only after Yes and only when the helper is not running.
+local welcome = require('hwTraffic/welcome')
+
+local function welcomeSetup(connected)
+  stats.init(nil, nil)
+  local calls = { start = 0 }
+  local h = { connected = function() return connected end }
+  local hi = { NOTICE = 'notice', MANUAL = 'manual', available = function() return true end,
+    start = function() calls.start = calls.start + 1 end, state = function() return nil end }
+  welcome.init({ stats = stats, helper = h, helperinstall = hi })
+  return calls
+end
+
+function S.welcome_asks_once_after_the_level_is_ready()
+  welcomeSetup(false)
+  T.ok(welcome.pending(), 'not answered yet')
+  welcome.update(10)
+  T.ok(not welcome.isOpen(), 'nothing before a level is ready')
+  welcome.levelReady()
+  welcome.update(1)
+  T.ok(not welcome.isOpen(), 'not over the first seconds of the level')
+  welcome.update(welcome.DELAY_S)
+  T.eq(welcome.step(), 'ask', 'asked after the delay')
+  welcome.answer(false)
+  T.eq(stats.consent(), false, 'No kept')
+  T.ok(not welcome.isOpen(), 'closed after No')
+  welcome.levelReady(); welcome.update(welcome.DELAY_S + 1)
+  T.ok(not welcome.isOpen(), 'never asked again once answered')
+end
+
+function S.welcome_yes_offers_the_helper_only_when_needed()
+  local calls = welcomeSetup(false)
+  welcome.levelReady(); welcome.update(welcome.DELAY_S + 1)
+  welcome.answer(true)
+  T.eq(stats.consent(), true, 'Yes kept')
+  T.eq(welcome.step(), 'helper', 'helper offered when it is not running')
+  T.eq(calls.start, 0, 'nothing installed without the click')
+  welcome.install()
+  T.eq(calls.start, 1, 'Install starts the one-click install')
+  welcomeSetup(true)
+  welcome.levelReady(); welcome.update(welcome.DELAY_S + 1)
+  welcome.answer(true)
+  T.ok(not welcome.isOpen(), 'no helper offer when it already runs')
+  stats.setConsent(false)
+end
+
+function S.welcome_closing_the_question_is_no()
+  welcomeSetup(false)
+  welcome.levelReady(); welcome.update(welcome.DELAY_S + 1)
+  local im = { ends = 0 }
+  for _, n in ipairs({ 'TextUnformatted', 'SameLine', 'PushTextWrapPos', 'PopTextWrapPos', 'SetNextWindowSize' }) do
+    im[n] = function() end
+  end
+  im.ImVec2 = function(x, y) return { x = x, y = y } end
+  im.Cond_Appearing, im.WindowFlags_NoCollapse = 1, 2
+  im.BoolPtr = function(v) return { [0] = v } end
+  im.Button = function() return false end
+  im.Begin = function(_, keep) keep[0] = false; return true end    -- the player pressed the window's X
+  im.End = function() im.ends = im.ends + 1 end
+  _G.ui_imgui = im
+  welcome.draw()
+  _G.ui_imgui = nil
+  T.eq(im.ends, 1, 'End reached')
+  T.eq(stats.consent(), false, 'closing counts as No: nothing is sent')
+  T.ok(not welcome.isOpen(), 'closed')
+end
+
 return S
