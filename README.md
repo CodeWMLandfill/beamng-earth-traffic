@@ -68,8 +68,7 @@ The animations are drawn straight from the mod's own traffic code run offline, n
 | **Tier 2** | Australia (NSW), New Zealand · *coming soon:* Australia (QLD, WA), France, Sweden, Canada (BC, Québec) | Yearly counts, patchier coverage |
 | **Tier 3** | Everywhere else | Estimated from road size and nearby population (usually within 20-30 %) |
 
-All of it is built into the mod: there is nothing extra to download. With debug mode on, the debug window's *Data*
-tab shows where the road you're on gets its numbers and how good they are (A to E).
+With debug mode on, the debug window's *Data* tab shows where the road you're on gets its numbers and how good they are (A to E).
 
 ## Install
 
@@ -130,12 +129,12 @@ and number of real cars.
 The mod ships **no BeamNG game assets**. The lookalike car models are built from scratch by
 `tools/make_meshes.py`; real cars near you are the ones already in your game.
 
-**Road data** (built into the mod)
+**Road data**
 - Road geometry, lanes, speed limits and ramps: © [OpenStreetMap](https://www.openstreetmap.org/copyright)
   contributors, [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The mod's road data is a derived database
   and are offered under the ODbL.
 
-**Traffic counts** (built into the mod)
+**Traffic counts**
 - **USA**: FHWA Highway Performance Monitoring System (HPMS) for daily volumes, lanes and road class, and FHWA
   Travel Monitoring Analysis System (TMAS) for hourly profiles. US government works, public domain.
 - **Great Britain**: Department for Transport road traffic statistics (AADF and vehicle types) and National
