@@ -477,6 +477,11 @@ def main(argv=None):
                     'mod_dev/ (the harness) stays the working tree one')
     ap.add_argument('--overlay', action='append', default=[], metavar='PATH',
                     help='with --mod-from: copy this file of the working tree mod/ over it (repeatable)')
+    ap.add_argument('--changed', nargs='?', const='', metavar='SINCE',
+                    help='run the suites the changes since SINCE (default: the merge base with origin/main, plus '
+                    'uncommitted) need (tools/harness/pick.py)')
+    ap.add_argument('--release', action='store_true', help='run every suite (before a version release); with '
+                    '--full for full-length drives')
     ap.add_argument('--check', metavar='RUN_DIR', help='only re-check a finished run folder')
     ap.add_argument('--config', help='settings file (default tools/harness/local.json)')
     a = ap.parse_args(argv)
@@ -491,8 +496,15 @@ def main(argv=None):
         code = report.write(a.check, meta, checks, base, steps=meta.get('steps'))
         print(open(os.path.join(a.check, 'report.md'), encoding='utf-8').read())
         sys.exit(code)
+    if a.changed is not None or a.release:
+        from harness import pick
+        names = pick.main((['--release'] if a.release else ['--why'] + (['--since', a.changed] if a.changed else [])))
+        if not names:
+            print('no in-game suite needed for these changes')
+            sys.exit(0)
+        a.suite = ','.join(names)
     if not a.suite:
-        ap.error('--suite or --check is required')
+        ap.error('--suite, --changed, --release or --check is required')
     names = [n.strip() for n in a.suite.split(',') if n.strip()]
     bad = [n for n in names if n not in SUITES]
     if bad:

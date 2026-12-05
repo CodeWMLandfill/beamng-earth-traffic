@@ -6,7 +6,7 @@ counts wherever they exist, and on a built-in estimate everywhere else.
 
 ![Stop-and-go waves behind an on-ramp merge](docs/media/stop-and-go.gif)
 
-**Test build 0.9 · BeamNG.drive 0.40.6 · [BeamNG.Earth](https://github.com/TecnaGamer/BeamNG.Earth/releases) 1.10+**
+**Version 0.10 · BeamNG.drive 0.40.6 · [BeamNG.Earth](https://github.com/TecnaGamer/BeamNG.Earth/releases) 1.10+**
 [Download](https://github.com/DeRamp/beamng-earth-traffic/releases) · [Install](#install) ·
 [Privacy](docs/PRIVACY.md) · [Report a bug](https://github.com/DeRamp/beamng-earth-traffic/issues/new?template=bug.yml)
 

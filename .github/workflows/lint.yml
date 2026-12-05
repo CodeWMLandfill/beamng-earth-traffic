@@ -1,10 +1,19 @@
 name: Lint and test
 
+# Pull requests run only the offline tests whose inputs changed (tools/testsel.py, records restored from the cache).
+# main, release/* branches, v* tags and a manual run with "all" run every test (owner 2026-12-04: "when we do a full
+# version release we can re-run all tests before launch").
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, 'release/**']
+    tags: ['v*']
   workflow_dispatch:
+    inputs:
+      all:
+        description: 'Run every test (not only the changed ones)'
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -23,21 +32,42 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # pick.py compares with the base branch
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Which tests
+        id: mode
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ] || \
+             { [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.all }}" != "true" ]; }; then
+            echo "flag=--changed" >> "$GITHUB_OUTPUT"
+          else
+            echo "flag=--all" >> "$GITHUB_OUTPUT"
+          fi
+      # what each test read when it last passed; any older record is safe to use (it is checked against file hashes)
+      - name: Restore test records
+        uses: actions/cache/restore@v4
+        with:
+          path: .testcache
+          key: testcache-${{ runner.os }}-${{ github.sha }}
+          restore-keys: testcache-${{ runner.os }}-
+      # Python first: some rebuild golden files the Lua tests read
+      - name: Python tests
+        run: python tools/run_pytests.py ${{ steps.mode.outputs.flag }}
       - name: Lua tests (LuaJIT via lupa)
         run: |
-          if [ -f tools/run_tests.py ]; then
-            pip install lupa
-            python tools/run_tests.py
-          else
-            echo "No tools/run_tests.py yet; skipping."
-          fi
-      - name: Python tests
+          pip install lupa
+          python tools/run_tests.py ${{ steps.mode.outputs.flag }}
+      - name: Save test records
+        if: success()
+        uses: actions/cache/save@v4
+        with:
+          path: .testcache
+          key: testcache-${{ runner.os }}-${{ github.sha }}
+      - name: In-game suites this change needs (run on Station68, not here)
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
         run: |
-          if [ -d tests/py ]; then
-            python -m unittest discover tests/py
-          else
-            echo "No tests/py yet; skipping."
-          fi
+          python tools/harness/pick.py --why --since "origin/${{ github.base_ref }}" | tee -a "$GITHUB_STEP_SUMMARY"
