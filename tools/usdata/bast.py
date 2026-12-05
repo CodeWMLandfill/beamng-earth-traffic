@@ -169,7 +169,7 @@ def points(stations, hourly):
     return pts, dets
 
 
-def group_profiles(stations, hourly, region='DE'):
+def group_profiles(stations, hourly, region='DEU'):
     acc = {}
     for (zst, d), h in hourly.items():
         acc.setdefault(1 if stations[zst]['cls'] == 'A' else 2, []).append(h)
