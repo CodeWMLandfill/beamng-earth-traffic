@@ -2,7 +2,7 @@
 -- change all of them. Values follow the v1 plan (Traffic mod v1: programming plan, 2026-12-01).
 local M = {}
 
-M.VERSION = '0.9.3-test+reports'
+M.VERSION = '0.9.3-test+lamps'
 M.seed = nil          -- fixed traffic seed (test harness); nil = from the clock
 M.GIT_SHA = nil       -- set by the test harness (tools/harness) to the installed commit
 
@@ -50,10 +50,27 @@ M.v = {
   guard_s = 4.0, guardMiss_m = 2.5, guardNear_m = 7.0, guardRange_m = 260,      -- (guard_s 3 until 0.9.3)
   realSpacing_m = 2.0,            -- a swap-in needs this much clear road ahead and behind (other vehicles, player)
   realSideGap_m = 0.6,            -- ... and this much beside it
+  forcedSideGap_m = 0.3,          -- ... a forced swap this much beside it (the player included)
   forcedSpacing_m = 1.0,          -- ... a forced swap (the player about to touch the car) only this much (0.9.3; 0.5 until the I-5 jam run)
   hiddenDist_m = 30,              -- a swap farther than this counts as hidden
   incumbentBonus_s = 0.3,
-  bubbleKeep_s = 3.0,             -- a soft body this new is not displaced by a bubble car (tiers.lua: in jams they
+  -- priority of a soft body / urgency of a model car (tiers.worldReach, round 2 2026-12-04): the time until the padded
+  -- boxes of the player and the car meet, from both velocities, the player able to steer toward it and to pull away
+  contactPad_m = 0.5,             -- ... pad along (beyond both half lengths); inside = touching: never given up
+  contactPadSide_m = 0.3,         -- ... pad across (beside him in the next lane is not touching)
+  steerMargin_ms = 1.5,           -- ... he can steer toward a car beside him this fast
+  pullAway_ms2 = 3.0,             -- ... and pull away / brake toward one at a standstill this hard
+  mustReach_s = 1.5,              -- a bubble car reached within this may take any soft body's slot (the rest wait for a free one)
+  forceRetry_s = 1.0,             -- a must car reached within this tries again at once after a failed bind / a displacement
+  giveWay_s = 0.5,                -- last resort: a must car with no slot reached within this is hidden (it has no collision)
+  giveWayClear_s = 1.0,           -- ... shown again once the player is this far from reaching it
+  -- ... but one within the forced spacing of him stays hidden (one behind him: while he moves and this long after he stops)
+  giveWayHold_s = 2.0,
+  giveWayHoldAhead_s = 10.0,     -- ... one ahead of him in his lane this long into a stop (it is shown in the end if it cannot be bound)
+  stallForce_s = 30,              -- a stalled soft body against the player is handed back (hidden) after this long
+  stallSeenForce_s = 120,         -- ... and also while he looks at it, after this long
+  gapOverride_s = 2.0,            -- a must car the player reaches within this is swapped in even next to a road-graph gap
+  evictMargin_s = 0.5,            -- a must car takes a soft body's slot only if the player reaches that one this much later
   besideRange_m = 500,            -- off the lanes but this near a carriageway: still traffic round the player (main)
   shoulderClear_m = 0.8,          -- a player on the shoulder: bubble only cars within this side gap (tiers.inBubble)
   auxRun_m = 1600,                -- a wider stretch this short is auxiliary lanes on the right (corridor.anchorLanes)
@@ -62,11 +79,9 @@ M.v = {
   easeView_m = 300,               -- ... nor this close inside the camera's view: traffic drives in instead
   wreckDamage = 4000,             -- a soft body with more damage than this is a wreck (map.objects damage, real.updateBound)
   wreckKeep_m = 300,              -- a wreck stays a soft body until the player is this far away (tiers.update)
-  wreckYield_m = 30,              -- ... but a car the player is about to hit takes its slot when it is farther than this
-  bubbleKeepBelow_ms = 8,         -- (bubbleKeep_s only while the player is slower than this: queues)
   farHold_s = 3.0,                -- ... and only after it has been that far this long (0.9.3: jam churn; 1.5 came back 1-3 s later)
   displacedCool_s = 6.0,          -- (2.0 until 0.9.3: displaced cars came back 2.4 s later in jams; 4.0: back 4.0 s later)
-           -- churned every second); a displaced one waits this long before it may come back
+           -- a displaced one waits this long before it may come back
   minResidency_s = 0.5,
   displaceResidency_s = 3.0,      -- a soft body is displaced by a car that is not in the bubble only after this long (2026-12-04
                                   -- drive: two pickups beside the player traded the slot 5 times in 16 s, a snap each time)

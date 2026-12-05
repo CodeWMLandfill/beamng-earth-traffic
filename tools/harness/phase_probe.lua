@@ -5,14 +5,15 @@
 --            overlapping is a real contact.
 --   launch   puts the player on the other carriageway's lane LANE, facing against its traffic, at SPEED m/s
 --   summary  counts
-local MODE, LANE, SPEED = '%s', %d, %f
+local MODE, LANE, SPEED, PAD = '%s', %d, %f, %f
 local P = function(n) return package.loaded['hwTraffic/' .. n] end
 local fade, micro, tiers, geo, ground, real = P('fade'), P('micro'), P('tiers'), P('geo'), P('ground'), P('real')
 local main = rawget(_G, 'hwTraffic_main')
 if not (fade and micro and main and main.S) then return { err = 'mod not loaded' } end
 local S = main.S
 if MODE == 'install' then
-  local T = { frames = 0, phaseFrames = 0, phaseCars = {}, nPhaseCars = 0, contactCars = {}, nContact = 0, worst = {} }
+  local T = { frames = 0, phaseFrames = 0, phaseCars = {}, nPhaseCars = 0, contactCars = {}, nContact = 0, worst = {},
+    gaveCars = {}, nGave = 0 }
   rawset(_G, '__hwtPhase', T)
   local function sample()
     if not (S.W and S.cor) then return end
@@ -30,11 +31,13 @@ if MODE == 'install' then
     for _, id in ipairs(S.cor.order) do
       local ms = S.W.mic[id]
       for _, car in ipairs(ms and ms.cars or {}) do
-        if car ~= S.player then
+        -- a car that gave way (tiers, last resort) is hidden: counted on its own, not as a phase car
+        if car.gaveWay and not T.gaveCars[car] then T.gaveCars[car] = true; T.nGave = T.nGave + 1 end
+        if car ~= S.player and not car.gaveWay then
           local x, y, _, dx, dy = micro.pose(ms, car, S.W.alpha)
           if x and (x - c.x) ^ 2 + (y - c.y) ^ 2 < 400 then
             local cb = { x = x, y = y, dx = dx, dy = dy, len = car.len or 4.6, width = car.width or 1.9 }
-            if tiers.overlap(pb, cb, -0.2) then
+            if tiers.overlap(pb, cb, PAD) then
               if car.vid then
                 if not T.contactCars[car] then T.contactCars[car] = true; T.nContact = T.nContact + 1 end
               else
@@ -45,7 +48,10 @@ if MODE == 'install' then
                     T.worst[#T.worst + 1] = { id = car.id, tier = car.tier, cw = id, playerCw = S.playerCw,
                       kmh = math.floor(spd * 3.6), carKmh = math.floor((car.v or 0) * 3.6), bubble = car.bubble or false,
                       reach = car.reachT and math.floor(car.reachT * 100) / 100 or nil, promoting = car.promoting or false,
-                      offRoad = S.player.offRoad or false, shoulder = S.player.shoulder or false }
+                      offRoad = S.player.offRoad or false, shoulder = S.player.shoulder or false,
+                      gap = car.gap and math.floor(car.gap * 10) / 10 or nil, retry = car.retryAt and true or nil,
+                      noMatch = car.noMatch, lastFail = car.lastBindFail, nReal = S.T and S.T.nReal,
+                      lane = car.lane, pLane = S.player.lane, guard = car.guardUntil and true or nil }
                   end
                 end
               end
@@ -82,7 +88,7 @@ elseif MODE == 'launch' then
 else
   local T = rawget(_G, '__hwtPhase')
   if not T then return { err = 'not installed' } end
-  return { frames = T.frames, phaseFrames = T.phaseFrames, phaseCars = T.nPhaseCars, contacts = T.nContact,
+  return { frames = T.frames, phaseFrames = T.phaseFrames, phaseCars = T.nPhaseCars, contacts = T.nContact, gaveWay = T.nGave,
     worst = T.worst, err = T.err,
     tiers = S.T and S.T.stats and { bubble = S.T.stats.bubble, bubbleWait = S.T.stats.bubbleWait, guard = S.T.stats.guard,
       misses = S.T.stats.misses, displaced = S.T.stats.demDisplaced, nReal = S.T.nReal } or nil,

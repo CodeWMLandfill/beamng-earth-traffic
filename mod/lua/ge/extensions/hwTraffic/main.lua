@@ -13,6 +13,7 @@ local cars = require('hwTraffic/cars')
 local tiers = require('hwTraffic/tiers')
 local real = require('hwTraffic/real')
 local puppets = require('hwTraffic/puppets')
+local guard = require('hwTraffic/contactguard')
 local nearmodels = require('hwTraffic/nearmodels')
 local nearbuild = require('hwTraffic/nearbuild')
 local fade = require('hwTraffic/fade')
@@ -379,7 +380,7 @@ local function locatePlayer()
     local hint = (id == S.playerCw and S.player and S.player.s - S.player.len / 2) or nil
     local s, lat = geo.project(cw.line, c.x, c.y, hint, 300)
     if s then
-      lat = lat - lanefix.at(cw, s)
+      lat = lanefix.unmap(cw, s, lat)
       local _, _, _, dx, dy = geo.sample(cw.line, s, 0)
       local along = math.abs(mx * dx + my * dy)
       local n = cw.cells.lanes[math.max(1, math.min(cw.cells.n, math.floor(s / cw.cells.len) + 1))]
@@ -429,6 +430,9 @@ local function locatePlayer()
     S.player.s = bestS + S.player.len / 2
     S.player.sPrev = S.player.s
   end
+  -- his size every frame (a vehicle swap on the same carriageway; tiers.insideHim uses the same box as real.blockedAt:
+  -- contrarian on the round 8 code #2)
+  S.player.len, S.player.width = world.vehLength(veh), world.vehWidth(veh)
   local cw = S.cor.cways[best]
   local _, _, _, dx, dy = geo.sample(cw.line, bestS, 0)
   -- road curvature here (rad/m, counter-clockwise +) so following a bend is not read as turning
@@ -591,6 +595,16 @@ local function stepTiers(cam, now)
     ctx.freeSlots = math.min(ctx.freeSlots, math.max(0, ctx.slotCap - nReal))
   end
   tiers.update(T, ctx)
+  -- cars that gave way (tiers: no slot, the player about to drive through them) are hidden at once, in every LOD
+  for _, ms in pairs(S.W.mic) do
+    for _, c in ipairs(ms.cars) do
+      if c.gaveWay and c.gaveWayAt == now then
+        nearmodels.hideCar(c)
+        puppets.hideCar(c)
+        S.puppetSet[c], S.nearSet[c], S.lod1Set[c], S.farSet[c] = nil, nil, nil, nil
+      end
+    end
+  end
   for _, c in ipairs(T.demote) do
     if c.vid then fade.vehicleDone(c.vid); real.unbind(c) end
     tiers.onDemoted(T, c, now)
@@ -622,23 +636,38 @@ real.onBound = function(car, e)
   tiers.onPromoted(S.T, car, world.now())
   -- when it is demoted again, LOD 0 shows the pool car it was, not the look it had before
   car.near = nearmodels.lookOf(e) or car.near
-  -- the soft body fades in while the model car it replaces fades out where it is (fade.lua)
-  fade.vehicleIn(e.vid)
+  -- the soft body fades in while the model car it replaces fades out where it is (fade.lua); one that gave way (its
+  -- model already hidden, him about to reach it) is shown at once: nothing was visible, then a see-through car
+  -- for 0.5 s in front of him (contrarian on the round 11 code #2)
+  if car.gaveWay then
+    car.gaveWay, car.handedBackHidden = nil, nil
+  else
+    fade.vehicleIn(e.vid)
+  end
   puppets.release(car)
   nearmodels.release(car)
   S.puppetSet[car], S.nearSet[car], S.lod1Set[car], S.farSet[car] = nil, nil, nil, nil
   diag.event('tier', { car = car.id, to = 'real', reach = car.reachT, s = car.s })
 end
+-- never while the player touches it or is about to (tiers.handBackOk)
+real.canHandBack = function(car, stalledFor) return tiers.handBackMode(S.T, car, stalledFor) end
 -- a swapped-in car that kept slewing off the road (real.lua swap yaw guard): back to a puppet in its lane
-real.onSwapFailed = function(car, _, why)
+real.onSwapFailed = function(car, _, why, hide)
   if car.vid then fade.vehicleDone(car.vid) end
   real.unbind(car)
   tiers.onDemoted(S.T, car, world.now())
   car.tier = 'puppet'
+  diag.event('tier', { car = car.id, to = 'puppet', why = why or 'swap yaw', s = car.s, hidden = hide or nil })
+  if hide then
+    -- handed back against the player (tiers.handBackMode): hidden until he is clear of it, never drawn inside him
+    car.gaveWay, car.gaveWayAt, car.handedBackHidden = true, world.now(), true
+    S.T.stats.gaveWay = (S.T.stats.gaveWay or 0) + 1
+    diag.event('giveWay', { car = car.id, cw = car.cwId, why = why })
+    return
+  end
   car.fadeSkip = true
   S.puppetSet[car] = true
   S.lod1Set[car] = true           -- near the player: the lookalike (lod1MinDist_m)
-  diag.event('tier', { car = car.id, to = 'puppet', why = why or 'swap yaw', s = car.s })
 end
 -- a car blocked by a real one fails its bind every frame until the way clears (Aidan's log, 2026-12-02: 30 lines a
 -- second for the same car, each a synchronous write to beamng.log): one line per car per 5 s, with the count
@@ -646,6 +675,7 @@ local bindFailT = setmetatable({}, { __mode = 'k' })
 real.onBindFailed = function(car, err)
   local now, b = world.now(), bindFailT[car]
   tiers.onPromoteFailed(S.T, car, err, now)
+  car.lastBindFail = tostring(err)
   if not b then b = { t = -1e9, n = 0 }; bindFailT[car] = b end
   b.n = b.n + 1
   if now - b.t >= 5 then
@@ -662,7 +692,7 @@ local function stepPuppets(cam, dt)
     for _, id in ipairs(S.cor.order) do
       local ms = S.W.mic[id]
       for _, c in ipairs(ms.cars) do
-        if not c.pinned then
+        if not c.pinned and not c.gaveWay then
           local x, y, z = micro.pose(ms, c, S.W.alpha)
           list[#list + 1] = { car = c, cwId = id, x = x, y = y, z = c.zDraw or z }
         end
@@ -725,6 +755,7 @@ local function stepPuppets(cam, dt)
     S.puppetSet, S.nearSet, S.lod1Set, S.farSet = set, near, lod1, far
   end
   local iso = config.t.isolate
+  if capture.running() then guard.clear() else guard.update(dt) end
   puppets.update((iso == 'none' or iso == 'puppets') and S.lod1Set or {}, poseOf, cam, S.night, S.frame, cwOf)
   nearmodels.update((iso == 'none' or iso == 'near') and S.nearSet or {}, poseOf, cam, S.night, S.frame, cwOf)
   nearmodels.updateFar((iso == 'none' or iso == 'puppets') and S.farSet or {}, poseOf, cam, S.night, S.frame, cwOf)

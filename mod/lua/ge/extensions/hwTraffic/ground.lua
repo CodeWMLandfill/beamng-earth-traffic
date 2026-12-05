@@ -303,13 +303,18 @@ local function limit(car, z, now)
 end
 M.limit = limit
 
-function M.carZ(cw, car, x, y, zLine, refresh, now)
+-- sc: the centre's s where the car is drawn this frame (micro.pose: interpolated between model steps). Without it
+-- the model's step position (5 Hz): on a grade the drawn car stood still in height and jumped every 0.2 s (jitter,
+-- owner 2026-12-04; jitter-i405 trace on 0.9.3)
+function M.carZ(cw, car, x, y, zLine, refresh, now, sc)
   now = now or world.now()
-  return limit(car, M.rawCarZ(cw, car, x, y, zLine, refresh), now)
+  return limit(car, M.rawCarZ(cw, car, x, y, zLine, refresh, sc, now), now)
 end
 
-function M.rawCarZ(cw, car, x, y, zLine, refresh)
-  local sc = car.s - (car.len or 4.6) / 2
+M.ZR_RATE = 0.5       -- m/s the drawn correction moves toward the measured one
+
+function M.rawCarZ(cw, car, x, y, zLine, refresh, sc, now)
+  sc = sc or car.s - (car.len or 4.6) / 2
   local zp = cw and M.at(cw, sc)
   if not zp then
     local zn = cw and (M.near(cw, sc) or M.farAt(cw, sc) or M.farGuess(cw, sc))
@@ -320,10 +325,23 @@ function M.rawCarZ(cw, car, x, y, zLine, refresh)
     local g = probe(x, y, zp, 1.2, 1.2)
     if g then
       local c = max(-M.CORR_MAX, min(M.CORR_MAX, g - zp))
-      car.zr = car.zr and (car.zr + (c - car.zr) * M.CORR_BLEND) or c
+      car.zrT = car.zrT and (car.zrT + (c - car.zrT) * M.CORR_BLEND) or c
+      if car.zr == nil then car.zr = car.zrT end
     else
-      car.zr = car.zr or 0
+      car.zrT = car.zrT or car.zr or 0
+      car.zr = car.zr or car.zrT
     end
+  end
+  -- the drawn correction eases toward the measured one at ZR_RATE (contrarian review 2 #10: it moved in one step of
+  -- up to 0.2 m at each refresh, a bob on the near models), by the time since the last ease: the same at any frame
+  -- rate and however often a car is drawn in a frame (contrarian on the round 2 code #5)
+  now = now or world.now()
+  local tgt = car.zrT or car.zr
+  local dt = car.zrEaseT and max(0, min(0.1, now - car.zrEaseT)) or 0
+  car.zrEaseT = now
+  if tgt ~= car.zr and dt > 0 then
+    local dz, step = tgt - car.zr, M.ZR_RATE * dt
+    car.zr = math.abs(dz) <= step and tgt or car.zr + (dz > 0 and step or -step)
   end
   return zp + car.zr
 end

@@ -246,4 +246,66 @@ function S.puppet_budget_and_range()
   config.applyPreset('High')
 end
 
+-- Contrarian review 2 (2026-12-04) #6: the drawn heading came from the lateral rate of the current 5 Hz model step
+-- only: during a lane change it snapped every 0.2 s. Now it blends from the last step's rate to this one's: no step at
+-- the boundary.
+function S.heading_has_no_step_at_a_model_step()
+  local geo = require('hwTraffic/geo')
+  local pts = {}
+  for y = 0, 2000, 50 do pts[#pts + 1] = { 0, y, 0 } end
+  local cw = { id = 'NB', line = geo.polyline(pts), cells = { n = 40, len = 50, lanes = {} }, ramps = {} }
+  for i = 1, 40 do cw.cells.lanes[i] = 3 end
+  local ms = { cw = cw }
+  local d = { s = 504, sPrev = 500, lat = 0.2, latPrev = 0, len = 4.6 }
+  -- the end of this step (alpha 1)
+  local _, _, _, dx1, dy1 = micro.pose(ms, d, 1)
+  -- the next step: the lane change speeds up (0.2 m per 4 m, then 0.6 m per 4 m)
+  micro.advance(d)
+  d.s, d.lat = 508, 0.8
+  local _, _, _, dx0, dy0 = micro.pose(ms, d, 0)
+  local a1, a0 = math.atan2(dy1, dx1), math.atan2(dy0, dx0)
+  T.ok(math.abs(a1 - a0) < 0.005, string.format('heading at the step boundary: %.4f then %.4f rad', a1, a0))
+end
+
+-- Contrarian on the round 2 code #6: kPrev was kept across a stop and a teleport (sPrev = s): moving again the heading
+-- blended from a lateral rate it had long before
+function S.heading_forgets_the_rate_after_a_stop()
+  local geo = require('hwTraffic/geo')
+  local pts = {}
+  for y = 0, 2000, 50 do pts[#pts + 1] = { 0, y, 0 } end
+  local cw = { id = 'NB', line = geo.polyline(pts), cells = { n = 40, len = 50, lanes = {} }, ramps = {} }
+  for i = 1, 40 do cw.cells.lanes[i] = 3 end
+  local ms = { cw = cw }
+  local d = { s = 504, sPrev = 500, lat = 1.0, latPrev = 0, len = 4.6 }   -- swerving hard
+  micro.advance(d)
+  -- it stops (several steps without moving), then drives straight on
+  for _ = 1, 3 do micro.advance(d) end
+  micro.advance(d)
+  d.s = d.sPrev + 4
+  local _, _, _, dx, dy = micro.pose(ms, d, 0)
+  T.ok(math.abs(math.atan2(dx, dy)) < 0.01, 'straight on after the stop, heading ' .. math.atan2(dx, dy))
+end
+
+-- Contrarian on the round 3 code #8: pinned twice in a frame, the second pin overwrote latPrev and kept the old
+-- latDt: the lateral rate read 0
+function S.second_pin_in_a_frame_keeps_the_rate()
+  local geo = require('hwTraffic/geo')
+  local world = require('hwTraffic/world')
+  local pts = {}
+  for y = 0, 2000, 50 do pts[#pts + 1] = { 0, y, 0 } end
+  local cw = { id = 'NB', line = geo.polyline(pts), cells = { n = 40, len = 50, lanes = {} }, ramps = {} }
+  for i = 1, 40 do cw.cells.lanes[i] = 3 end
+  local ms = { cw = cw, cars = {} }
+  local saved, t = world.now, 10
+  world.now = function() return t end
+  local d = { s = 500, sPrev = 500, lat = 0, latPrev = 0, len = 4.6, pinned = true }
+  micro.pin(ms, d, 500, 0, 20, 0)
+  t = t + 1 / 60
+  micro.pin(ms, d, 500.33, 0.05, 20, 0)
+  micro.pin(ms, d, 500.33, 0.05, 20, 0)          -- the same frame again
+  world.now = saved
+  T.near(d.lat - d.latPrev, 0.05, 1e-9, 'the rate of the last frame kept')
+  T.near(d.latDt, 1 / 60, 1e-9, 'over the frame time')
+end
+
 return S

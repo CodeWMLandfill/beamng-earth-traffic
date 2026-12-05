@@ -113,4 +113,118 @@ function S.stale_parked_heading_is_not_a_slew()
   T.eq((real.stats.swapYaw or 0) - n0, 2, 'after 1 s even an unmoved heading is judged')
 end
 
+-- Contrarian on the round 5 code #4: the keep timer (handed back hidden after stallForce_s) was never reset when the
+-- player cleared: a later slew in the same check was hidden after the rest of the old timer
+function S.keep_timer_resets_when_he_is_clear()
+  local _, _, real, ms, veh, e = setup()
+  local by = require('hwTraffic/micro').sortLanes(ms)
+  local world = require('hwTraffic/world')
+  local mode, got = 'keep', {}
+  local cam = world.camera
+  world.camera = function() return { x = 0, y = 5000, z = 1, fx = 0, fy = 1, fz = 0, cosHalfFov = 0.5 } end
+  real.canHandBack = function(_, t) got[#got + 1] = t; return mode end
+  local hid
+  real.onSwapFailed = function(_, _, _, hide) hid = hide end
+  veh.dir = vec3(0, 1, 0)
+  e.check.frames, e.check.t0 = 4, world.now() - 1.2
+  real.updateBound(e, ms, by, false)
+  T.ok(e.check and e.check.keptSince, 'kept: the timer runs')
+  e.check.keptSince = world.now() - 25
+  mode = 'show'
+  e.check.frames, e.check.t0 = 4, world.now() - 1.2
+  real.updateBound(e, ms, by, false)
+  T.ok(e.check and not e.check.keptSince, 'he is clear: the timer is reset')
+  mode = 'keep'
+  veh.dir = vec3(0, 1, 0)
+  e.check.frames, e.check.t0, e.check.h0x = 4, world.now() - 1.2, nil
+  real.updateBound(e, ms, by, false)
+  T.ok(got[#got] < 1, 'a new keep starts from 0: ' .. tostring(got[#got]))
+  T.ok(hid == nil, 'not hidden')
+  real.canHandBack, real.onSwapFailed, world.camera = nil, nil, cam
+  real.stats.swapYaw = nil
+end
+
+-- Contrarian on the round 5 code #3: a stalled soft body he is looking at was handed back hidden (it vanished in front
+-- of him); while seen it is kept
+function S.stalled_car_in_view_is_not_hidden()
+  local real = require('hwTraffic/real')
+  local world = require('hwTraffic/world')
+  local saved = world.camera
+  world.camera = function() return { x = 0, y = 0, z = 1, fx = 1, fy = 0, fz = 0, cosHalfFov = 0.5 } end
+  local car = {}
+  real.canHandBack = function() return 'hide' end
+  T.eq(real.stallMode(car, { x = 6, y = 0, z = 1 }, 60), 'keep', 'in view 6 m ahead: kept')
+  T.eq(real.stallMode(car, { x = -60, y = 0, z = 1 }, 1000), 'hide', 'behind the camera: hidden')
+  -- contrarian on the round 6 code #2: a car against him is nearly always in view: kept for good, the stall again
+  T.eq(real.stallMode(car, { x = 6, y = 0, z = 1 }, 10000), 'hide', 'in view but stalled for good: hidden in the end')
+  real.canHandBack = function() return 'show' end
+  T.eq(real.stallMode(car, { x = 6, y = 0, z = 1 }, 1000), 'show', 'he is clear: handed back as usual')
+  real.canHandBack = nil
+  T.eq(real.stallMode(car, { x = 6, y = 0, z = 1 }, 1000), 'show', 'no hook: handed back')
+  world.camera = saved
+end
+
+-- contrarian on the round 6 code #6: the keep timer was not reset when the car came back to the road heading by itself
+function S.keep_timer_resets_when_the_car_straightens()
+  local _, _, real, ms, veh, e = setup()
+  local by = require('hwTraffic/micro').sortLanes(ms)
+  local world = require('hwTraffic/world')
+  local cam = world.camera
+  world.camera = function() return { x = 0, y = 5000, z = 1, fx = 0, fy = 1, fz = 0, cosHalfFov = 0.5 } end
+  real.canHandBack = function() return 'keep' end
+  veh.dir = vec3(0, 1, 0)
+  e.check.frames, e.check.t0 = 4, world.now() - 1.2
+  real.updateBound(e, ms, by, false)
+  T.ok(e.check and e.check.keptSince, 'kept: the timer runs')
+  veh.dir = vec3(1, 0, 0)
+  e.check.frames, e.check.t0 = 4, world.now() - 1.2
+  real.updateBound(e, ms, by, false)
+  T.ok(not (e.check and e.check.keptSince), 'back on the road heading: timer reset')
+  real.canHandBack, world.camera = nil, cam
+  real.stats.swapYaw = nil
+end
+
+-- contrarian on the round 7 code #4: a car rocking round the limit (pinned against him) reset the timer on every frame
+-- just under it and was kept for good
+function S.keep_timer_holds_while_rocking_round_the_limit()
+  local _, config, real, ms, veh, e = setup()
+  local by = require('hwTraffic/micro').sortLanes(ms)
+  local world = require('hwTraffic/world')
+  local cam = world.camera
+  world.camera = function() return { x = 0, y = 5000, z = 1, fx = 0, fy = 1, fz = 0, cosHalfFov = 0.5 } end
+  real.canHandBack = function() return 'keep' end
+  local lim = math.rad(config.v.swapYawLimit_deg)
+  veh.dir = vec3(math.cos(lim + 0.05), math.sin(lim + 0.05), 0)
+  e.check.frames, e.check.t0 = 4, world.now() - 1.2
+  real.updateBound(e, ms, by, false)
+  T.ok(e.check and e.check.keptSince, 'kept: the timer runs')
+  veh.dir = vec3(math.cos(lim - 0.03), math.sin(lim - 0.03), 0)
+  real.updateBound(e, ms, by, false)
+  T.ok(e.check and e.check.keptSince, 'a frame just under the limit does not reset it')
+  real.canHandBack, world.camera = nil, cam
+  real.stats.swapYaw = nil
+end
+
+-- contrarian on the round 8 code #4: a car that stayed between limit-5 and the limit for a long time carried the old
+-- timer over; under the limit for over 1 s resets it
+function S.keep_timer_resets_after_a_second_under_the_limit()
+  local _, config, real, ms, veh, e = setup()
+  local by = require('hwTraffic/micro').sortLanes(ms)
+  local world = require('hwTraffic/world')
+  local cam = world.camera
+  world.camera = function() return { x = 0, y = 5000, z = 1, fx = 0, fy = 1, fz = 0, cosHalfFov = 0.5 } end
+  real.canHandBack = function() return 'keep' end
+  local lim = math.rad(config.v.swapYawLimit_deg)
+  veh.dir = vec3(math.cos(lim + 0.05), math.sin(lim + 0.05), 0)
+  e.check.frames, e.check.t0 = 4, world.now() - 1.2
+  real.updateBound(e, ms, by, false)
+  T.ok(e.check and e.check.keptSince, 'kept: the timer runs')
+  e.check.overT = world.now() - 2
+  veh.dir = vec3(math.cos(lim - 0.03), math.sin(lim - 0.03), 0)
+  real.updateBound(e, ms, by, false)
+  T.ok(e.check and not e.check.keptSince, 'under the limit for 2 s: reset')
+  real.canHandBack, world.camera = nil, cam
+  real.stats.swapYaw = nil
+end
+
 return S

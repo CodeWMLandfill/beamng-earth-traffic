@@ -416,27 +416,147 @@ end
 -- spacing: clear road ahead and behind (default realSpacing_m). 2026-12-04 drive: 753 binds "blocked by real" in one
 -- evening, the car about to be hit among them: a forced bind (the player about to touch it) needs only
 -- forcedSpacing_m, the stand-in still never lands inside another car
-function M.blockedAt(x, y, dx, dy, len, width, self, spacing)
+-- Pure: would a stand-in set down at (x, y, heading dx, dy, len, width) with `spacing` (nil: the normal one) be too near
+-- the player (centre px, py, heading pdx, pdy, plen, pwidth)? The one rule for real.blockedAt and tiers.insideHim (a model
+-- car whose bind is refused can only give way: contrarian on the round 8 code #1-#3, the two had drifted apart)
+function M.blockedByPlayer(x, y, dx, dy, len, width, spacing, px, py, pdx, pdy, plen, pwidth)
   local v = config.v
+  local forced = spacing ~= nil and spacing < v.realSpacing_m
   spacing = spacing or v.realSpacing_m
-  local function test(veh, l, w, sp)
-    local c = world.vehCentre(veh)
-    local rx, ry = c.x - x, c.y - y
-    if rx * rx + ry * ry > 900 then return false end
-    local along = rx * dx + ry * dy
-    local across = -rx * dy + ry * dx
-    return math.abs(along) < (len + l) / 2 + (sp or spacing) and math.abs(across) < (width + w) / 2 + v.realSideGap_m
+  -- a forced bind (the player about to touch the car) also has less room beside it: a stand-in in the next lane to a
+  -- shoulder driver was refused every frame until he hit the model (contrarian review 2026-12-04)
+  local side = forced and v.forcedSideGap_m or v.realSideGap_m
+  local rx, ry = px - x, py - y
+  if rx * rx + ry * ry > 900 then return false end
+  -- the player keeps the full spacing (a stand-in set down 0.5 m from him crashed, UT run 20261204_003442), except for
+  -- a forced bind: then the car is about to be touched, and a model car must never be (owner 2026-12-04, hard rule)
+  local along = rx * dx + ry * dy
+  local across = -rx * dy + ry * dx
+  if math.abs(along) < (len + plen) / 2 + spacing and math.abs(across) < (width + math.max(2.0, pwidth or 2.0)) / 2 + side then
+    return true
   end
-  local pv = world.playerVehicle()
-  -- the player always keeps the full spacing (a stand-in set down 0.5 m from him crashed, UT run 20261204_003442)
-  if pv and test(pv, world.vehLength(pv), 2.0, v.realSpacing_m) then return 'player' end
+  -- a forced bind beside him: his real oriented box (contrarian review 2 #4: at an angle to the road he reaches
+  -- further to the side and ahead than the road-aligned box above, and a stand-in landed inside him)
+  if forced and pdx then
+    local n = math.sqrt(pdx * pdx + pdy * pdy)
+    if n > 0.3 then
+      local ux, uy = pdx / n, pdy / n
+      local pl, pw = plen / 2, (pwidth or 2.0) / 2
+      local ql, qw = len / 2 + spacing, width / 2 + side          -- the stand-in, padded
+      for _, ax in ipairs({ { dx, dy }, { -dy, dx }, { ux, uy }, { -uy, ux } }) do
+        local ex, ey = ax[1], ax[2]
+        local dist = math.abs(rx * ex + ry * ey)
+        local rp = pl * math.abs(ux * ex + uy * ey) + pw * math.abs(-uy * ex + ux * ey)
+        local rq = ql * math.abs(dx * ex + dy * ey) + qw * math.abs(-dy * ex + dx * ey)
+        if dist > rp + rq then return false end
+      end
+      return true
+    end
+  end
+  return false
+end
+
+-- Where a bind sets the car down: its lane centre at its latest s, on the game's lanes (the pose real.bind uses).
+-- A forced bind (pl: the player's centre x, y, heading dx, dy, len, width) right ahead of or behind him in his lane is
+-- slid away from him along the road, up to FORCED_SLIDE_M, to keep the forced spacing: stopped 0.8-1.0 m behind a model
+-- car in a jam it could never be bound, only hidden (contrarian on the round 11 code #1). The slide clears his real
+-- (turned) box and every bound real car, or it is not made (contrarian on the round 12 code #1, #2: angled 5 degrees he
+-- was still inside the slid spot; a slide into the real car ahead was refused by real.bind while insideHim said
+-- "bindable"). Not for a semi (its real combo's length is known only once a stand-in is picked) or a ramp car.
+-- Returns x, y, dx, dy, lat, ds (the slide along the road, signed; 0 if none).
+M.FORCED_SLIDE_M = 1.0
+function M.bindPose(car, cw, pl)
+  if not (cw and cw.line) then return nil end
+  local sC = car.s - car.len / 2
+  local lat = car.lane == -1 and car.lat or micro.laneLat(cw, math.max(0, car.lane or 0), sC)
+  local x, y, _, dx, dy = geo.sample(cw.line, sC, lanefix.map(cw, sC, lat))
+  if pl and x and car.lane ~= -1 and not car.truck then
+    local v = config.v
+    local w = car.width or 1.9
+    local function blockedHim(bx, by, bdx, bdy)
+      return M.blockedByPlayer(bx, by, bdx, bdy, car.len, w, v.forcedSpacing_m, pl.x, pl.y, pl.dx, pl.dy, pl.len,
+        pl.width)
+    end
+    local rx, ry = pl.x - x, pl.y - y
+    local along, across = rx * dx + ry * dy, -rx * dy + ry * dx
+    local need = (car.len + pl.len) / 2 + v.forcedSpacing_m + 0.05
+    local side = (w + math.max(2.0, pl.width or 2.0)) / 2 + v.forcedSideGap_m
+    -- (his turned box reaches further along than the road-aligned need: up to 0.6 m more is tried, the bisection
+    -- below decides)
+    if math.abs(across) < side and math.abs(along) >= need - M.FORCED_SLIDE_M - 0.6 and blockedHim(x, y, dx, dy) then
+      local dir = along > 0 and -1 or 1
+      local function at(ds)
+        local s2 = sC + dir * ds
+        local x2, y2, _, dx2, dy2 = geo.sample(cw.line, s2, lanefix.map(cw, s2, lat))
+        return x2, y2, dx2, dy2
+      end
+      local x2, y2, dx2, dy2 = at(M.FORCED_SLIDE_M)
+      -- blocking by him only falls as the slide grows: the full slide must clear him, then the least one that does
+      -- (bisection, 1.6 cm), plus 10 cm
+      if x2 and not blockedHim(x2, y2, dx2, dy2) then
+        local lo, hi = 0, M.FORCED_SLIDE_M
+        for _ = 1, 6 do
+          local mid = (lo + hi) / 2
+          local x3, y3, dx3, dy3 = at(mid)
+          if x3 and blockedHim(x3, y3, dx3, dy3) then lo = mid else hi = mid end
+        end
+        -- (+10 cm: room for what is left of the swap offset after the lead, contrarian on the round 13b code #3; 2 cm
+        -- where 10 would meet a real car's spacing, round 14 code #5)
+        for _, margin in ipairs({ 0.10, 0.02 }) do
+          local ds = math.min(M.FORCED_SLIDE_M, hi + margin)
+          x2, y2, dx2, dy2 = at(ds)
+          if x2 and not blockedHim(x2, y2, dx2, dy2)
+            and not M.blockedByReal(x2, y2, dx2, dy2, car.len, w, nil, v.forcedSpacing_m) then
+            return x2, y2, dx2, dy2, lat, dir * ds
+          end
+        end
+      end
+    end
+  end
+  return x, y, dx, dy, lat, 0
+end
+
+-- How far along the road a soft body is set down from its spot (x its speed: the measured swap offset, corrected)
+function M.swapLead(speed, withTrailer)
+  if withTrailer then return 0 end
+  return (config.v.swapLead_s or 0) * (speed or 0)
+end
+
+-- A bound real car (not self) within the spacing of a box at x, y along dx, dy: 'real <vid>', else nil
+function M.blockedByReal(x, y, dx, dy, len, width, self, spacing)
+  local v = config.v
+  local forced = spacing ~= nil and spacing < v.realSpacing_m
+  local side = forced and v.forcedSideGap_m or v.realSideGap_m
+  spacing = spacing or v.realSpacing_m
   for _, o in ipairs(M.pool) do
     if o ~= self and o.state == 'bound' then
       local veh = world.getObj(o.vid)
-      if veh and test(veh, o.len or 4.6, 2.0) then return 'real ' .. o.vid end
+      if veh then
+        local c = world.vehCentre(veh)
+        local rx, ry = c.x - x, c.y - y
+        if rx * rx + ry * ry <= 900 then
+          local along = rx * dx + ry * dy
+          local across = -rx * dy + ry * dx
+          if math.abs(along) < (len + (o.len or 4.6)) / 2 + spacing and math.abs(across) < (width + 2.0) / 2 + side then
+            return 'real ' .. o.vid
+          end
+        end
+      end
     end
   end
   return nil
+end
+
+function M.blockedAt(x, y, dx, dy, len, width, self, spacing)
+  local forced = spacing ~= nil and spacing < config.v.realSpacing_m
+  local pv = world.playerVehicle()
+  if pv then
+    local c = world.vehCentre(pv)
+    local _, _, d = world.vehPose(pv)
+    if M.blockedByPlayer(x, y, dx, dy, len, width, forced and spacing or nil, c.x, c.y, d and d.x, d and d.y,
+      world.vehLength(pv), world.vehWidth(pv)) then return 'player' end
+  end
+  return M.blockedByReal(x, y, dx, dy, len, width, self, spacing)
 end
 
 -- ------------------------------------------------------------------ binding (puppet -> real)
@@ -519,11 +639,18 @@ function M.finishBind(e)
   local t = hptimer and hptimer()
   local x, y, z, dx, dy = e.poseOf(car)
   -- land on the lane centre, heading along the road (a car caught mid lane change landed diagonally between lanes)
+  local ds = 0
   if cw and cw.line then
-    local sC = car.s - car.len / 2
-    local lat = micro.laneLat(cw, math.max(0, car.lane), sC)
-    if car.lane == -1 then lat = car.lat end
-    x, y, z, dx, dy = geo.sample(cw.line, sC, lat + lanefix.at(cw, sC))
+    local lat
+    local pl
+    local pv = car.promoteForced and world.playerVehicle()
+    if pv then
+      local pc = world.vehCentre(pv)
+      local _, _, pd = world.vehPose(pv)
+      pl = { x = pc.x, y = pc.y, dx = pd and pd.x, dy = pd and pd.y, len = world.vehLength(pv), width = world.vehWidth(pv) }
+    end
+    x, y, dx, dy, lat, ds = M.bindPose(car, cw, pl)
+    ds = ds or 0
     car.lat, car.latPrev, car.lcT = lat, lat, nil
   end
   -- road height from the profile, refined by a short ray (never a long ray that can land on an overpass)
@@ -533,12 +660,13 @@ function M.finishBind(e)
   -- into the cars behind)
   local withTrailer = e.trailer and cw and cw.line and car.variant and car.variant.body == 5
   e.solo = e.trailer and not withTrailer or nil
+  local lenBefore = car.len
   if withTrailer then
     car.len = e.len
     local sT = car.s - e.tractorLen / 2
-    x, y, z, dx, dy = geo.sample(cw.line, sT, lat0 + lanefix.at(cw, sT))
+    x, y, z, dx, dy = geo.sample(cw.line, sT, lanefix.map(cw, sT, lat0))
   end
-  local zp = cw and ground.at(cw, car.s - car.len / 2)
+  local zp = cw and ground.at(cw, car.s - car.len / 2 + ds)
   local g = zp and (ground.probe(x, y, zp, 1.5, 1.5) or zp) or world.groundZ(x, y, z + 2) or z
   -- the height the model car was just drawn at (puppets.lua, ground.carZ), so the swap does not jump
   -- (never lower than the road under it: on a grade an older smoothed height put the axles under the road)
@@ -549,6 +677,14 @@ function M.finishBind(e)
   -- clear space: never teleport into another real car or the player
   local blocker = M.blockedAt(x, y, dx, dy, withTrailer and e.tractorLen or car.len, car.width or 1.9, e,
     car.promoteForced and config.v.forcedSpacing_m or nil)
+  -- a semi: its trailer's box too (contrarian review 2 #11: a real combo longer than the model landed on a player
+  -- right behind it)
+  if not blocker and withTrailer and e.trailer.len then
+    local sR = car.s - e.len + e.trailer.len / 2
+    local tx, ty, _, tdx, tdy = geo.sample(cw.line, sR, lanefix.map(cw, sR, lat0))
+    blocker = M.blockedAt(tx, ty, tdx, tdy, e.trailer.len, car.width or 2.5, e,
+      car.promoteForced and config.v.forcedSpacing_m or nil)
+  end
   if blocker then
     M.stats.blocked = M.stats.blocked + 1
     -- the stand-in has not moved yet (a standby car is still held out of sight, a parked one was woken where it
@@ -558,6 +694,8 @@ function M.finishBind(e)
     local heldAt = e.heldAt
     e.state, e.since = 'standby', now()
     if not heldAt or now() - heldAt > 2 then e.heldAt = nil; hold(e) end
+    -- (the model keeps its own length: insideHim measures it, contrarian on the round 13 plan #2)
+    car.len = lenBefore
     if M.onBindFailed then M.onBindFailed(car, 'blocked by ' .. blocker) end
     return false, 'blocked'
   end
@@ -571,8 +709,10 @@ function M.finishBind(e)
   -- (not a semi with its trailer: the hitch is measured from the tractor's refnode)
   if not withTrailer then x, y = M.refCentre(e, veh, x, y, dx, dy) end
   -- lead (config.v.swapLead_s): measured in game, the body showed up ahead of the model car by its speed x ~0.15 s
-  local lead = (config.v.swapLead_s or 0) * (speed or 0)
-  if lead ~= 0 and not withTrailer then
+  -- (kept after a forced slide: it is a correction, without it the body lands ahead of the checked spot, contrarian on
+  -- the round 13 code #1)
+  local lead = M.swapLead(speed, withTrailer)
+  if lead ~= 0 then
     local n = math.sqrt(dx * dx + dy * dy)
     if n > 1e-6 then x, y = x + dx / n * lead, y + dy / n * lead end
   end
@@ -586,7 +726,7 @@ function M.finishBind(e)
       local fw, kp = e.fifth, e.trailer.kingpin
       if fw and kp then sR = car.s - e.tractorLen / 2 + fw.along - kp.along
       else M.askCouplers(e, veh, tr) end
-      local rx, ry, rz, rdx, rdy = geo.sample(cw.line, sR, lat0 + lanefix.at(cw, sR))
+      local rx, ry, rz, rdx, rdy = geo.sample(cw.line, sR, lanefix.map(cw, sR, lat0))
       local zrp = ground.at(cw, sR)
       local zr = zrp and (ground.probe(rx, ry, zrp, 1.5, 1.5) or zrp) or world.groundZ(rx, ry, rz + 2) or rz
       local clr = M.clearOf(e.trailer, tr)
@@ -837,6 +977,24 @@ end
 
 -- per frame for bound cars: pin the model car to the vehicle, steer speed, refresh the route
 -- ms = micro state of the car's carriageway
+-- a point the player's camera sees (within RESCUE_SEEN_M, in front of it or within 8 m)
+function M.inView(c)
+  local cam = world.camera()
+  local ex, ey, ez = c.x - cam.x, c.y - cam.y, c.z - cam.z
+  local d = math.sqrt(ex * ex + ey * ey + ez * ez)
+  return d < M.RESCUE_SEEN_M and (cam.fx == nil or d < 8 or
+    (ex * cam.fx + ey * cam.fy + ez * (cam.fz or 0)) / d > (cam.cosHalfFov or 0.5) - 0.15)
+end
+
+-- a stalled soft body (vehicle centre c): 'show' (hand back), 'keep', or 'hide' (hand back hidden); never hidden while
+-- he sees it, it would vanish in front of him (contrarian on the round 5 code #3)
+function M.stallMode(car, c, stalledFor)
+  local mode = M.canHandBack and M.canHandBack(car, stalledFor) or 'show'
+  -- (in view only up to stallSeenForce_s: a car against him is nearly always in view, contrarian on the round 6 code #2)
+  if mode == 'hide' and M.inView(c) and stalledFor <= config.v.stallSeenForce_s then return 'keep' end
+  return mode
+end
+
 function M.updateBound(e, ms, by, steerNow)
   local car = e.car
   local veh = world.getObj(e.vid)
@@ -881,13 +1039,13 @@ function M.updateBound(e, ms, by, steerNow)
       if pv then near('player', pv) end
       local s0, lat0 = geo.project(cw.line, c.x, c.y, car.s - car.len / 2, 120)
       diag.event('wreck', { vid = e.vid, damage = dmg, x = c.x, y = c.y, v = car.v, hit = hit, hitD = hd, hitDv = hv,
-        lane = car.lane, lcT = car.lcT, lat = lat0 and (lat0 - lanefix.at(cw, s0)), laneLat = s0 and car.lane and
+        lane = car.lane, lcT = car.lcT, lat = lat0 and (lanefix.unmap(cw, s0, lat0)), laneLat = s0 and car.lane and
         micro.laneLat(cw, math.max(0, car.lane), s0), s = s0, sinceBind = now() - (e.since or 0) })
     end
   end
   local s, lat = geo.project(cw.line, c.x, c.y, car.s - car.len / 2, 120)
   if not s then return true end
-  lat = lat - lanefix.at(cw, s)
+  lat = lanefix.unmap(cw, s, lat)
   local _, _, _, dx, dy = geo.sample(cw.line, s, 0)
   local vAlong = vel.x * dx + vel.y * dy
   micro.pin(ms, car, s + car.len / 2, lat, vAlong, 0)
@@ -957,16 +1115,33 @@ function M.updateBound(e, ms, by, steerNow)
     local settled = ck.frames > 3 and now() - ck.t0 > 0.15 and (turned or now() - ck.t0 > 1.0)
     local seen = false
     if roadErr > config.v.swapYawLimit_deg and settled then
-      local cam = world.camera()
-      local ex, ey, ez = c.x - cam.x, c.y - cam.y, c.z - cam.z
-      local d = math.sqrt(ex * ex + ey * ey + ez * ez)
-      seen = d < M.RESCUE_SEEN_M and (cam.fx == nil or d < 8 or
-        (ex * cam.fx + ey * cam.fy + ez * (cam.fz or 0)) / d > (cam.cosHalfFov or 0.5) - 0.15)
+      seen = M.inView(c)
       if seen and (not ck.seenT or now() - ck.seenT > 1) then
         ck.seenT = now()
         M.stats.rescueSkipped = (M.stats.rescueSkipped or 0) + 1
         e.routeKey = nil
         M.route(e, cw, true)
+      end
+    end
+    -- never handed back nor teleported while the player touches it or is about to (contrarian on the round 3 code
+    -- #1: the rescue teleport ran instead, again and again): judged again a moment later
+    -- (kept like that for at most stallForce_s, then handed back hidden: contrarian on the round 4 code #7)
+    -- (5 deg under the limit: a car rocking round it, pinned against him, reset it every frame and was kept for good:
+    -- contrarian on the round 7 code #4)
+    -- (or under the limit for over 1 s: contrarian on the round 8 code #4)
+    if roadErr > config.v.swapYawLimit_deg then ck.overT = now() end
+    if roadErr <= config.v.swapYawLimit_deg - 5 or ck.overT and now() - ck.overT > 1 then ck.keptSince = nil end
+    if roadErr > config.v.swapYawLimit_deg and settled and not seen and M.canHandBack then
+      ck.keptSince = ck.keptSince or now()
+      local mode = M.canHandBack(car, now() - ck.keptSince)
+      if mode ~= 'keep' then ck.keptSince = nil end
+      if mode == 'keep' then
+        ck.t0 = now()
+        return false
+      elseif mode == 'hide' then
+        e.check = nil
+        if M.onSwapFailed then M.onSwapFailed(car, e, 'swap yaw', true) end
+        return true
       end
     end
     if roadErr > config.v.swapYawLimit_deg and settled and not seen then
@@ -982,14 +1157,14 @@ function M.updateBound(e, ms, by, steerNow)
         return true
       end
       local laneLat = micro.laneLat(cw, math.max(0, car.lane or 0), s)
-      local x, y, _, tdx, tdy = geo.sample(cw.line, s, laneLat + lanefix.at(cw, s))
+      local x, y, _, tdx, tdy = geo.sample(cw.line, s, lanefix.map(cw, s, laneLat))
       local zp = ground.at(cw, s)
       local g = zp and (ground.probe(x, y, zp, 1.5, 1.5) or zp) or c.z
       local okT = pcall(M.teleVel, veh, vec3(x, y, g), vec3(tdx, tdy, 0):normalized(), car.v, M.clearOf(e, veh))
       if okT then
         M.prime(veh, car.v)
         ck.dx, ck.dy, ck.t0, ck.settled, ck.frames = tdx, tdy, now(), nil, 0
-        ck.h0x, ck.h0y = nil, nil
+        ck.h0x, ck.h0y, ck.keptSince = nil, nil, nil
         e.routeKey = nil
         M.route(e, cw, true)
       end
@@ -1064,13 +1239,15 @@ function M.updateBound(e, ms, by, steerNow)
         e.stallReplanned = true
         e.routeKey = nil
         M.route(e, cw, true)
-      elseif t - e.stallSince > M.STALL_GIVEUP_S and M.onSwapFailed then
+      elseif t - e.stallSince > M.STALL_GIVEUP_S and M.onSwapFailed
+        and M.stallMode(car, c, t - e.stallSince) ~= 'keep' then
+        local hide = M.stallMode(car, c, t - e.stallSince) == 'hide'
         M.stats.stalls = (M.stats.stalls or 0) + 1
         diag.log('W', 'real', 'car %d stood %.0f s with %.1f m/s asked: handed back to the model', e.vid,
           t - e.stallSince, target)
         diag.event('stall', { vid = e.vid, car = car.id, s = s, lane = car.lane, ask = target, dur = t - e.stallSince })
         e.stallSince, e.stallReplanned = nil, nil
-        M.onSwapFailed(car, e, 'stalled')
+        M.onSwapFailed(car, e, 'stalled', hide)
         return true
       end
     else
@@ -1106,6 +1283,7 @@ function M.footprintLanes(cw, x, y, hx, hy, len, width, hint)
     local py = y + hy * len / 2 * k[1] + sy * width / 2 * k[2]
     local s, lat = geo.project(cw.line, px, py, hint, 120)
     if not s then return nil end
+    lat = lanefix.unmap(cw, s, lat)                 -- the drawn (game) lanes into ours
     local ns = micro.lanesSmooth(cw, s)
     local u = (ns - 1) / 2 - lat / w
     s0, s1 = math.min(s0 or s, s), math.max(s1 or s, s)

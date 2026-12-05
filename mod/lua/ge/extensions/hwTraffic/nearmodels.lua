@@ -26,6 +26,7 @@ local diag = require('hwTraffic/diag')
 local puppets = require('hwTraffic/puppets')
 local nearbuild = require('hwTraffic/nearbuild')
 local fade = require('hwTraffic/fade')
+local guard = require('hwTraffic/contactguard')
 local world = require('hwTraffic/world')
 
 local M = {}
@@ -235,7 +236,7 @@ function M.updateBeams(cam, night, poseOf)
   local n = 0
   if night and cam and not beamsBroken then
     for car, it in pairs(M.byCar) do
-      if it.x then
+      if it.x and not it.hidden then      -- (not on a model the contact guard hid: a beam with no car)
         local d = math.sqrt((it.x - cam.x) ^ 2 + (it.y - cam.y) ^ 2)
         if d < M.BEAM_RANGE_M then n = n + 1; cand[n] = car; car.beamD = d end
       end
@@ -251,6 +252,13 @@ function M.updateBeams(cam, night, poseOf)
     if o and it then
       local half = (car.len or 4.5) / 2
       local px, py, pz = it.x + it.dx * (half + 0.1), it.y + it.dy * (half + 0.1), it.z + 0.75
+      -- on the mesh: between its head lamps (M.lampAt, the transform the mesh has)
+      local f = it.lay and it.ox and M.shownAlpha(it) >= 0.5 and it.lay.front
+      if f then
+        local ax, ay, az = M.lampAt(it, f[1])
+        local bx, by, bz = M.lampAt(it, f[2])
+        px, py, pz = (ax + bx) / 2 + it.dx * 0.1, (ay + by) / 2 + it.dy * 0.1, (az + bz) / 2
+      end
       pcall(function()
         local dir = vec3(it.dx, it.dy, -0.08):normalized()
         local q = quatFromDir(dir, vec3(0, 0, 1))
@@ -299,7 +307,7 @@ function M.updateBlinkers(cam)
   local lit = (world.now() % puppets.BLINK_S) < puppets.BLINK_S / 2
   if cam and lit and not blinksBroken then
     for car, it in pairs(M.byCar) do
-      if car.lcT and it.x then
+      if car.lcT and it.x and not it.hidden then
         local d = math.sqrt((it.x - cam.x) ^ 2 + (it.y - cam.y) ^ 2)
         if d < M.BLINK_RANGE_M then n = n + 1; blinkCand[n] = car; car.blinkD = d end
       end
@@ -315,9 +323,12 @@ function M.updateBlinkers(cam)
     if o and it then
       local back, side = (car.len or 4.5) / 2 + 0.1, ((car.width or 1.9) / 2) * (car.lcDir or 1)
       local rx, ry = it.dy, -it.dx
-      local px, py = it.x - it.dx * back + rx * side, it.y - it.dy * back + ry * side
+      local px, py, pz = it.x - it.dx * back + rx * side, it.y - it.dy * back + ry * side, it.z + 0.9
+      -- on the mesh: its rear lamp on that side (M.lampAt)
+      local r = it.lay and it.ox and M.shownAlpha(it) >= 0.5 and it.lay.rear
+      if r then px, py, pz = M.lampAt(it, r[(car.lcDir or 1) > 0 and 2 or 1], 1.1) end
       pcall(function()
-        o:setPosition(vec3(px, py, it.z + 0.9))
+        o:setPosition(vec3(px, py, pz))
         o:setField('isEnabled', 0, 'true')
       end)
     end
@@ -455,6 +466,7 @@ local function hideNow(it)
   if o and it.faded then fade.apply(o, it, 1) end
   fade.unshown(it.car, it)
   it.hidden, it.car, it.x, it.a, it.fadeDir, it.ghost = true, nil, nil, nil, nil, nil
+  it.ox = nil
 end
 
 -- A car's object leaves it: fades out where the car is (a ghost) and is free again once invisible.
@@ -465,6 +477,15 @@ local function letGo(L, car, it)
   fade.start(it, -1)
   it.ghost = true
   L.ghosts[it] = car
+end
+
+-- A car that gives way (tiers, last resort: the player is about to drive through it): hidden at once, no ghost
+function M.hideCar(car)
+  for _, L in ipairs(M.levels) do
+    local it = L.byCar[car]
+    if it then L.byCar[car] = nil; hideNow(it) end
+    for g, gc in pairs(L.ghosts) do if gc == car then L.ghosts[g] = nil; hideNow(g) end end
+  end
 end
 
 function M.release(car)
@@ -504,17 +525,39 @@ end
 
 -- Pose one object for a car (or a ghost): returns true when drawn.
 local function drawOne(it, car, box, poseOf, cam, flip, frameT, cwOf, dt, v)
-  local x, y, z, dx, dy = poseOf(car)
+  local x, y, z, dx, dy, sC = poseOf(car)
+  local frozen = not x
   if not x then
     if not it.x then return false end
     x, y, z, dx, dy = it.x, it.y, it.z, it.dx, it.dy      -- a ghost whose car is gone: fades where it was
   else
     local refresh = frameT and (car.id + frameT) % 20 == 0
-    z = ground.carZ(cwOf and cwOf(car), car, x, y, z, refresh)
+    z = ground.carZ(cwOf and cwOf(car), car, x, y, z, refresh, nil, sC)
   end
   local o = scenetree.findObjectById(it.id)
   if not o then return false end
   it.box = box
+  -- the last line (contactguard.lua): the mesh's own box (its width, its length as scaled below) is never drawn where
+  -- the player is or is about to be this frame; hidden for the frame, drawn again once clear
+  local syG = math.max(0.85, math.min(1.15, (car.len or box.len) / box.len))
+  -- the car's drawn velocity (lane changes too); a ghost frozen where its car was stands still
+  local cvx, cvy = 0, 0
+  if not frozen then
+    if it.x and dt and dt > 1e-3 and not it.hidden then cvx, cvy = (x - it.x) / dt, (y - it.y) / dt
+    else cvx, cvy = dx * (car.v or 0), dy * (car.v or 0) end
+    if cvx * cvx + cvy * cvy > 90 * 90 then cvx, cvy = dx * (car.v or 0), dy * (car.v or 0) end
+  end
+  if guard.hits(x, y, z, dx, dy, box.len * syG, box.width or car.width or 1.9, cvx, cvy) then
+    -- a ghost (fading out) he meets is gone for good: it would come back half see-through on top of its soft body
+    if it.ghost then
+      if not it.hidden then o:setHidden(true); it.hidden = true end
+      it.a = 0
+    end
+    if not it.hidden then o:setHidden(true); it.hidden = true end
+    guard.stats.hidden = guard.stats.hidden + 1
+    car.guardedAt = world.now()
+    return false
+  end
   local a = fade.step(it, dt)
   local fading = it.fadeDir ~= nil or a < 1 or it.faded or fade.hold ~= nil or (it.ia or 1) < 1
   if it.hidden then o:setHidden(false); it.hidden = false end
@@ -531,6 +574,8 @@ local function drawOne(it, car, box, poseOf, cam, flip, frameT, cwOf, dt, v)
     local q = quatFromDir(vec3(fx, fy, 0), vec3(0, 0, 1))
     o:setPosRot(ox, oy, oz, q.x, q.y, q.z, q.w)
     it.x, it.y, it.z, it.dx, it.dy = x, y, z, dx, dy
+    -- the transform the engine has for the mesh now: the lamps are put on the mesh through it (M.lampAt)
+    it.ox, it.oy, it.oz, it.fx, it.fy, it.lsy = ox, oy, oz, fx, fy, sy
     if fading then fade.apply(o, it, a, ox, oy, oz, cam) end
     local ia = fade.instanceAlpha(a)
     if it.color ~= car.color or it.ia ~= ia then
@@ -544,6 +589,122 @@ local function drawOne(it, car, box, poseOf, cam, flip, frameT, cwOf, dt, v)
   end
   if not it.ghost then car.zDraw = z; fade.shown(car, it) end
   return true, x, y, z, dx, dy
+end
+
+-- ------------------------------------------------------------------ lamps on the model (0.9.5)
+-- Aidan 2026-12-05 ("Can you fix these brake light issues"): on an SUV model the brake dots sat on its side and
+-- floated in the air behind it. The lamps were placed from the car's centre with the model's unstretched length, but
+-- the mesh is stretched to the car's length (sy, 0.85-1.15) and only moved when the move shows on screen: an SUV
+-- model 5.4 m long drawn 4.75 m long left its lamps 0.4 m behind its rear. Now each lamp is a point in the model's own
+-- frame (the model's lamp positions from its vehicle data, nearbuild.lamps, when they look right; else the rear and
+-- front corners of its measured box at the lookalike's lamp heights scaled to the model) put through the very
+-- transform the mesh got (drawOne: it.ox ... it.lsy). No lamps on a model that is hidden or less than half there.
+M.LAMP_SIDE = 0.38     -- box fallback: lamp centres this share of the width out from the centre line
+M.LAMP_OUT = -0.05     -- box fallback: just inside the rear / front face (the sphere, 0.09 m, pokes out): a body
+                       -- whose bumper or spare wheel sticks out past its lamps then hides it rather than floating
+
+-- Are vehicle-data lamps (model frame) plausible for this box? Brake lamps in the rear quarter, head lamps in the front
+-- quarter, inside the box (+-0.3 m), at least one on each side of the centre line.
+local function lampsFit(pts, box, rear)
+  if type(pts) ~= 'table' or #pts < 2 then return false end
+  local cx, cy, hl = box.cx or 0, box.cy or 0, box.len / 2
+  local left, right = false, false
+  for _, p in ipairs(pts) do
+    local x, y, z = p[1], p[2], p[3]
+    if not (x and y and z) then return false end
+    if math.abs(x - cx) > box.width / 2 + 0.3 or math.abs(y - cy) > hl + 0.3 then return false end
+    if z < (box.minZ or 0) - 0.1 or z > (box.minZ or 0) + box.height + 0.1 then return false end
+    if rear and y < cy + hl / 2 then return false end
+    if not rear and y > cy - hl / 2 then return false end
+    if x - cx >= M.LAMP_CENTRE then left = true elseif cx - x >= M.LAMP_CENTRE then right = true end
+  end
+  return left and right
+end
+
+-- the outermost lamp on each side (model frame): { left, right }, each { x, y, z }; a lamp on the centre line (the
+-- third brake light, a number-plate lamp) is neither
+M.LAMP_CENTRE = 0.2
+local function pairOf(pts, cx, rear)
+  local l, r
+  for _, p in ipairs(pts) do
+    if math.abs(p[1] - cx) < M.LAMP_CENTRE then -- luacheck: ignore 542
+    elseif p[1] > cx then
+      if not l or (rear and p[2] > l[2]) or (not rear and p[2] < l[2]) then l = p end
+    elseif not r or (rear and p[2] > r[2]) or (not rear and p[2] < r[2]) then r = p end
+  end
+  return { l, r }
+end
+
+-- Lamp layout of a model in its own frame (faces -Y, +X its left, Z up): { rear = { L, R }, front = { L, R } }. Pure.
+function M.lampLayout(box, lamps, vr)
+  vr = vr or {}
+  local cx, cy, z0 = box.cx or 0, box.cy or 0, box.minZ or 0
+  local hk = (box.height and vr.height and vr.height > 0) and box.height / vr.height or 1
+  local side = box.width * M.LAMP_SIDE
+  local yR, yF = cy + box.len / 2 + M.LAMP_OUT, cy - box.len / 2 - M.LAMP_OUT
+  local zT, zH = z0 + (vr.tailZ or 0.9) * hk + 0.06, z0 + (vr.headZ or 0.8) * hk + 0.06
+  local lay = { rear = { { cx + side, yR, zT }, { cx - side, yR, zT } }, front = { { cx + side, yF, zH }, { cx - side, yF, zH } } }
+  if lamps then
+    if lampsFit(lamps.brake, box, true) then lay.rear = pairOf(lamps.brake, cx, true); lay.ownRear = true end
+    if lampsFit(lamps.head, box, false) then lay.front = pairOf(lamps.head, cx, false); lay.ownFront = true end
+  end
+  return lay
+end
+
+-- A model-frame point through the object's transform: world x, y, z (nil before the object was placed).
+function M.lampAt(it, p, sideK)
+  if not it.ox then return nil end
+  local xm = p[1] * (sideK or 1)
+  local ym = p[2] * (it.lsy or 1)
+  return it.ox + xm * it.fy + ym * it.fx, it.oy - xm * it.fx + ym * it.fy, it.oz + p[3]
+end
+
+-- How much of the model shows: statics that do not fade are drawn whole at once (fade.lua)
+local function shownAlpha(it)
+  if it.hidden then return 0 end
+  if fade.staticMode() == 'off' then return 1 end
+  return fade.hold or it.a or 1
+end
+M.shownAlpha = shownAlpha
+
+-- the layout for an object, kept while its shape, box and look stay
+local function layoutOf(it, box, look, car)
+  local lamps = look and nearbuild.lamps[look.config] or nil
+  local vr = car.variant
+  if it.lay and it.layBox == box and it.layLamps == lamps and it.layVr == vr then return it.lay end
+  it.lay, it.layBox, it.layLamps, it.layVr = M.lampLayout(box, lamps, vr), box, lamps, vr
+  return it.lay
+end
+M.layoutOf = layoutOf
+
+local LAMP_BRAKE, LAMP_TAIL, LAMP_AMBER, LAMP_HEAD = { 1, 0.05, 0.02, 1 }, { 0.6, 0.02, 0.02, 0.9 }, { 1, 0.55, 0.0, 1 },
+  { 1, 0.95, 0.8, 1 }
+
+-- Brake lamps (decelerating > 1 m/s2), indicators while changing lane, head and tail lamps at night, all on the mesh.
+function M.drawLamps(car, it, box, look, night)
+  if not it.ox or shownAlpha(it) < 0.5 then return end
+  local lay = layoutOf(it, box, look, car)
+  local braking = (car.acc or 0) < -1.0
+  if braking or night then
+    local c = braking and LAMP_BRAKE or LAMP_TAIL
+    for i = 1, 2 do
+      local x, y, z = M.lampAt(it, lay.rear[i])
+      world.drawSphere(x, y, z, 0.09, c)
+    end
+  end
+  if car.lcT and (world.now() % puppets.BLINK_S) < puppets.BLINK_S / 2 then
+    local i = (car.lcDir or 1) > 0 and 2 or 1          -- lcDir 1 = to the right (the model's -X side)
+    local x, y, z = M.lampAt(it, lay.rear[i], 1.1)
+    world.drawSphere(x, y, z, 0.08, LAMP_AMBER)
+    x, y, z = M.lampAt(it, lay.front[i], 1.1)
+    world.drawSphere(x, y, z, 0.08, LAMP_AMBER)
+  end
+  if night then
+    for i = 1, 2 do
+      local x, y, z = M.lampAt(it, lay.front[i])
+      world.drawSphere(x, y, z, 0.1, LAMP_HEAD)
+    end
+  end
 end
 
 -- set = { [car] = true } from tiers.updateNear (level 0) or main's LOD 1 split (level 1); poseOf(car) -> x, y, z,
@@ -600,18 +761,10 @@ local function updateLevel(L, set, poseOf, cam, night, frameT, cwOf)
     if it and sh and not sh.ok then letGo(L, car, it); it = nil end
     box = box or (sh and sh.ok and sh)
     if it and box then
-      local ok, x, y, z, dx, dy = drawOne(it, car, box, poseOf, cam, flip, frameT, cwOf, dt, v)
+      local ok = drawOne(it, car, box, poseOf, cam, flip, frameT, cwOf, dt, v)
       if ok then
         shown = shown + 1
-        if config.t.puppetLights then
-          -- owner 2026-12-04: "fake lights not on the right spots of the LOD models". The lamps went at the model
-          -- car's length and our lookalike's lamp heights; the mesh drawn is the game's model, measured (box): its
-          -- own length, width, and the lamp heights scaled to its height
-          local vr = car.variant or {}
-          local hk = (box.height and vr.height and vr.height > 0) and box.height / vr.height or 1
-          puppets.drawLights(car, x, y, z, dx, dy, box.len or car.len, box.width or car.width, (vr.tailZ or 0.9) * hk,
-            (vr.headZ or 0.8) * hk, night, frameT)
-        end
+        if config.t.puppetLights then M.drawLamps(car, it, box, look, night) end
       end
     end
     car.fadeSkip = nil

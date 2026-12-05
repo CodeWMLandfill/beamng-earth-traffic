@@ -77,6 +77,15 @@ function M.vehLength(veh)
   return 4.6
 end
 
+function M.vehWidth(veh)
+  local ok, w = pcall(function()
+    local h = veh:getSpawnWorldOOBB():getHalfExtents()
+    return 2 * math.min(h.x, h.y)
+  end)
+  if ok and w and w > 0.8 and w < 4 then return w end
+  return 2.0
+end
+
 -- ------------------------------------------------------------------ camera
 -- returns {x,y,z,fx,fy,fz,cosHalfFov}
 local camT = { x = 0, y = 0, z = 0, fx = 0, fy = 1, fz = 0, cosHalfFov = 0.5 }

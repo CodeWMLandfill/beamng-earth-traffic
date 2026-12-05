@@ -398,4 +398,96 @@ function S.far_cars_follow_the_terrain_not_the_flat_line()
   if not savedVec then vec3 = nil end
 end
 
+-- Jitter (owner 2026-12-04: "LOD models jitter frame to frame"). In-game trace (jitter-i405 on 0.9.3): the drawn
+-- height of a LOD car was looked up at the model's step position (5 Hz), so on a grade it stood still for 0.2 s
+-- and then jumped 5 cm over 3 frames, every step. The height must follow the drawn (interpolated) position.
+function S.drawn_height_follows_the_interpolated_position()
+  local saved = rawget(_G, 'be')
+  local savedVec = rawget(_G, 'vec3')
+  be = { getSurfaceHeightBelow = function(_, p) return surfaceBelow(p) end }
+  if not savedVec then vec3 = function(x, y, z) return { x = x, y = y, z = z } end end
+  local pts = {}
+  for y = 0, 2000, 50 do pts[#pts + 1] = { 0, y, roadZ(y) } end
+  local cw = { id = 'NB', line = geo.polyline(pts) }
+  ground.reset()
+  local i0 = ground.seed(cw, 300, roadZ(300), 0)
+  for _ = 1, 20 do ground.update(cw, i0, 400, 400, 0, 1000) end
+  -- a car between two model steps: sPrev 300, s 304 (20 m/s at 5 Hz), drawn at alpha 0.1 .. 0.9
+  local car = { id = 7, s = 304 + 2.3, sPrev = 300 + 2.3, len = 4.6, v = 20 }
+  local last
+  for k = 1, 9 do
+    local a = k / 10
+    local sC = car.sPrev + (car.s - car.sPrev) * a - car.len / 2
+    local z = ground.carZ(cw, car, 0, sC, roadZ(sC), false, k * 0.017, sC)
+    if last then
+      T.near(z - last, 0.04 * 0.4, 0.004, 'height moves with the drawn car every frame (step ' .. k .. ')')
+    end
+    last = z
+  end
+  be = saved
+  if not savedVec then vec3 = nil end
+end
+
+-- Contrarian review 2 (2026-12-04) #10: the height correction under a car (zr, a short ray every 20 frames) moved in
+-- one step at each refresh (up to 0.21 m), a bob on the near models. It eases toward the measurement every frame now.
+function S.height_correction_eases_every_frame()
+  local saved = rawget(_G, 'be')
+  local savedVec = rawget(_G, 'vec3')
+  local bump = 0
+  be = { getSurfaceHeightBelow = function(_, p) return surfaceBelow(p) + bump end }
+  if not savedVec then vec3 = function(x, y, z) return { x = x, y = y, z = z } end end
+  local pts = {}
+  for y = 0, 2000, 50 do pts[#pts + 1] = { 0, y, roadZ(y) } end
+  local cw = { id = 'NB', line = geo.polyline(pts) }
+  ground.reset()
+  local i0 = ground.seed(cw, 300, roadZ(300), 0)
+  for _ = 1, 20 do ground.update(cw, i0, 400, 400, 0, 1000) end
+  local car = { id = 8, s = 302.3, sPrev = 302.3, len = 4.6, v = 0 }
+  ground.rawCarZ(cw, car, 0, 300, roadZ(300), true, 300, 0)
+  bump = 0.35                                  -- the surface under the car reads 0.35 m higher (a deck seam, a kerb)
+  local last, worst = ground.rawCarZ(cw, car, 0, 300, roadZ(300), false, 300, 0), 0
+  local z
+  for f = 1, 120 do
+    z = ground.rawCarZ(cw, car, 0, 300, roadZ(300), f % 20 == 0, 300, f / 60)
+    worst = math.max(worst, math.abs(z - last))
+    last = z
+  end
+  T.ok(worst <= 0.011, string.format('at most 1 cm per frame, saw %.3f m', worst))
+  T.ok(z - roadZ(300) > 0.15, 'and it follows the measurement')
+  be = saved
+  if not savedVec then vec3 = nil end
+end
+
+-- Contrarian on the round 2 code #5: the easing was per call: faster at a higher frame rate, twice as fast for a car
+-- drawn twice in a frame. Per second now, once per frame.
+function S.height_correction_eases_per_second()
+  local saved = rawget(_G, 'be')
+  local savedVec = rawget(_G, 'vec3')
+  local bump = 0
+  be = { getSurfaceHeightBelow = function(_, p) return surfaceBelow(p) + bump end }
+  if not savedVec then vec3 = function(x, y, z) return { x = x, y = y, z = z } end end
+  local pts = {}
+  for y = 0, 2000, 50 do pts[#pts + 1] = { 0, y, roadZ(y) } end
+  local cw = { id = 'NB', line = geo.polyline(pts) }
+  ground.reset()
+  local i0 = ground.seed(cw, 300, roadZ(300), 0)
+  for _ = 1, 20 do ground.update(cw, i0, 400, 400, 0, 1000) end
+  local function run(fps, calls)
+    local car = { id = 9, s = 302.3, sPrev = 302.3, len = 4.6, v = 0 }
+    bump = 0
+    ground.rawCarZ(cw, car, 0, 300, roadZ(300), true, 300, 0)
+    bump = 0.35
+    local z
+    for f = 1, math.floor(fps / 2) do                   -- half a second
+      for k = 1, calls do z = ground.rawCarZ(cw, car, 0, 300, roadZ(300), f == 1 and k == 1, 300, f / fps) end
+    end
+    return z - roadZ(300)
+  end
+  local a, b, c = run(30, 1), run(144, 1), run(60, 2)
+  T.near(a, b, 0.02, 'the same after half a second at 30 and 144 fps')
+  T.near(a, c, 0.02, 'drawn twice a frame: the same')
+  be = saved
+  if not savedVec then vec3 = nil end
+end
+
 return S

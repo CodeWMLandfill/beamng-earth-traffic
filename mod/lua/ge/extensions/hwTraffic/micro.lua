@@ -374,7 +374,7 @@ local function tryInsert(ms, lane, s, vIns, bunched, by, car)
     local gap = s - d.len - foll.s
     if gap < foll.s0 + foll.v * foll.T * 0.6 then return nil end
   end
-  d.s, d.sPrev, d.lane, d.v = s, s, lane, max(0, vIns)
+  d.s, d.sPrev, d.lane, d.v = s, s, lane, max(0, vIns); d.kPrev = nil
   d.lat = M.laneLat(ms.cw, lane, s)
   d.latPrev = d.lat
   d.born = ms.t
@@ -621,7 +621,7 @@ function M.step(ms, st, dt, env)
   for _, d in ipairs(ms.cars) do
     local remove
     if not d.pinned then
-      d.sPrev, d.latPrev = d.s, d.lat
+      M.advance(d)
       local vn = max(0, d.v + d.accCmd * dt)
       d.s = d.s + (d.v + vn) / 2 * dt
       d.acc, d.v = d.accCmd, vn
@@ -689,7 +689,7 @@ function M.separate(ms)
           if o.pinned then break end
           if o.s - o.len < front + 1 and o.s > back - 1 then
             if o.s - o.len / 2 >= d.s - d.len / 2 then o.s = front + o.len + 1.5 else o.s = back - 1.5 end
-            o.sPrev = o.s; n = n + 1
+            o.sPrev, o.kPrev = o.s, nil; n = n + 1
           else break end
         end
         for j = i + 1, #arr do                          -- neighbours ahead
@@ -697,7 +697,7 @@ function M.separate(ms)
           if o.pinned then break end
           if o.s - o.len < front + 1 and o.s > back - 1 then
             if o.s - o.len / 2 >= d.s - d.len / 2 then o.s = front + o.len + 1.5 else o.s = back - 1.5 end
-            o.sPrev = o.s; n = n + 1
+            o.sPrev, o.kPrev = o.s, nil; n = n + 1
           else break end
         end
       end
@@ -712,7 +712,15 @@ function M.pin(ms, d, s, lat, vAlong, acc)
   -- a soft body blown apart by physics (2026-12-03 I-5 drive) gave NaN: s NaN then broke the model and the ground
   -- lookups ("table index is NaN"). Keep the last good values instead.
   if s ~= s or lat ~= lat or vAlong ~= vAlong or math.abs(vAlong) > 200 then return end
-  d.sPrev, d.latPrev = d.s, d.lat
+  -- the real time between pins (tiers.worldReach: a soft body's lateral rate); a second pin in the same frame keeps
+  -- the previous ones (contrarian on the round 3 code #8)
+  local wm = package.loaded['hwTraffic/world']
+  local t = wm and wm.now and wm.now()
+  if not (t and d.pinT and t == d.pinT) then
+    d.sPrev, d.latPrev = d.s, d.lat
+    if t and d.pinT and t > d.pinT then d.latDt = t - d.pinT end
+    d.pinT = t
+  end
   d.s, d.lat, d.v, d.acc = s, lat, max(0, vAlong), acc or 0
   -- nearest lane from the lateral offset
   local n = lanesAt(ms.cw, s)
@@ -750,15 +758,36 @@ end
 
 -- render pose at interpolation alpha (0 = last step, 1 = now): x, y, z, dx, dy (heading includes lane-change yaw)
 -- of the car's CENTRE (model s is the front bumper).
+-- A model step begins: this step's end becomes the previous one, and the lateral rate of the step just done is kept
+-- (pose blends from it, so the heading has no step every 0.2 s: contrarian review 2, 2026-12-04)
+function M.advance(d)
+  local ds = d.s - d.sPrev
+  -- (standing still: no lateral rate to carry on, contrarian on the round 2 code #6)
+  d.kPrev = ds > 0.05 and (d.lat - d.latPrev) / ds or 0
+  d.sPrev, d.latPrev = d.s, d.lat
+end
+
 function M.pose(ms, d, alpha)
   alpha = alpha or 1
   local s = d.sPrev + (d.s - d.sPrev) * alpha - d.len / 2
   local lat = d.latPrev + (d.lat - d.latPrev) * alpha
-  local x, y, z, dx, dy = geo.sample(ms.cw.line, s, lat + lanefix.at(ms.cw, s))
-  -- yaw from the lateral rate: d(lat)/ds
+  local cw = ms.cw
+  local a, b = lanefix.mapAB(cw, s)
+  local x, y, z, dx, dy = geo.sample(cw.line, s, a + b * lat)
+  -- yaw from the drawn lateral slope: the model's lateral rate d(lat)/ds, blended from the last step's to this one's
+  -- by alpha, scaled by the lane map, plus the lane map's own slope where it changes along the road (contrarian
+  -- review 2 #6: the 5 Hz rate alone snapped every step, and cars crabbed where the map moves)
   local ds = d.s - d.sPrev
+  local k = 0
   if ds > 0.05 then
-    local k = (d.lat - d.latPrev) / ds
+    local kNow = (d.lat - d.latPrev) / ds
+    local kPrev = d.kPrev or kNow
+    k = kPrev + (kNow - kPrev) * alpha
+  end
+  local aP, bP = lanefix.mapAB(cw, s + 1)
+  local aM, bM = lanefix.mapAB(cw, s - 1)
+  k = b * k + (aP - aM) / 2 + lat * (bP - bM) / 2
+  if k ~= 0 then
     -- rotate (dx, dy) toward the right (dy, -dx) by atan(k)
     local cs, sn = 1 / sqrt(1 + k * k), k / sqrt(1 + k * k)
     dx, dy = dx * cs + dy * sn, dy * cs - dx * sn
@@ -778,7 +807,7 @@ function M.spawnSlow(ms, lane, s, speedKmh)
   local lead, foll = neigh(by[lane], s, nil)
   if lead and lead.s - lead.len - s < 4 then s = lead.s - lead.len - 4 end
   if foll and s - d.len - foll.s < 4 then s = foll.s + d.len + 4 end
-  d.s, d.sPrev, d.lane, d.v = s, s, lane, d.slowV
+  d.s, d.sPrev, d.lane, d.v = s, s, lane, d.slowV; d.kPrev = nil
   d.lat = M.laneLat(ms.cw, lane, s); d.latPrev = d.lat
   d.cwId = ms.cw.id
   ms.cars[#ms.cars + 1] = d

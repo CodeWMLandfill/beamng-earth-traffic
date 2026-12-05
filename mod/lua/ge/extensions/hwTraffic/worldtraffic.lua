@@ -28,6 +28,7 @@ local config = require('hwTraffic/config')
 local diag = require('hwTraffic/diag')
 local world = require('hwTraffic/world')
 local geo = require('hwTraffic/geo')
+local lanefix = require('hwTraffic/lanefix')
 local micro = require('hwTraffic/micro')
 local cars = require('hwTraffic/cars')
 
@@ -80,6 +81,7 @@ function M.onHighway(cor, x, y, hx, hy, hint)
   for _, id in ipairs(cor.order) do
     local cw = cor.cways[id]
     local s, lat = geo.project(cw.line, x, y, hint and hint[id], 300)
+    if s then lat = lanefix.unmap(cw, s, lat) end      -- the drawn (game) lanes into ours
     if s and s > 1 and s < cw.line.length - 1 then           -- past either end: not on the loaded stretch
       local n = cw.cells.lanes[math.max(1, math.min(cw.cells.n, math.floor(s / cw.cells.len) + 1))]
       local half = n * v.laneWidth_m / 2 + v.worldLaneMargin_m
@@ -126,7 +128,7 @@ local function pin(W, vid, veh, cwId, s, lat, vAlong)
     -- tier 'player': never drawn, never promoted, followed and yielded to like the player
     local car = cars.newPinned('player', world.vehLength(veh))
     car.guest = vid
-    car.s, car.sPrev, car.lat, car.latPrev = s + car.len / 2, s + car.len / 2, lat, lat
+    car.s, car.sPrev, car.lat, car.latPrev = s + car.len / 2, s + car.len / 2, lat, lat; car.kPrev = nil
     g = { car = car, cwId = cwId, ms = ms }
     M.guests[vid] = g
     micro.addPinned(ms, car)

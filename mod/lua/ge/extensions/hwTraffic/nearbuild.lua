@@ -20,6 +20,7 @@ local M = {}
 M.DIR = '/settings/hwTraffic/near/'
 M.done = {}          -- config -> shape path, or false (failed)
 M.why = {}           -- config -> reason it failed
+M.lamps = {}         -- config -> { brake = { {x, y, z}, ... }, head = { ... } } in the model's frame (lampsOf)
 M.stats = { built = 0, cached = 0, failed = 0, ms = 0, files = 0 }
 -- LOD 1 (0.9): each LOD 0 file simplified on this PC (meshlod.lua) next to it:
 --   /settings/hwTraffic/near/<LOD 0 name>_l1v<meshlod.VERSION>.dae   the model
@@ -114,6 +115,68 @@ function M.partsOf(vdata)
   return parts
 end
 
+-- The model's own lamps, in its frame (the vehicle frame: -Y forward, +X its left, Z up, metres). Pure.
+-- Station68 probe 2026-12-05 (Documents/Claude/brakelights-research): simple_traffic has no lamp props of its own;
+-- every lamp is a bulb slot of the body holding one prop with mesh "SPOTLIGHT", func = the slot's electric
+-- (lowhighBrake(_filament), brakelights, brakelight_signal_L, lowhighBrakeSignal_L_filament on the pickups;
+-- lowhighbeam(_filament) for head lamps) and the lamp's position in vehicle space in baseTranslationGlobal
+-- (meshs.lua also keeps baseTranslationGlobalWithNodeTransforms, the slot's nodeOffset applied: pickup beds,
+-- roamer_ext). E.g. roamer tail bulbs (+-0.875, 2.642, 0.988). Rear lamps are the ones behind the middle; of those the
+-- brake lamps are the ones whose func names a brake ("rake": ardente's rear running lamp is a lowhighbeam), all of
+-- them if none does. Returns { brake = { {x, y, z}, ... }, head = { ... } } or nil. nearmodels checks them against the
+-- measured box and falls back to the box's corners when they do not fit.
+local function vecOf(v)
+  if v == nil or type(v) == 'number' or type(v) == 'string' or type(v) == 'boolean' then return nil end
+  local ok, x, y, z = pcall(daetrim.xyz, v, nil)
+  if ok and x and y and z then return x, y, z end
+  return nil
+end
+
+local function lampPos(nodes, p)
+  local x, y, z = vecOf(p.baseTranslationGlobalWithNodeTransforms)
+  if x then return x, y, z end
+  x, y, z = vecOf(p.baseTranslationGlobal)
+  if x then return x, y, z end
+  if type(p.mesh) ~= 'string' or p.mesh:upper() ~= 'SPOTLIGHT' then return nil end
+  local ox, oy, oz = nodePos(nodes, p.idRef)            -- an old file with no global position: near enough
+  return ox, oy, oz
+end
+
+local function isLamp(p)
+  if type(p) ~= 'table' then return false end
+  local mesh = type(p.mesh) == 'string' and p.mesh:upper() or ''
+  return mesh == 'SPOTLIGHT' or mesh == 'POINTLIGHT'
+end
+
+function M.lampsOf(vdata)
+  local pts = {}
+  for _, p in pairs(vdata and vdata.props or {}) do
+    if isLamp(p) then
+      local x, y, z = lampPos(vdata.nodes, p)
+      if x then pts[#pts + 1] = { x, y, z, f = type(p.func) == 'string' and p.func:lower() or '' } end
+    end
+  end
+  if #pts < 2 then return nil end
+  local ymin, ymax = math.huge, -math.huge
+  for _, q in ipairs(pts) do ymin, ymax = math.min(ymin, q[2]), math.max(ymax, q[2]) end
+  local mid = (ymin + ymax) / 2
+  local rear, braking, head, beams = {}, {}, {}, {}
+  for _, q in ipairs(pts) do
+    local f = q.f
+    if not f:find('reverse', 1, true) then
+      local pt = { q[1], q[2], q[3] }
+      if q[2] > mid then
+        rear[#rear + 1] = pt
+        if f:find('rake', 1, true) then braking[#braking + 1] = pt end
+      else
+        head[#head + 1] = pt
+        if f:find('beam', 1, true) or f:find('head', 1, true) then beams[#beams + 1] = pt end
+      end
+    end
+  end
+  return { brake = #braking > 0 and braking or rear, head = #beams > 0 and beams or head }
+end
+
 -- cache name: the config plus a hash of the parts (names and placements to the mm)
 function M.key(cfg, parts)
   local t = {}
@@ -187,6 +250,7 @@ local function buildJob(cfg, vid)
     if not vdata then return fail(cfg, err) end
   end
   local parts = M.partsOf(vdata)
+  M.lamps[cfg] = M.lampsOf(vdata)
   if #parts == 0 then return fail(cfg, 'the vehicle data lists no meshes') end
   local name = M.key(cfg, parts)
   local path = M.DIR .. name .. '.dae'
@@ -354,6 +418,7 @@ end
 function M.reset()
   job = nil
   M.done, M.why, indexCache = {}, {}, {}
+  M.lamps = {}
   M.lod1, M.lod1Why = {}, {}
 end
 

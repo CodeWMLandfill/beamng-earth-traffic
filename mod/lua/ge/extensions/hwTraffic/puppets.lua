@@ -11,6 +11,7 @@ local ground = require('hwTraffic/ground')
 local shapes = require('hwTraffic/shapes')
 local diag = require('hwTraffic/diag')
 local fade = require('hwTraffic/fade')
+local guard = require('hwTraffic/contactguard')
 
 local M = {}
 
@@ -186,6 +187,13 @@ local function letGo(car, it)
   M.ghosts[it] = car
 end
 
+-- A car that gives way (tiers, last resort): hidden at once, no ghost
+function M.hideCar(car)
+  local it = M.byCar[car]
+  if it then M.byCar[car] = nil; hideNow(it) end
+  for g, gc in pairs(M.ghosts) do if gc == car then M.ghosts[g] = nil; hideNow(g) end end
+end
+
 function M.release(car)
   local it = M.byCar[car]
   if it then letGo(car, it) end
@@ -229,7 +237,8 @@ end
 -- set = { [car] = true } from tiers.updatePuppets (plus forced ones); poseOf(car) -> x, y, z, dx, dy (centre)
 -- cam for the pixel-skip rule
 local function drawOne(it, car, vr, poseOf, cam, flip, frameT, cwOf, dt, v)
-  local x, y, z, dx, dy = poseOf(car)
+  local x, y, z, dx, dy, sC = poseOf(car)
+  local frozen = not x
   if not x then
     if not it.x then return false end
     x, y, z, dx, dy = it.x, it.y, it.z, it.dx, it.dy      -- a ghost whose car is gone: fades where it was
@@ -237,10 +246,30 @@ local function drawOne(it, car, vr, poseOf, cam, flip, frameT, cwOf, dt, v)
     -- ground: the road profile under the car (ground.lua) plus a small per-car correction refreshed now and
     -- then (round robin by id). Never a free ray from high up: that found overpasses and gantries.
     local refresh = frameT and (car.id + frameT) % 20 == 0
-    z = ground.carZ(cwOf and cwOf(car), car, x, y, z, refresh)
+    z = ground.carZ(cwOf and cwOf(car), car, x, y, z, refresh, nil, sC)
   end
   local o = scenetree.findObjectById(it.id)
   if not o then return false end
+  -- the last line (contactguard.lua): never drawn where the player is or is about to be this frame; hidden for the
+  -- frame, drawn again once clear
+  -- the car's drawn velocity (lane changes too); a ghost frozen where its car was stands still
+  local cvx, cvy = 0, 0
+  if not frozen then
+    if it.x and dt and dt > 1e-3 and not it.hidden then cvx, cvy = (x - it.x) / dt, (y - it.y) / dt
+    else cvx, cvy = dx * (car.v or 0), dy * (car.v or 0) end
+    if cvx * cvx + cvy * cvy > 90 * 90 then cvx, cvy = dx * (car.v or 0), dy * (car.v or 0) end
+  end
+  if guard.hits(x, y, z, dx, dy, car.len or vr.len, vr.width or car.width or 1.9, cvx, cvy) then
+    -- a ghost (fading out) he meets is gone for good: it would come back half see-through on top of its soft body
+    if it.ghost then
+      if not it.hidden then o:setHidden(true); it.hidden = true end
+      it.a = 0
+    end
+    if not it.hidden then o:setHidden(true); it.hidden = true end
+    guard.stats.hidden = guard.stats.hidden + 1
+    car.guardedAt = world.now()
+    return false
+  end
   local a = fade.step(it, dt)
   local fading = it.fadeDir ~= nil or a < 1 or it.faded or fade.hold ~= nil or (it.ia or 1) < 1
   if it.hidden then o:setHidden(false); it.hidden = false end

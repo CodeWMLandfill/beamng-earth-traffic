@@ -1014,13 +1014,13 @@ _PHASE = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'phase_pr
 
 
 def phase_steps():
-    steps = [{'do': 'lua', 'code': _PHASE % ('install', 0, 0), 'timeout': 30, 'save': 'phase_install'},
+    steps = [{'do': 'lua', 'code': _PHASE % ('install', 0, 0, -0.2), 'timeout': 30, 'save': 'phase_install'},
              {'do': 'freeze', 'on': False}, {'mark': 'phase'},
              {'do': 'autopilot', 'on': True, 'speed_kmh': 105, 'launch': True}, {'sleep': 20}]
     for k, (lane, v) in enumerate([(0, 30), (1, 40), (2, 30), (1, 30), (0, 40), (2, 40)]):
         steps += [{'do': 'autopilot', 'on': False},
-                  {'do': 'lua', 'code': _PHASE % ('launch', lane, v), 'timeout': 30, 'save': f'phase_launch_{k}'},
-                  {'sleep': 6}, {'do': 'lua', 'code': _PHASE % ('summary', 0, 0), 'timeout': 30, 'save': f'phase_{k}'},
+                  {'do': 'lua', 'code': _PHASE % ('launch', lane, v, 0), 'timeout': 30, 'save': f'phase_launch_{k}'},
+                  {'sleep': 6}, {'do': 'lua', 'code': _PHASE % ('summary', 0, 0, 0), 'timeout': 30, 'save': f'phase_{k}'},
                   {'do': 'lua', 'code': _CHAOS['unpark'], 'timeout': 30},
                   {'do': 'autopilot', 'on': True, 'speed_kmh': 105, 'launch': True}, {'sleep': 12}]
     return steps + [{'do': 'autopilot', 'on': False}, {'mark': 'end'}]
@@ -1101,3 +1101,188 @@ SUITES['stall-i405'] = {
         [s for k in range(8) for s in ({'sleep': 30}, {'do': 'lua', 'code': _STALL, 'timeout': 30, 'save': f'stall_{k:02d}'})] +
         [{'do': 'autopilot', 'on': False}, {'mark': 'end'}],
 }
+
+
+# Hard rule (Aidan, 2026-12-04): the player must NEVER touch a model car (anything that is not a soft body). Pass /
+# fail: phase_probe with no padding (pad 0: any overlap of the player's box with a model car's box is a failure).
+# The test car drives fast without following anyone (autopilot ram: it holds its lane at the set speed whatever is
+# ahead), in lanes and on both shoulders, with the physics cap at 5 (Aidan: "even 10/5 is too many").
+_RESET_PLAYER = ("local v = be:getPlayerVehicle(0); v:queueLuaCommand('obj:requestReset(RESET_PHYSICS)'); "
+                 "return true")
+
+
+def contact_steps(phase_s=35):
+    if QUICK:
+        phase_s = 30
+    steps = [{'do': 'config', 'v': {'realSlots': 5}},
+             {'do': 'lua', 'code': _PHASE % ('install', 0, 0, 0.0), 'timeout': 30, 'save': 'contact_install'},
+             {'do': 'freeze', 'on': False}, {'mark': 'contact'}]
+    plan = [('lane', 160), ('right', 150), ('lane', 200), ('left', 140), ('lane', 130)]
+    for k, (how, kmh) in enumerate(plan):
+        steps += [{'do': 'autopilot', 'on': False},
+                  {'do': 'lua', 'code': _RESET_PLAYER, 'timeout': 30}, {'sleep': 1}]
+        if how == 'lane':
+            steps += [{'do': 'autopilot', 'on': True, 'speed_kmh': kmh, 'launch': True, 'ram': True}]
+        else:
+            steps += [{'do': 'teleport', 's': 'here', 'shoulder': True}, {'sleep': 1},
+                      {'do': 'lua', 'code': _CHAOS['unpark'], 'timeout': 30},
+                      {'do': 'autopilot', 'on': True, 'speed_kmh': kmh, 'shoulder': how}]
+        steps += [{'sleep': phase_s},
+                  {'do': 'lua', 'code': _PHASE % ('summary', 0, 0, 0), 'timeout': 30, 'save': f'contact_{k}'}]
+    return steps + [{'do': 'autopilot', 'on': False}, {'mark': 'end'}]
+
+
+SUITES['contact-i405'] = {
+    'earth': True,
+    'steps': earth_start(**I405_BUSY_US) + [{'do': 'config', **_PLAYER}] + _WARM + contact_steps(),
+}
+SUITES['contact-noon'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=12.5)) + [{'do': 'config', **_PLAYER}] + _WARM + contact_steps(),
+}
+
+
+# LOD models jitter frame to frame (Aidan, 2026-12-04). jitter_probe.lua measures, every frame, how unevenly each
+# LOD 0 / LOD 1 object within 80 m moves (world and relative to the player), while the test car drives with the flow.
+# Phases: the shipped settings, then without the pixel skip (puppetPixelSkip 0), to tell the two causes apart.
+_JITTER = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'jitter_probe.lua'), encoding='utf-8').read()
+
+
+def jitter_steps(phase_s=40):
+    steps = [{'do': 'lua', 'code': _JITTER % 'install', 'timeout': 30, 'save': 'jitter_install'},
+             {'do': 'freeze', 'on': False}, {'mark': 'jitter'},
+             {'do': 'autopilot', 'on': True, 'speed_kmh': 105, 'launch': True}, {'sleep': 10}]
+    for k, cfg in enumerate([{}, {'puppetPixelSkip': 0}]):
+        if cfg:
+            steps += [{'do': 'config', 'v': cfg}]
+        steps += [{'do': 'lua', 'code': _JITTER % 'reset', 'timeout': 30}, {'sleep': phase_s},
+                  {'do': 'lua', 'code': _JITTER % 'summary', 'timeout': 30, 'save': f'jitter_{k}'}]
+    steps += [{'do': 'config', 'v': {'puppetPixelSkip': 0}},
+              {'do': 'lua', 'code': _JITTER % 'trace', 'timeout': 30}, {'sleep': 10},
+              {'do': 'lua', 'code': _JITTER % 'tracedump', 'timeout': 30, 'save': 'jitter_trace'}]
+    return steps + [{'do': 'autopilot', 'on': False}, {'mark': 'end'}]
+
+
+SUITES['jitter-i405'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=12.5)) + [{'do': 'config', **_PLAYER}] + _WARM + jitter_steps(),
+}
+
+
+# Cars on the game's lanes (Aidan, 2026-12-04: "cars still don't line up with lanes"). lanecheck_probe.lua compares
+# every drawn model car within 250 m with the nearest lane centre of the game's road graph (the AI's lanes), every 2 s
+# while the test car drives with the flow. Pass: p95 under 0.5 m.
+_LANECHECK = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lanecheck_probe.lua'),
+                  encoding='utf-8').read()
+
+
+def lanecheck_steps(n=25, every=2):
+    steps = [{'do': 'lua', 'code': "rawset(_G, '__hwtLanes', nil) return true", 'timeout': 30},
+             {'do': 'freeze', 'on': False}, {'mark': 'lanes'},
+             {'do': 'autopilot', 'on': True, 'speed_kmh': 100, 'launch': True}, {'sleep': 8}]
+    for _ in range(n):
+        steps += [{'do': 'lua', 'code': _LANECHECK % 'sample', 'timeout': 30}, {'sleep': every}]
+    return steps + [{'do': 'lua', 'code': _LANECHECK % 'summary', 'timeout': 30, 'save': 'lanecheck'},
+                    {'do': 'autopilot', 'on': False}, {'mark': 'end'}]
+
+
+SUITES['lanes-i405'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=12.5)) + [{'do': 'config', **_PLAYER}] + _WARM + lanecheck_steps(),
+}
+SUITES['lanes-ut-i80'] = {
+    'earth': True,
+    'steps': earth_start(**I80_SLC) + [{'do': 'config', **_PLAYER}] + _WARM + lanecheck_steps(),
+}
+SUITES['lanes-i5'] = {
+    'earth': True,
+    'steps': earth_start(**I5_DOWNTOWN_US) + [{'do': 'config', **_PLAYER}] + _WARM + lanecheck_steps(),
+}
+
+
+# Diagnostic (2026-12-04): the game's road graph round I-80 SLC where our lanes do not line up
+_EDGES = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'edges_probe.lua'), encoding='utf-8').read()
+SUITES['diag-ut-edges'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I80_SLC, s=4300, cw='B')) + [{'sleep': 60},
+        {'do': 'lua', 'code': _EDGES % ('B', 3950, 4650, 50), 'timeout': 60, 'save': 'edges_b'},
+        {'do': 'freeze', 'on': False}, {'do': 'autopilot', 'on': True, 'speed_kmh': 60, 'launch': True}, {'sleep': 15},
+        {'do': 'lua', 'code': _EDGES % ('B', 3950, 4650, 50), 'timeout': 60, 'save': 'edges_b_drive'},
+        {'do': 'autopilot', 'on': False},
+        {'do': 'teleport', 's': 5450, 'cw': 'A', 'shoulder': True}, {'sleep': 20},
+        {'do': 'lua', 'code': _EDGES % ('A', 5250, 5700, 25), 'timeout': 60, 'save': 'edges_a'},
+        {'do': 'lua', 'code': _EDGES % ('B', 5250, 5400, 25), 'timeout': 60, 'save': 'edges_b2'}],
+}
+
+SUITES['diag-i405-edges'] = {
+    'earth': True,
+    'steps': earth_start(**dict(I405_BUSY_US, hour=12.5, s=15230, cw='B')) + [{'sleep': 5},
+        {'do': 'freeze', 'on': False}, {'do': 'autopilot', 'on': True, 'speed_kmh': 50, 'launch': True}, {'sleep': 20},
+        {'do': 'lua', 'code': _EDGES % ('B', 15100, 15400, 10), 'timeout': 60, 'save': 'edges_b'},
+        {'do': 'autopilot', 'on': False},
+        {'do': 'teleport', 's': 5150, 'cw': 'A', 'shoulder': True},
+        {'do': 'freeze', 'on': False}, {'do': 'autopilot', 'on': True, 'speed_kmh': 50, 'launch': True}, {'sleep': 15},
+        {'do': 'lua', 'code': _EDGES % ('A', 5150, 5400, 10), 'timeout': 60, 'save': 'edges_a'},
+        {'do': 'autopilot', 'on': False}],
+}
+
+
+# Contact stress v2 (Aidan, 2026-12-04: "more intensive tests that see if the player ever hits an LOD car ... do
+# anything you can to break this"; "try other highways ... rural, urban, as many locations as you can").
+# contact_probe.lua tests what is drawn (puppets, LOD 0/1 near models, ghosts, impostor boxes) against the player's
+# OOBB every frame, swept over one frame of lag. Each location: lane ram 200 km/h, both shoulders 160, weaving shoulder
+# to shoulder, swerves from the shoulder into the lanes (with 1.5 s hitches), two wrong-way launches, a teleport into a
+# lane 700 m ahead. Physics cap 5. One game, many places (earth_go_corridor).
+_CONTACT = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'contact_probe.lua'), encoding='utf-8').read()
+I90_VANTAGE_R = dict(I90_VANTAGE, hour=16.5)
+I40_ABQ_R = dict(I40_ABQ, hour=17.0)
+
+
+def contact2_steps(tag, phase_s=25):
+    if QUICK:
+        phase_s = 20
+
+    def reset():
+        return [{'do': 'autopilot', 'on': False}, {'do': 'lua', 'code': _RESET_PLAYER, 'timeout': 30}, {'sleep': 1}]
+
+    def shoulder_park():
+        return [{'do': 'teleport', 's': 'here', 'shoulder': True}, {'sleep': 1},
+                {'do': 'lua', 'code': _CHAOS['unpark'], 'timeout': 30}]
+    def ph(name):     # a summary so far (saved) and the next phase's name on its failures
+        return [{'do': 'lua', 'code': _CONTACT % ('phase:' + name), 'timeout': 30, 'save': f'c2_{tag}_before_{name}'}]
+    s = [{'do': 'config', 'v': {'realSlots': 5}},
+         {'do': 'lua', 'code': _CONTACT % 'install', 'timeout': 30, 'save': f'c2_{tag}_install'},
+         {'do': 'freeze', 'on': False}, {'mark': f'contact2_{tag}'}, {'sleep': 1}]
+    s += ph('ram200') + reset() + [{'do': 'autopilot', 'on': True, 'speed_kmh': 200, 'launch': True, 'ram': True}, {'sleep': phase_s}]
+    s += ph('shoulderR160') + reset() + shoulder_park() + [{'do': 'autopilot', 'on': True, 'speed_kmh': 160, 'shoulder': 'right'}, {'sleep': phase_s}]
+    s += ph('shoulderL160') + reset() + shoulder_park() + [{'do': 'autopilot', 'on': True, 'speed_kmh': 160, 'shoulder': 'left'}, {'sleep': phase_s}]
+    s += ph('weave130') + reset() + [{'do': 'autopilot', 'on': True, 'speed_kmh': 130, 'launch': True, 'chaos': 'weave'}, {'sleep': phase_s}]
+    s += ph('swerve140hitch') + reset() + shoulder_park() + [{'do': 'autopilot', 'on': True, 'speed_kmh': 140, 'chaos': 'swerve'},
+                                      {'sleep': 8}, {'do': 'lua', 'code': _CHAOS['hitch'], 'timeout': 30},
+                                      {'sleep': 8}, {'do': 'lua', 'code': _CHAOS['hitch'], 'timeout': 30}, {'sleep': 8}]
+    for lane, kmh in ((1, 120.0), (0, 160.0)):
+        s += ph(f'wrongway{lane}') + reset() + [{'do': 'lua', 'code': _PHASE % ('launch', lane, kmh / 3.6, 0.0), 'timeout': 30,
+                         'save': f'c2_{tag}_wrongway_{lane}'}, {'sleep': 8}]
+    s += ph('teleport700') + reset() + [{'do': 'teleport', 's': 'here', 'ahead': 700, 'lane': 1, 'save': f'c2_{tag}_tp'}, {'sleep': 0.5},
+                    {'do': 'autopilot', 'on': True, 'speed_kmh': 140, 'launch': False, 'chaos': 'swerve'}, {'sleep': 15}]
+    return s + [{'do': 'autopilot', 'on': False},
+                {'do': 'lua', 'code': _CONTACT % 'reset', 'timeout': 30, 'save': f'c2_{tag}'}, {'mark': f'end_{tag}'}]
+
+
+_C2_PLACES = [('i405', I405_BUSY_US), ('i90rural', I90_VANTAGE_R), ('i80slc', I80_SLC), ('i5dt', I5_DOWNTOWN_US),
+              ('i40abq', I40_ABQ_R), ('i40hill', I40_HILL)]
+
+
+def contact_tour(places):
+    first_tag, first = places[0]
+    steps = earth_start(**first) + [{'do': 'config', **_PLAYER}] + _WARM + contact2_steps(first_tag)
+    for tag, p in places[1:]:
+        steps += [{'do': 'freeze', 'on': True}] + earth_go_corridor(p['lat'], p['lon'], p.get('hour')) + _WARM \
+            + contact2_steps(tag)
+    return steps
+
+
+SUITES['contact2-i405'] = {'earth': True, 'steps': contact_tour(_C2_PLACES[:1])}
+SUITES['contact2-tour'] = {'earth': True, 'steps': contact_tour(_C2_PLACES)}
+SUITES['contact2-tour-a'] = {'earth': True, 'steps': contact_tour(_C2_PLACES[:3])}
+SUITES['contact2-tour-b'] = {'earth': True, 'steps': contact_tour(_C2_PLACES[3:])}
