@@ -2,11 +2,11 @@
 and Bundesstrassen, with trucks counted separately and, at "8+1" classifier stations, articulated trucks
 (Sattelzuege) on their own.
 
-Source: Bundesanstalt fuer Strassen- und Verkehrswesen (BASt), www.bast.de/dauerzaehlstellen:
+Source: Bundesanstalt fuer Strassenwesen (BASt), www.bast.de/dauerzaehlstellen:
   station list (per year): .../verkehrszaehlung/Daten/<year>_1/Jawe<year>.csv?view=renderTcDataExportCSV
   hourly values (per year): https://www.bast.de/videos/<year>_A_S.zip (Autobahn), <year>_B_S.zip (Bundesstrassen)
 Licence: Datenlizenz Deutschland - Namensnennung - 2.0 (dl-de/by-2-0) per the open data catalogues that list this
-data; attribution "Bundesanstalt fuer Strassen- und Verkehrswesen (BASt)". Check bast.de before publishing a build.
+data; attribution "Bundesanstalt fuer Strassenwesen (BASt)". Check bast.de before publishing a build.
 
 Hourly file columns (';'): TKNR;Zst;Land;Strklas;Strnum;Datum(YYMMDD);Wotag(1 Mon..7 Sun);Fahrtzw;Stunde(01..24);
 KFZ_R1;K_KFZ_R1;KFZ_R2;K_KFZ_R2;Lkw_R1;K_Lkw_R1;Lkw_R2;K_Lkw_R2; then 8+1 classes per direction (PLZ, Pkw, Lfw, Mot,

@@ -10,7 +10,7 @@ hourly profile and carries its volume and truck shares along the Autobahn to hal
         --hourly 2025_A_S.zip --hourly 2025_B_S.zip --b-roads
 
 Output: region "DEU" in the same folder as the US data (mod/hwTraffic/us/ by default). Licences: BASt data
-dl-de/by-2-0 (Bundesanstalt fuer Strassen- und Verkehrswesen), OSM ODbL.
+dl-de/by-2-0 (Bundesanstalt fuer Strassenwesen), OSM ODbL.
 OSM extract: https://download.openstreetmap.fr/extracts/europe/germany-latest.osm.pbf (or Geofabrik's).
 """
 import argparse
@@ -27,7 +27,7 @@ from usdata import bast  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REGION = 'DEU'   # not DE: that is Delaware's key in the same us/ folder
 ATTRIBUTION = ['Road geometry, lanes, speed limits, ramps: (c) OpenStreetMap contributors, ODbL 1.0',
-               'Volumes, hourly profiles, truck and semi shares: Bundesanstalt fuer Strassen- und Verkehrswesen (BASt) '
+               'Volumes, hourly profiles, truck and semi shares: Bundesanstalt fuer Strassenwesen (BASt) '
                'automatic counting stations, dl-de/by-2-0']
 
 
