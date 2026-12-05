@@ -117,6 +117,7 @@ the cause from the logs and the code, fix it in the repo, prove the fix with a t
 
 ```powershell
 pip install lupa pillow
+python tools/check.py                 # only the tests the change needs (see docs/HARNESS.md, "Only what changed")
 python tools/run_tests.py             # Lua tests on a fake engine (all must pass)
 python tools/run_tests.py micro       # only files whose name contains "micro"
 python -m unittest discover tests/py  # Python tools

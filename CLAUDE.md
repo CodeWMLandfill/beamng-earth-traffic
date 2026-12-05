@@ -63,14 +63,21 @@ To try it, copy `dist/hwTraffic.zip` into the BeamNG user folder's `mods/`
 
 ## Test
 
-Run all of these before every PR (CI runs them too, `.github/workflows/lint.yml`):
+Before every PR, run the checks the change needs (CI runs them too, `.github/workflows/lint.yml`):
 
 ```sh
-luacheck mod/lua tests/lua       # config in .luacheckrc; declare new game globals there
 pip install lupa                 # once
-python tools/run_tests.py        # LuaJIT 2.1 via lupa, all tests/lua/test_*.lua; exit 1 on failure
-python -m unittest discover tests/py
+python tools/check.py            # luacheck, the Lua + Python tests whose inputs changed, and the list of
+                                 # in-game suites the change needs (tools/harness/pick.py); exit 1 on failure
+python tools/check.py --release  # before a version release: every test, and every in-game suite listed
 ```
+
+The pieces: `luacheck mod/lua tests/lua` (config in .luacheckrc; declare new game globals there),
+`python tools/run_tests.py [--changed|--all]` (LuaJIT 2.1 via lupa, tests/lua/test_*.lua),
+`python tools/run_pytests.py [--changed|--all]` (tests/py), `python tools/harness/run.py --changed --asked`
+(the in-game suites, on Station68 only). `--changed` runs a test file only when a file it read since it last passed
+has changed (tools/testsel.py); a new mod module or suite must be added to `tools/harness/pick.py`
+(tests/py/test_pick.py fails until it is). Releases run everything.
 
 BeamNG runs LuaJIT (Lua 5.1 semantics). The Lua test suite has a strict-globals
 check. See docs/TESTING.md for in-game testing.

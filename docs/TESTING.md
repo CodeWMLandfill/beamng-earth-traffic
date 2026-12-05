@@ -13,8 +13,7 @@ Sending these files with a short note is the most useful report.
 
 ```
 pip install lupa
-python tools/run_tests.py
-python -m unittest discover tests/py
+python tools/check.py --release      # every offline test (python tools/check.py: only what changed)
 ```
 
 They check the Lua model against the dashboard's model (a 12-hour golden trace), car conservation, ramps, blocks,
