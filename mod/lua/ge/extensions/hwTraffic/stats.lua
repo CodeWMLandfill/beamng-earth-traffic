@@ -1,8 +1,9 @@
 -- hwTraffic stats: anonymous, opt-in usage stats for Earth Traffic (2026-12-04, docs/PRIVACY.md). They say how many
 -- people play, and where they drive on roads whose traffic data is weak, so the next data pack goes where it is needed.
--- Nothing is sent until the player says Yes (asked once, in the ESC menu's Traffic tab); No or closing the question
--- sends nothing ever. Sent through the helper (helper.lua) to the stats server, which Earth Traffic shares with
--- Earth Rally. Every message is also written word for word to settings/hwTraffic/logs/stats_sent.jsonl.
+-- Nothing is sent until the player says Yes (asked once, a few seconds into the first drive by welcome.lua; the ESC
+-- menu's Traffic tab can change it); No or closing the question sends nothing ever. Sent through the helper
+-- (helper.lua) to the stats server, which Earth Traffic shares with Earth Rally. Every message is also written
+-- word for word to settings/hwTraffic/logs/stats_sent.jsonl.
 --
 -- What is sent, with Yes:
 --   install_seen  once a session: a random install number (kept on this PC, deleted by No), the versions, the day.

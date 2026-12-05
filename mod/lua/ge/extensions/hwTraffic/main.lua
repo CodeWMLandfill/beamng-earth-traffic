@@ -33,6 +33,7 @@ local lanefix = require('hwTraffic/lanefix')
 local helper = require('hwTraffic/helper')
 local stats = require('hwTraffic/stats')
 local report = require('hwTraffic/report')
+local welcome = require('hwTraffic/welcome')
 local helperinstall = require('hwTraffic/helperinstall')
 local scrub = require('hwTraffic/scrub')
 
@@ -995,6 +996,8 @@ local function services(dt)
   stats.update(dt, { onCorridor = S.onCorridor and config.modEnabled, speed = playerSpeed(), res = dataRes(),
     earth = api ~= nil and config.modEnabled })
   report.draw()
+  welcome.update(dt)
+  welcome.draw()
 end
 
 local function initServices()
@@ -1006,6 +1009,10 @@ local function initServices()
   report.init({ world = world, helper = helper, helperinstall = helperinstall,
     feedback = require('hwTraffic/feedback'), situation = M.situation })
   diag.onError = stats.error
+  welcome.init({ stats = stats, helper = helper, helperinstall = helperinstall })
+  -- (the mod loaded into a level already running: the question is due now too)
+  local gm = rawget(_G, 'getMissionFilename')
+  if gm then local ok, f = pcall(gm); if ok and f and f ~= '' then welcome.levelReady() end end
 end
 
 -- Ctrl + Alt + B (core/input/actions/hwTraffic.json) and the "Report a bug" app
@@ -1112,6 +1119,7 @@ local function teardown()
 end
 
 function M.onClientEndMission()
+  pcall(welcome.levelEnd)
   pcall(stats.finish)
   local okS, st = pcall(stats.state)
   if okS and st and st.consent then
@@ -1123,7 +1131,10 @@ function M.onClientEndMission()
   pcall(puppets.resetMaterials)
 end
 -- our puppet materials go in before any puppet shape is imported (else the game writes grey stand-ins for them)
-function M.onClientPostStartMission() pcall(puppets.loadMaterials) end
+function M.onClientPostStartMission()
+  pcall(puppets.loadMaterials)
+  pcall(welcome.levelReady)     -- the stats question, once, a few seconds into the first drive (welcome.lua)
+end
 
 -- Master switch (config.modEnabled). Off: hand every car back to the game's traffic, remove our puppets, drop the
 -- corridor and model, and stop all per-frame work (onUpdate returns at once). On: the next frames load the road under
