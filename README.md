@@ -6,7 +6,11 @@ counts wherever they exist, and on a built-in estimate everywhere else.
 
 ![Stop-and-go waves behind an on-ramp merge](docs/media/stop-and-go.gif)
 
-> **Status: test build (0.9).** Expect rough edges. Bug reports are very welcome (see [Feedback](#feedback)).
+**Test build 0.9 · BeamNG.drive 0.40.6 · [BeamNG.Earth](https://github.com/TecnaGamer/BeamNG.Earth/releases) 1.10+**
+[Download](https://github.com/DeRamp/beamng-earth-traffic/releases) · [Install](#install) ·
+[Privacy](docs/PRIVACY.md) · [Report a bug](https://github.com/DeRamp/beamng-earth-traffic/issues/new?template=bug.yml)
+
+> Expect rough edges. Bug reports are very welcome (see [Feedback](#feedback)).
 
 ## What you'll see
 
@@ -64,42 +68,75 @@ The animations are drawn straight from the mod's own traffic code run offline, n
 | **Tier 2** | Australia (NSW), New Zealand · *coming soon:* Australia (QLD, WA), France, Sweden, Canada (BC, Québec) | Yearly counts, patchier coverage |
 | **Tier 3** | Everywhere else | Estimated from road size and nearby population (usually within 20-30 %) |
 
-Tier 3 is built into the mod. Tiers 1 and 2 come in one optional data pack (all 50 US states and DC plus the
-countries above). With debug mode on, the
-debug window's *Data* tab shows where the road you're on gets its numbers and how good they are (A to E).
+Tier 3 is built into the mod. Tiers 1 and 2 come in optional [data packs](#data-packs), one per region. With debug
+mode on, the debug window's *Data* tab shows where the road you're on gets its numbers and how good they are (A to E).
 
 ## Install
 
-You need BeamNG.drive 0.40 or newer and [BeamNG.Earth](https://github.com/TecnaGamer/BeamNG.Earth) 1.8 or newer.
+You need BeamNG.drive 0.40.6 or newer and [BeamNG.Earth](https://github.com/TecnaGamer/BeamNG.Earth/releases) 1.10
+or newer.
 
-### Option A: zip into your mods folder
+1. In BeamNG.Earth, open **Add-ons** > **Add from GitHub**, paste `DeRamp/beamng-earth-traffic` and press
+   **Install**.
+2. Optional, for real traffic counts: install a [data pack](#data-packs).
+3. Start the game from the **BeamNG.Earth app** (not from Steam), load BeamNG.Earth and drive onto a highway. The
+   traffic fills in around you.
 
-1. Download `hwTraffic.zip` from the [latest release](https://github.com/DeRamp/beamng-earth-traffic/releases).
-   **Don't unzip it.**
-2. Put it in your BeamNG mods folder:
-   `%LOCALAPPDATA%\BeamNG\BeamNG.drive\current\mods\`
-   (the launcher's *Manage user folder* shows yours if it's elsewhere).
-3. Optional, for real counts: download the data pack (`hwTraffic-data.zip`, every country in one file) and unzip it
-   into `%LOCALAPPDATA%\BeamNG\BeamNG.drive\current\settings\hwTraffic\`, so you get
-   `...\settings\hwTraffic\us\index.json`. If you had an older pack there, replace it rather than mixing files.
-4. Start the game from the **BeamNG.Earth app** as usual (not from Steam), load BeamNG.Earth, and drive onto a highway.
+No **Add from GitHub**? Download `hwTraffic.zip` from [Releases](https://github.com/DeRamp/beamng-earth-traffic/releases)
+and put it, **still zipped**, in your mods folder: `%LOCALAPPDATA%\BeamNG\BeamNG.drive\current\mods\`. Use one route
+or the other, not both: two copies load over each other.
 
-### Option B: BeamNG.Earth add-on
+### Data packs
 
-BeamNG.Earth 1.9 and newer installs community add-ons from its own add-on list (**Settings > Add-ons** in the app).
-Once *Realistic Highway Traffic* is on that list, pick it and press **Install**. BeamNG.Earth downloads the
-release zip, checks it and keeps it updated. Use one route or the other, not both: two copies in `mods` overwrite
-each other.
+Without a pack the mod estimates traffic from road size and nearby population. A pack swaps in real counts for its
+region (see [Where it has real data](#where-it-has-real-data)).
 
-### Turning it on and off
+1. Download the pack for the region you drive in from [Releases](https://github.com/DeRamp/beamng-earth-traffic/releases),
+   for example `hwTraffic-data-GB.zip`.
+2. Unzip it into `%LOCALAPPDATA%\BeamNG\BeamNG.drive\current\settings\hwTraffic\`, so that you get
+   `...\settings\hwTraffic\us\index.json` (the folder is called `us` for every country).
+3. **One pack at a time.** To change region, delete the `us` folder first, then unzip the new pack.
 
-Press **ESC** and open the **Traffic** tab. The switch there turns the mod off completely and gives you the game's
-own traffic back. To remove it, disable or delete it in the game's Mods screen.
+Packs live outside the mod, so they stay when the mod updates.
+
+### Bug reports and stats (optional helper)
+
+Press **Ctrl + Alt + B** in game, or **Report a bug** in the ESC menu's **Traffic** tab, to report a bug. The same
+tab asks once whether to send anonymous stats (the regions you drive in and errors; no names or positions). See
+[privacy](docs/PRIVACY.md) for exactly what is sent.
+
+To send reports and stats straight from the game you need the **Traffic helper**, a small program that runs beside
+the game. In the **Traffic** tab press **Install** under *Bug reports and stats*. Or by hand:
+
+1. In BeamNG.Earth, open **Add-ons** > **Add from GitHub**, paste `DeRamp/earth-traffic-helper` and press **Install**.
+2. Press **Start**, and tick **Start with BeamNG.Earth**.
+
+Without the helper, **Send** opens a filled-in GitHub bug form in your browser instead, and stats stay on your PC.
+
+## Using it
+
+Press **ESC** and open the **Traffic** tab: the on/off switch (off gives you the game's own traffic back), game
+traffic on other roads, the bug report button and stats. **Performance** sets the detail level, frame-rate target
+and number of real cars.
+
+## Updating
+
+* Updates come through BeamNG.Earth's **Add-ons** page. Restart the game after an update.
+* Installed the zip by hand? Replace `hwTraffic.zip` in `mods` with the new one, or move to the Add-ons page and
+  delete the old zip first, or two copies load.
+* Data packs and your settings are kept.
+
+## Uninstalling
+
+* **Remove** it on BeamNG.Earth's **Add-ons** page, or delete `hwTraffic.zip` from `mods`.
+* To remove the data pack, logs and saved settings too, delete
+  `%LOCALAPPDATA%\BeamNG\BeamNG.drive\current\settings\hwTraffic\`.
+* The helper: **Remove** it on the **Add-ons** page.
 
 ## Feedback
 
-- **Found a bug?** Add the *Traffic: Report a bug* app from the UI apps menu and click it. It opens a bug form with
-  your mod version, map, car and log filled in. Or use the [bug form](https://github.com/DeRamp/beamng-earth-traffic/issues/new?template=bug.yml).
+- **Found a bug?** Press **Ctrl + Alt + B** in game, or use the
+  [bug form](https://github.com/DeRamp/beamng-earth-traffic/issues/new?template=bug.yml).
 - **Have an idea?** [Suggest it here](https://github.com/DeRamp/beamng-earth-traffic/issues/new?template=idea.yml).
 
 ## Credits and data licences
