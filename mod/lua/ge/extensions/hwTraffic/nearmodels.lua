@@ -253,7 +253,7 @@ function M.updateBeams(cam, night, poseOf)
       local half = (car.len or 4.5) / 2
       local px, py, pz = it.x + it.dx * (half + 0.1), it.y + it.dy * (half + 0.1), it.z + 0.75
       -- on the mesh: between its head lamps (M.lampAt, the transform the mesh has)
-      local f = it.lay and it.ox and it.lay.front
+      local f = it.lay and it.ox and M.shownAlpha(it) >= 0.5 and it.lay.front
       if f then
         local ax, ay, az = M.lampAt(it, f[1])
         local bx, by, bz = M.lampAt(it, f[2])
@@ -325,7 +325,7 @@ function M.updateBlinkers(cam)
       local rx, ry = it.dy, -it.dx
       local px, py, pz = it.x - it.dx * back + rx * side, it.y - it.dy * back + ry * side, it.z + 0.9
       -- on the mesh: its rear lamp on that side (M.lampAt)
-      local r = it.lay and it.ox and it.lay.rear
+      local r = it.lay and it.ox and M.shownAlpha(it) >= 0.5 and it.lay.rear
       if r then px, py, pz = M.lampAt(it, r[(car.lcDir or 1) > 0 and 2 or 1], 1.1) end
       pcall(function()
         o:setPosition(vec3(px, py, pz))
@@ -600,7 +600,8 @@ end
 -- front corners of its measured box at the lookalike's lamp heights scaled to the model) put through the very
 -- transform the mesh got (drawOne: it.ox ... it.lsy). No lamps on a model that is hidden or less than half there.
 M.LAMP_SIDE = 0.38     -- box fallback: lamp centres this share of the width out from the centre line
-M.LAMP_OUT = 0.03      -- box fallback: just outside the rear / front face, so the sphere shows
+M.LAMP_OUT = -0.05     -- box fallback: just inside the rear / front face (the sphere, 0.09 m, pokes out): a body
+                       -- whose bumper or spare wheel sticks out past its lamps then hides it rather than floating
 
 -- Are vehicle-data lamps (model frame) plausible for this box? Brake lamps in the rear quarter, head lamps in the front
 -- quarter, inside the box (+-0.3 m), at least one on each side of the centre line.
