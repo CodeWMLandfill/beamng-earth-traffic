@@ -27,7 +27,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from build_us import chain_file, load_json, write_json  # noqa: E402
 from usdata import conflate, dft, osm, webtris  # noqa: E402
-from usdata.common import angle_diff, bbox, seg_project, to_xy  # noqa: E402
+from usdata.common import STATES, angle_diff, bbox, seg_project, to_xy  # noqa: E402
 from usdata.osm import heading_at, point_at  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -207,6 +207,8 @@ def build_region(a, region, meta, chains, points, dets, groups, attribution, by_
                  cls_of=chain_class, src_fmt=None):
     """Count points + detectors onto the chains of one region, conflated and written as <out>/<region>/ with an entry
     in <out>/index.json. points: see place_points; dets: detector dicts (conflate)."""
+    if region in STATES:     # regions share us/ (and profile group keys) with the US states: DE is Delaware
+        raise SystemExit(f'region key {region!r} is a US state code; pick another (Germany is DEU)')
     built = time.strftime('%Y-%m-%d')
     placed = place_points(chains, points, by_ref, snap_m)
     sections = []

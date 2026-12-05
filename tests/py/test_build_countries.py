@@ -237,7 +237,7 @@ class TestCountries(unittest.TestCase):
         self.assertEqual(h2['days']['weekday'], 42)     # and less the day with a missing hour
         pts, dets = bast.points(stations, hourly)
         self.assertEqual(sorted(p['bearing'] for p in pts), [0, 180])
-        self.assertIn('DE|1|U', bast.group_profiles(stations, hourly))
+        self.assertIn('DEU|1|U', bast.group_profiles(stations, hourly))
 
 
 class NztaTest(unittest.TestCase):
