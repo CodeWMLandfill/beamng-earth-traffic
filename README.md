@@ -148,10 +148,10 @@ The mod ships **no BeamNG game assets**. The lookalike car models are built from
 - **New Zealand**: NZ Transport Agency Waka Kotahi, state highway traffic monitoring sites,
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
-**Flow model** (Tier 3, built into the mod)
+**Flow model** (Tier 3)
 - Building counts per 0.25° cell: [Overture Maps Foundation](https://overturemaps.org/) buildings, which include
   OpenStreetMap data, [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
-- Trained on the HPMS, DfT, NZTA and Transport for NSW counts above. The pack builder's version also uses Meta
+- Trained on the HPMS, DfT, NZTA and Transport for NSW counts above. The data builder's version also uses Meta
   High Resolution Settlement Layer population ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) and
   Overture places ([CDLA Permissive 2.0](https://cdla.dev/permissive-2-0/)).
 
